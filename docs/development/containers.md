@@ -13,9 +13,9 @@ Builds, dependency installs and locks, generators, migrations and the running ap
 - `migrate` (`alembic upgrade head`) and `demo-library` (`python -m runback.demo`) run once and exit. The API and the worker wait for both.
 - `demo-library` is the only service that can write to the demo volume; it does nothing when `RUNBACK_MODE` is `real`. The API and the worker see `/sources` read-only. For real recordings, set `RUNBACK_SOURCES_PATH`: `up`, `up-dev` and `wt:up` then add `compose.real.yaml`, which mounts that folder instead. It must exist, because Docker would otherwise create it, possibly on the NAS. Never add `:z` or `:Z` to that mount: it relabels the originals.
 - The API and the worker refuse to start when `RUNBACK_MODE` does not match what is mounted: a demo needs the marker of the demo builder, a real library needs `compose.real.yaml`.
-- A stack holds one demo library and one mode. To change either, use another stack, or remove this one with its volumes.
+- A stack holds one demo library and one mode. Both are stamped in the database at the first start, and the app refuses to start with another one. To change either, use another stack, or remove this one with all its volumes.
 - Volumes: `postgres`, `demo-library`, `derived`, `cache`, `scratch`, `exports` and `saved`. A backup needs `postgres` and `saved`.
-- Logs never hold a query string, because it contains the owner's search words: Uvicorn's access log is off, the API logs its own requests, and nginx logs the path only.
+- Logs never hold a query string, because it contains the owner's search words: Uvicorn's access log is off, the API logs its own requests, nginx logs the path only, and `apps/web/proxy.conf.mjs` removes the query from the errors of the development proxy.
 - Containers in `compose.yaml` run without root, with a read-only file system and a memory limit. Ports are bound to this computer.
 
 ## Live reload

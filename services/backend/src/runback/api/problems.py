@@ -87,9 +87,7 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(Exception, _handle_unexpected_error)
 
 
-def _handle_app_error(request: Request, error: Exception) -> ProblemResponse:
-    assert isinstance(error, AppError)
-
+def app_error_response(request: Request, error: AppError) -> ProblemResponse:
     return _problem(
         request,
         status=error.status,
@@ -98,6 +96,12 @@ def _handle_app_error(request: Request, error: Exception) -> ProblemResponse:
         detail=error.detail,
         headers=error.headers,
     )
+
+
+def _handle_app_error(request: Request, error: Exception) -> ProblemResponse:
+    assert isinstance(error, AppError)
+
+    return app_error_response(request, error)
 
 
 def _handle_http_exception(request: Request, error: Exception) -> ProblemResponse:

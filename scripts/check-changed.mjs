@@ -17,7 +17,8 @@
 //   web      *.spec.ts changed, or a <stem>.spec.ts next to a changed <stem>.ts -> ng test --include;
 //            tests/*.test.mjs changed -> node --test on exactly those files.
 //   backend  changed tests/**/test_*.py, plus tests named after a changed src module or after its
-//            feature package (test_<module>*.py, test_<feature>*.py). Nothing matches -> the pytest
+//            feature package (test_<module>*.py, test_<feature>*.py). A changed models.py also
+//            selects the migration tests, which compare the models with the schema. Nothing matches -> the pytest
 //            step is skipped, said so. Files that hold PostgreSQL tests only are skipped too:
 //            --postgres runs them.
 import { spawnSync } from 'node:child_process'
@@ -31,6 +32,8 @@ const BACKEND_DOCKERFILE = `${BACKEND_DIR}/Dockerfile`
 const OPENAPI_FILE = `${BACKEND_DIR}/openapi/runback-v1.json`
 // File names that most feature packages have: only the package name says which tests belong to them.
 const GENERIC_MODULES = new Set(['__init__', 'contracts', 'jobs', 'main', 'models', 'schemas', 'routes', 'service'])
+// Shared modules that decide what the tables look like, next to every feature's models.py.
+const SCHEMA_MODULES = new Set(['src/runback/core/db.py', 'src/runback/core/enums.py'])
 const WEB_PRETTIER_PATTERN = /\.(ts|html|scss|css|json|md|mjs|js|ya?ml)$/
 const WEB_PRETTIER_SKIP = /(^|\/)package-lock\.json$/
 
@@ -237,6 +240,8 @@ function selectBackendTests(existingFiles) {
 
       if (!GENERIC_MODULES.has(stem)) selectNamedAfter(stem)
       if (parts.length > 3) selectNamedAfter(parts[2])
+      // Models that differ from the migrations: only the migration tests notice.
+      if (stem === 'models' || SCHEMA_MODULES.has(relative)) selectNamedAfter('migrations')
     }
   }
 

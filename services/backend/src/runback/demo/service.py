@@ -150,7 +150,9 @@ def _read_marker(sources_root: Path, library: DemoLibrary) -> DemoMarker:
         try:
             marker = DemoMarker.model_validate_json(marker_file.read_text(encoding="utf-8"))
         except ValidationError as error:
-            raise DemoLibraryError(f"{marker_file} is damaged; remove the demo volume") from error
+            raise DemoLibraryError(
+                f"{marker_file} is damaged; remove this stack with all its volumes and start again"
+            ) from error
 
         if marker.library != library:
             raise DemoLibraryError(

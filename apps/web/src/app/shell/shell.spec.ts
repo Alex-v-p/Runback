@@ -42,4 +42,18 @@ describe('Shell demo label', () => {
 
     expect(shell.querySelector(demoLabel)).toBeNull();
   });
+
+  it('appears once the server is reachable after a failed start', async () => {
+    const shell = await render((server) =>
+      server.expectOne('/api/app-info').flush('', { status: 502, statusText: 'Bad Gateway' }),
+    );
+    const server = TestBed.inject(HttpTestingController);
+
+    server.expectOne('/api/health').flush({ status: 'ok' });
+    TestBed.tick();
+    server.expectOne('/api/app-info').flush({ mode: 'demo' });
+    TestBed.tick();
+
+    expect(shell.querySelector(demoLabel)).not.toBeNull();
+  });
 });

@@ -4,7 +4,7 @@ One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns 
 
 | Package | Tables | Holds |
 | --- | --- | --- |
-| `core` | `app_setting` | Settings and the `library_mode` stamp |
+| `core` | `app_setting` | Settings and the `library_mode` and `demo_library` stamps |
 | `auth` | `owner`, `auth_session`, `login_attempt` | The single account, signed-in browsers (token hashes only), login attempts |
 | `activity` | `activity_event` | What changed, when and by whom |
 | `jobs` | `job`, `job_attempt`, `job_checkpoint` | Background work, each try, and finished parts |
@@ -58,4 +58,4 @@ One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns 
 
 ## Demo and real
 
-The first start stamps `library_mode` in `app_setting`. The API and the worker refuse to start when `RUNBACK_MODE` differs, so demo and real data never share a database.
+The first start stamps `library_mode` in `app_setting`. The API and the worker refuse to start when `RUNBACK_MODE` differs, so demo and real data never share a database. A demo also stamps `demo_library`, with the same rule for `RUNBACK_DEMO_LIBRARY`: the demo libraries share files, so two of them would merge.

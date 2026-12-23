@@ -9,10 +9,11 @@
     "start": "ng serve",
     "build": "ng build",
     "test": "ng test --no-watch",
+    "test:proxy": "node --test tests/proxy.test.mjs",
     "format": "prettier --write .",
     "api:generate": "node scripts/api-types.mjs",
     "api:check": "node scripts/api-types.mjs --check",
-    "check": "prettier --check . && npm run api:check && ng build"
+    "check": "prettier --check . && npm run api:check && npm run test:proxy && ng build"
   },
   "dependencies": {
     "@angular/common": "~21.2.28",

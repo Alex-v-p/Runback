@@ -1,14 +1,20 @@
 """Default deny: `create_app` puts these two checks in front of every route that is not public."""
 
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from runback.api.problems import app_error_response
 from runback.auth import service as auth_service
 from runback.auth.models import AuthSession
-from runback.core.db import DbSession
-from runback.core.errors import Forbidden, NotSignedIn
+from runback.core.db import DbSession, session_scope
+from runback.core.errors import AppError, Forbidden, NotSignedIn
 
 SESSION_COOKIE = "runback_session"
 
@@ -50,3 +56,45 @@ def require_csrf_token(request: Request, session: CurrentSession) -> None:
 
 
 SESSION_REQUIRED = [Depends(require_session), Depends(require_csrf_token)]
+
+
+@dataclass(frozen=True)
+class PublicRoute:
+    methods: frozenset[str]
+    pattern: re.Pattern[str]
+
+
+class SessionBeforeBodyMiddleware:
+    """Refuses a change without a session before its body is read.
+
+    FastAPI reads and parses the body before it runs the dependencies above. On their own they would
+    let anyone send a body, and answer a malformed one with a 422 instead of a 401.
+    """
+
+    def __init__(self, app: ASGIApp, public_routes: Sequence[PublicRoute]) -> None:
+        self._app = app
+        self._public_routes = public_routes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] not in SAFE_METHODS and not self._is_public(scope):
+            request = Request(scope)
+
+            try:
+                await run_in_threadpool(_require_signed_in_change, request)
+            except AppError as error:
+                await app_error_response(request, error)(scope, receive, send)
+                return
+
+        await self._app(scope, receive, send)
+
+    def _is_public(self, scope: Scope) -> bool:
+        return any(
+            scope["method"] in route.methods and route.pattern.match(scope["path"])
+            for route in self._public_routes
+        )
+
+
+def _require_signed_in_change(request: Request) -> None:
+    with session_scope() as db:
+        session = require_session(db, request.cookies.get(SESSION_COOKIE))
+        require_csrf_token(request, session)

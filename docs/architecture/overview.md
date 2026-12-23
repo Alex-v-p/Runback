@@ -24,11 +24,11 @@ The API and the worker run the same image with a different command. They share o
 ## API rules
 
 - All routes sit under `/api`, JSON is snake_case, and an operation id is the name of the route function.
-- **Default deny.** `create_app` puts the session and CSRF checks in front of every router outside the public list. A test walks all routes and fails when one that is not on its literal allowlist answers without a session.
+- **Default deny.** `create_app` puts the session and CSRF checks in front of every router outside the public list. For requests that change something, a middleware checks them before the body is read. A test walks all routes and fails when one that is not on its literal allowlist answers without a session.
 - The session is the `runback_session` cookie. Requests that change something also repeat the value of the `runback_csrf` cookie in the `X-CSRF-Token` header.
 - Errors are `application/problem+json` with `{type, title, status, code, detail, correlation_id}`: `code` is stable, `detail` is an English sentence for the owner.
 - Set cookies without a `Domain`, so that stacks on different `*.localhost` names stay apart.
-- Lists return `{items, next_cursor, total?}`.
+- Lists return `{items, next_cursor, total?}`. A cursor names its list and sort order (`encode_list_cursor` and `decode_list_cursor` in `core/pagination.py`); a malformed one, or one of another list, is a 400 with code `invalid_cursor`.
 - A request is one transaction, committed before the response is sent.
 
 ## Client address
