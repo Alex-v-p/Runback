@@ -206,7 +206,7 @@ export interface components {
        * State
        * @enum {string}
        */
-      state: 'ok' | 'waiting' | 'locked' | 'damaged' | 'unparsed' | 'unsupported';
+      state: 'ok' | 'waiting' | 'unreadable' | 'locked' | 'damaged' | 'unparsed' | 'unsupported';
     };
     /** Health */
     Health: {
@@ -244,8 +244,10 @@ export interface components {
       page_count: number;
       /** Page Number */
       page_number: number;
+      /** Recognised Text */
+      recognised_text: string | null;
       /** Recognition State */
-      recognition_state: ('pending' | 'found' | 'nothing' | 'failed') | null;
+      recognition_state: ('pending' | 'found' | 'nothing' | 'failed' | 'not_read') | null;
       /** Text */
       text: string | null;
       /** Text Source */
@@ -255,6 +257,10 @@ export interface components {
     PdfDetails: {
       /** Page Count */
       page_count: number | null;
+      /** Pages Failed Text */
+      pages_failed_text: number;
+      /** Pages Not Read */
+      pages_not_read: number;
       /** Pages Waiting For Text */
       pages_waiting_for_text: number;
       /** Pages With Text */

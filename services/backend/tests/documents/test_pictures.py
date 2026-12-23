@@ -13,6 +13,13 @@ from runback.documents.pictures import BrokenImage, ImageFacts
 EXIF_ORIENTATION = 0x0112
 
 
+def _pixel(picture: Image.Image, x: int, y: int) -> tuple[int, ...]:
+    value = picture.getpixel((x, y))
+    assert isinstance(value, tuple)
+
+    return value
+
+
 def _read(path: Path, *, max_side: int = 480) -> tuple[ImageFacts, Image.Image]:
     facts, small_copy = read_picture(path, max_side=max_side, workdir=path.parent)
 
@@ -32,7 +39,7 @@ def test_a_turned_picture_is_measured_and_drawn_upright(tmp_path, name):
 
     assert (facts.width, facts.height, facts.orientation) == (180, 320, 6)
     assert picture.size == (180, 320)
-    red, _green, blue = picture.getpixel((170, 10))
+    red, _green, blue = _pixel(picture, 170, 10)
     assert red > blue
 
 
@@ -44,8 +51,8 @@ def test_16_bit_greyscale_keeps_its_shades(tmp_path, name):
 
     _facts, picture = _read(tmp_path / name)
 
-    assert picture.getpixel((10, 10))[0] == pytest.approx(5_000 / 257, abs=2)
-    assert picture.getpixel((290, 10))[0] == pytest.approx(50_000 / 257, abs=2)
+    assert _pixel(picture, 10, 10)[0] == pytest.approx(5_000 / 257, abs=2)
+    assert _pixel(picture, 290, 10)[0] == pytest.approx(50_000 / 257, abs=2)
 
 
 def test_transparent_parts_become_white_also_when_scaled_down(tmp_path):
@@ -56,8 +63,8 @@ def test_transparent_parts_become_white_also_when_scaled_down(tmp_path):
     facts, small = _read(tmp_path / "logo.png")
 
     assert (facts.width, facts.height, small.size) == (3000, 2000, (480, 320))
-    assert small.getpixel((10, 310)) == (255, 255, 255)
-    assert small.getpixel((470, 310)) == (255, 0, 0)
+    assert _pixel(small, 10, 310) == (255, 255, 255)
+    assert _pixel(small, 470, 310) == (255, 0, 0)
 
 
 def test_a_small_file_with_a_huge_picture_stays_within_the_memory_limit(tmp_path):

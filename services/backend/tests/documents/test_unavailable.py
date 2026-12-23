@@ -1,7 +1,9 @@
 """Files whose bytes cannot be read. That is never the same as a damaged file."""
 
 import os
+from collections.abc import Callable
 from datetime import timedelta
+from typing import BinaryIO
 
 import pytest
 from sqlalchemy import select, update
@@ -16,13 +18,13 @@ from runback.jobs.models import Job
 from runback.jobs.service import enqueue
 from runback.sources.local import LocalFileSource
 
-from .conftest import FIELD_NOTES
+from .conftest import FIELD_NOTES, Share
 
 
 class DroppedConnection:
     """An open file whose source goes away after the first bytes."""
 
-    def __init__(self, file):
+    def __init__(self, file: BinaryIO) -> None:
         self._file = file
         self._reads = 0
 
@@ -67,7 +69,7 @@ def run_until_settled(share, run_jobs):
     return run
 
 
-def _catch_up(share, run_until_settled):
+def _catch_up(share: Share, run_until_settled: Callable[[], None]) -> None:
     """What the worker does by itself every few minutes, for work that failed a while ago."""
     earlier = clock.now() - timedelta(minutes=6)
     share.db.execute(update(DocumentReading).values(updated_at=earlier))

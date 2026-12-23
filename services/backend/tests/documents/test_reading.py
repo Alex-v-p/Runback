@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from runback.core.config import get_settings
 from runback.demo.edge_cases_documents import IMAGE_TEXT, SCANNED_PAGE_TEXT
 from runback.documents import processing, recognition, service
-from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo
+from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo, TextSource
 from runback.documents.tools import ToolMissing
 from runback.jobs.models import Job
 from runback.sources.models import Content, Entry
@@ -17,7 +17,7 @@ from .conftest import FIELD_NOTES, Share
 PHRASE = "copper lantern at the east lookout"
 
 
-def _texts(share: Share, entry: Entry, number: int) -> dict[str, str]:
+def _texts(share: Share, entry: Entry, number: int) -> dict[TextSource, str]:
     assert entry.content_id is not None
 
     return service.get_page_texts(share.db, entry.content_id, number)

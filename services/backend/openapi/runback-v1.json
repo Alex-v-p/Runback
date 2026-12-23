@@ -203,6 +203,7 @@
             "enum": [
               "ok",
               "waiting",
+              "unreadable",
               "locked",
               "damaged",
               "unparsed",
@@ -369,6 +370,17 @@
             "title": "Page Number",
             "type": "integer"
           },
+          "recognised_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recognised Text"
+          },
           "recognition_state": {
             "anyOf": [
               {
@@ -376,7 +388,8 @@
                   "pending",
                   "found",
                   "nothing",
-                  "failed"
+                  "failed",
+                  "not_read"
                 ],
                 "type": "string"
               },
@@ -418,6 +431,7 @@
           "page_count",
           "text",
           "text_source",
+          "recognised_text",
           "recognition_state",
           "has_picture"
         ],
@@ -436,6 +450,14 @@
               }
             ],
             "title": "Page Count"
+          },
+          "pages_failed_text": {
+            "title": "Pages Failed Text",
+            "type": "integer"
+          },
+          "pages_not_read": {
+            "title": "Pages Not Read",
+            "type": "integer"
           },
           "pages_waiting_for_text": {
             "title": "Pages Waiting For Text",
@@ -461,7 +483,9 @@
           "title",
           "page_count",
           "pages_with_text",
-          "pages_waiting_for_text"
+          "pages_waiting_for_text",
+          "pages_failed_text",
+          "pages_not_read"
         ],
         "title": "PdfDetails",
         "type": "object"
