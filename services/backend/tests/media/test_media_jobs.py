@@ -66,7 +66,7 @@ def test_a_new_video_is_checked_at_both_ends_only(db: Session, add_video, run_jo
     jobs = jobs_of(db, content_id)
     assert set(jobs) == {service.CHECK_JOB, service.PICTURES_JOB}
     assert all(job.source_id is not None and job.target_type == "content" for job in jobs.values())
-    assert [stage["stage"] for stage in jobs[service.CHECK_JOB].result["stages"]] == [
+    assert [stage["stage"] for stage in (jobs[service.CHECK_JOB].result or {})["stages"]] == [
         "probe",
         "start_check",
         "end_check",
