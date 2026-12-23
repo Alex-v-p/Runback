@@ -361,6 +361,7 @@ def make_pictures(context: JobContext, payload: ContentPayload) -> Json:
         plan = pictures.plan_sheets(video.duration_ms)
         maker = PictureMaker(context, work, video)
         total = 1 + plan.sheet_count
+        too_slow: RetryableJobError | None = None
 
         if not _is_made(context, content_id, "thumbnail", pictures.THUMBNAIL_KEY):
             context.progress(0, total, unit="pictures", stage="thumbnail")
@@ -374,8 +375,18 @@ def make_pictures(context: JobContext, payload: ContentPayload) -> Json:
 
             context.progress(1 + index, total, unit="pictures", stage="seek_sheets")
 
-            with work.stage("seek_sheets"):
-                maker.make_sheet(content_id, plan, index)
+            try:
+                with work.stage("seek_sheets"):
+                    maker.make_sheet(content_id, plan, index)
+            except RetryableJobError as problem:
+                if problem.code != "tool_timeout":
+                    raise
+
+                # One slow place must not cost the owner the other sheets. Those are kept.
+                too_slow = problem
+
+        if too_slow is not None:
+            raise too_slow
 
         return work.result(frames=len(plan.positions_ms))
 
@@ -426,6 +437,7 @@ class PictureMaker:
     def make_sheet(self, content_id: UUID, plan: pictures.SheetPlan, index: int) -> None:
         # Its file was removed with those of the previous sheet.
         self._held = None
+        self._timeouts = 0
         frames = [self._settled_frame(position_ms, plan.interval_ms) for position_ms in plan.sheet(index)]
         output = self._context.scratch_dir / "sheet.jpg"
         frame_size = pictures.compose_sheet([frame and frame[0] for frame in frames], output)
@@ -452,7 +464,15 @@ class PictureMaker:
     def _settled_frame(self, at_ms: int, interval_ms: int) -> tuple[Path, int] | None:
         """None only for damage. A sheet is made once, so a share that stalled must not end up in it."""
         self._place_timed_out = False
-        frame = self._sheet_frame(at_ms, interval_ms)
+
+        try:
+            frame = self._sheet_frame(at_ms, interval_ms)
+        except MediaToolError as problem:
+            # All the ways to find a picture for this one place took too long.
+            if problem.code != "tool_timeout":
+                raise
+
+            frame = None
 
         if frame is None and self._place_timed_out:
             raise RetryableJobError(
@@ -632,7 +652,8 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
                 made_tools, _video_file(made, output), made.duration_ms or 0, expected_ms, left_out
             )
             _validate_preview(made_tools, made, output)
-            _ensure_complete(work.checker(video, probe.duration_ms), probe, made, expected_ms, gaps)
+            source = work.checker(video, probe.duration_ms)
+            _ensure_complete(context, source, probe, made, expected_ms, gaps)
             _ensure_unchanged(work)
         except MediaToolError as problem:
             # An outdated version is better than none.
@@ -746,7 +767,12 @@ def _validate_preview(tools: MediaTools, made: ProbeResult, output: Path) -> Non
 
 
 def _ensure_complete(
-    source: PartChecker, probe: MediaProbe, made: ProbeResult, expected_ms: int | None, gaps: list[Json]
+    context: JobContext,
+    source: PartChecker,
+    probe: MediaProbe,
+    made: ProbeResult,
+    expected_ms: int | None,
+    gaps: list[Json],
 ) -> None:
     if expected_ms is None:
         return
@@ -769,11 +795,20 @@ def _ensure_complete(
     missing_from_ms = made_ms + LENGTH_TOLERANCE_MS
     missing_until_ms = min(missing_from_ms + FULL_CHECK_PART_MS, expected_ms)
 
-    if source.check(missing_from_ms, missing_until_ms).is_empty:
+    # Doubted whatever it shows, so this also reads the bytes directly: `source_unreadable` when that fails.
+    missing = source.decode(missing_from_ms, missing_until_ms, lambda _part: True)
+
+    if not missing.video and not missing.audio:
         return
 
-    # The tool stopped early and reported success, which it does when a read fails.
-    raise MediaToolError("source_unreadable", "The recording was not read to its end.")
+    # The tool stopped early and reported success. That can come from a read that failed only then, so it
+    # is tried again. From a file that can be read, the same result every time is about the version.
+    detail = "The version for the browser came out shorter than the recording."
+
+    if _is_last_attempt(context):
+        raise MediaToolError("tool_failed", detail)
+
+    raise RetryableJobError("tool_failed", detail, RETRY_WHEN_SLOW)
 
 
 # ---------------------------------------------------------------- saved frames
