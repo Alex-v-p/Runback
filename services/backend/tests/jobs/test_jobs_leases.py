@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 from runback.activity.models import ActivityEvent
 from runback.activity.service import APP, OWNER
 from runback.core.db import session_scope
+from runback.core.errors import Conflict
 from runback.core.models import AppSetting
 from runback.jobs import runner, service
 from runback.jobs.contracts import JobHandler, LeaseLost
@@ -415,3 +416,33 @@ def test_two_clicks_at_once_are_one_retry():
     with session_scope() as session:
         assert results == ["queued", "queued"]
         assert session.scalar(select(func.count()).select_from(ActivityEvent)) == 1
+
+
+def test_a_retry_is_refused_when_the_same_work_is_being_queued_at_that_moment():
+    with session_scope() as session:
+        session.execute(update(Job).values(state="failed", error_code="busy"))
+        job_id = session.scalars(select(Job.id)).one()
+
+    refusals: list[str] = []
+
+    def click() -> None:
+        try:
+            with session_scope() as session:
+                service.retry(session, job_id)
+        except Conflict as conflict:
+            refusals.append(conflict.code)
+
+    with session_scope() as session:
+        service.enqueue(session, "test.work", Work(), dedupe_key="one", requested_by=APP)
+
+        # The retry cannot see the new job yet, so only the unique index can stop it.
+        retry = threading.Thread(target=click)
+        retry.start()
+        retry.join(timeout=0.5)
+        assert retry.is_alive()
+
+    retry.join()
+    assert refusals == ["job_already_active"]
+
+    with session_scope() as session:
+        assert session.get_one(Job, job_id).state == "failed"

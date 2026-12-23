@@ -7,6 +7,9 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
+# Loads the tables of every feature before a slot starts: a job refers to tables of other features, so
+# the first claim after a start would fail while another thread is still importing them.
+import runback.features  # noqa: F401
 from runback.core.config import JobResource
 from runback.core.db import session_scope
 from runback.jobs.contracts import LeaseLost
