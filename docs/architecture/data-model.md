@@ -49,7 +49,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 ## History and jobs
 
-- `activity_event` is append-only: a trigger rejects UPDATE and DELETE. A correction is a new event that refers to the old one.
+- `activity_event` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. A correction is a new event that refers to the old one.
 - An event is written in the same transaction as the change. A repeated `idempotency_key` adds nothing.
 - At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index). Asking for the same work after the job started sets `rerun_requested_at`: when the job ends, a fresh one is queued, so a change that the job did not see is not lost.
 - A worker owns a job only while the row carries its `lease_token`. Every commit of a handler checks this, so a worker that lost its lease cannot save late results.

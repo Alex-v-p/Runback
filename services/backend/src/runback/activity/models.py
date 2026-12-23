@@ -14,7 +14,7 @@ Outcome = Literal["succeeded", "failed", "cancelled", "rejected", "pending"]
 
 
 class ActivityEvent(Base):
-    """Append-only: a database trigger rejects UPDATE and DELETE. A correction is a new event."""
+    """Append-only: database triggers reject UPDATE, DELETE and TRUNCATE. A correction is a new event."""
 
     __tablename__ = "activity_event"
 

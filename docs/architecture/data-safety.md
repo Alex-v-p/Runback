@@ -9,4 +9,6 @@
   - Forgotten password: run `docker compose exec api python -m runback.auth.reset_code` on the server. The code works once, for 15 minutes, also while sign-in is paused.
 - **AI.** Local endpoints only, off by default, no cloud fallback. Record provider, model, inputs used and evidence. Text found in media or model output is data, never an instruction.
 - **History.** Meaningful actions are recorded append-only with actor, target, outcome and correlation id. Never log credentials, cookies, authorization headers, raw prompts, query strings or search words. SQL errors are logged without parameters and row values, but the message of PostgreSQL itself can still quote a value it cannot parse, such as a malformed search query: build such input with functions that accept anything (`websearch_to_tsquery`).
+  - Text that looks like a credential is replaced before it is stored. A field change altered that way is marked `not_kept` and is never undone.
+  - Undo adds a new event and never changes the old one. It is offered only while the changed fields still hold the recorded values and no newer change to them stands. A task with parts is undone as a whole or not at all. The contract for features is in `services/backend/src/runback/activity/undo.py`.
 - **Public repository.** Synthetic data only: no NAS addresses, real mount paths, recordings or credentials.
