@@ -2,9 +2,14 @@ import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   afterRenderEffect,
+  computed,
+  effect,
   inject,
+  signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
@@ -13,10 +18,12 @@ import { hasOpenLayer, isTyping } from '../../core/keyboard/typing';
 import { Announcer } from '../../core/messages/announcer';
 import { Message, Messages } from '../../core/messages/messages';
 import { Icon } from '../ui/icon';
+import { MessageOutlets } from './message-outlets';
 
 /**
  * The messages at the bottom left, and what a screen reader hears. F8 goes to the newest, Esc closes
- * it, Ctrl Z does its Undo. A frame or selection bar lifts them with `--below-messages`.
+ * it, Ctrl Z does its Undo. A frame or selection bar lifts them with `--below-messages`. The page
+ * has one, and every dialog its own.
  */
 @Component({
   selector: 'app-message-outlet',
@@ -30,24 +37,56 @@ import { Icon } from '../ui/icon';
 export class MessageOutlet {
   protected readonly messages = inject(Messages);
 
-  protected readonly announcer = inject(Announcer);
+  private readonly outlets = inject(MessageOutlets);
+
+  private readonly announcer = inject(Announcer);
+
+  protected readonly isTop = computed(() => this.outlets.top() === this);
+
+  /** What the two regions hold. New words only: a region that comes with words may be read out. */
+  protected readonly polite = signal('');
+
+  protected readonly urgent = signal('');
 
   private readonly document = inject(DOCUMENT);
 
-  private readonly list = viewChild.required<ElementRef<HTMLElement>>('list');
+  private readonly list = viewChild<ElementRef<HTMLElement>>('list');
 
   /** Where the focus was before it came into a message. */
   private cameFrom: Element | null = null;
 
+  /** The last message that took the focus. */
+  private withFocus: Message | null = null;
+
   constructor() {
+    inject(DestroyRef).onDestroy(this.outlets.add(this));
+
+    effect(() => {
+      if (this.isTop()) {
+        this.takeWords();
+      }
+    });
+
+    // Runs before the messages are drawn again, so the focus leaves one while it is still there.
+    effect(() => {
+      const left = new Set(this.messages.messages().map(({ id }) => id));
+      const message = this.withFocus;
+
+      if (message && !left.has(message.id) && untracked(() => this.hasFocus())) {
+        this.giveFocusBack(message);
+      }
+    });
+
     let newest = 0;
+    let shownList: HTMLElement | undefined;
 
     // A popover lies above an open dialog; showing it again puts it on top of a newer one.
     afterRenderEffect(() => {
       const id = this.messages.messages()[0]?.id ?? 0;
-      const list = this.list().nativeElement;
+      const list = this.list()?.nativeElement;
+      const isNew = id > newest || list !== shownList;
 
-      if (id > newest && typeof list.showPopover === 'function') {
+      if (list && isNew && typeof list.showPopover === 'function') {
         if (list.matches(':popover-open')) {
           list.hidePopover();
         }
@@ -56,6 +95,7 @@ export class MessageOutlet {
       }
 
       newest = Math.max(newest, id);
+      shownList = list;
     });
   }
 
@@ -63,14 +103,23 @@ export class MessageOutlet {
     const hadFocus = this.hasFocus();
 
     this.messages.press(message.id, label);
-    this.restore(message, hadFocus);
+
+    // One with Funny stays, and the focus with it.
+    const stays = this.messages.messages().some(({ id }) => id === message.id);
+
+    if (hadFocus && !stays) {
+      this.giveFocusBack(message);
+    }
   }
 
   protected close(message: Message): void {
     const hadFocus = this.hasFocus();
 
     this.messages.close(message.id);
-    this.restore(message, hadFocus);
+
+    if (hadFocus) {
+      this.giveFocusBack(message);
+    }
   }
 
   protected onFocusOut(event: FocusEvent, message: Message): void {
@@ -84,15 +133,16 @@ export class MessageOutlet {
   protected onFocusIn(event: FocusEvent, message: Message): void {
     const from = event.relatedTarget as Element | null;
 
-    if (from && !this.list().nativeElement.contains(from)) {
+    if (from && !this.list()?.nativeElement.contains(from)) {
       this.cameFrom = from;
     }
 
+    this.withFocus = message;
     this.messages.hold(message.id, 'focus');
   }
 
   protected onKey(event: KeyboardEvent): void {
-    if (event.defaultPrevented) {
+    if (event.defaultPrevented || !this.isTop()) {
       return;
     }
 
@@ -114,11 +164,14 @@ export class MessageOutlet {
 
   protected onEscape(event: Event, message: Message): void {
     event.preventDefault();
+    // Not the dialog in which it is drawn.
+    event.stopPropagation();
     this.close(message);
   }
 
   private focusNext(): void {
-    const boxes = [...this.list().nativeElement.querySelectorAll<HTMLElement>('[data-message]')];
+    const list = this.list()?.nativeElement;
+    const boxes = [...(list?.querySelectorAll<HTMLElement>('[data-message]') ?? [])];
 
     if (boxes.length === 0) {
       return;
@@ -134,12 +187,24 @@ export class MessageOutlet {
   }
 
   private hasFocus(): boolean {
-    return this.list().nativeElement.contains(this.document.activeElement);
+    return this.list()?.nativeElement.contains(this.document.activeElement) ?? false;
   }
 
-  private restore(message: Message, hadFocus: boolean): void {
-    if (hadFocus) {
-      returnFocus(message.about?.() ?? this.cameFrom, this.document);
+  private giveFocusBack(message: Message): void {
+    this.withFocus = null;
+    returnFocus(message.about?.() ?? this.cameFrom, this.document);
+  }
+
+  private takeWords(): void {
+    const polite = this.announcer.polite.take();
+    const urgent = this.announcer.urgent.take();
+
+    if (polite !== null) {
+      this.polite.set(polite);
+    }
+
+    if (urgent !== null) {
+      this.urgent.set(urgent);
     }
   }
 }

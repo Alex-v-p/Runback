@@ -17,18 +17,22 @@ import { BackCloses } from '../../core/navigation/back-closes';
 import { Button } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { nextId } from '../ui/ids';
+import { keyboardHeight } from './keyboard-height';
 import { MenuOutlet } from './menu-outlet';
+import { Menus } from './menus';
+import { MessageOutlet } from './message-outlet';
 
 export type DialogWidth = 'standard' | 'keys';
 
 /**
  * A dialog on desktop, a sheet on the phone, or with `fill` a form that fills the phone. It is on
  * screen while it is in the template; `closed` asks the page to take it off. Buttons go in
- * `[buttons]`, Cancel first: the main button then stands right, on the phone on top.
+ * `[buttons]`, Cancel first: the main button then stands right, on the phone on top. The title, the
+ * buttons and what is in `[pinned]`, such as a picture, stay in place while the rest scrolls.
  */
 @Component({
   selector: 'app-dialog',
-  imports: [Button, Icon, MenuOutlet],
+  imports: [Button, Icon, MenuOutlet, MessageOutlet],
   templateUrl: './dialog.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -40,7 +44,7 @@ export class Dialog {
   /** A form that fills the screen of the phone; the cross is then Cancel. */
   readonly fill = input(false);
 
-  /** While it saves, Cancel, the cross and Esc wait. */
+  /** While it saves, the cross, Esc and `requestClose` wait. The page greys its own Cancel. */
   readonly busy = input(false);
 
   /** Something was typed or a box was ticked: closing asks first. Never for passwords and codes. */
@@ -55,7 +59,11 @@ export class Dialog {
 
   private readonly document = inject(DOCUMENT);
 
+  private readonly menus = inject(Menus);
+
   protected readonly id = nextId('dialog');
+
+  protected readonly keyboard = keyboardHeight();
 
   protected readonly asking = signal(false);
 
@@ -72,7 +80,7 @@ export class Dialog {
     const backHandle = inject(BackCloses).register(() => this.requestClose());
 
     inject(DestroyRef).onDestroy(() => {
-      void backHandle.release();
+      backHandle.release();
 
       // After the dialog has left the page, or the browser puts the focus somewhere else.
       queueMicrotask(() => returnFocus(opener, this.document));
@@ -114,7 +122,13 @@ export class Dialog {
 
   protected onEscape(event: Event): void {
     event.preventDefault();
-    this.requestClose();
+
+    // Only the layer on top closes.
+    if (this.menus.current()) {
+      this.menus.close();
+    } else {
+      this.requestClose();
+    }
   }
 
   protected onPress(event: Event): void {

@@ -192,6 +192,12 @@ export class Messages {
     }
   }
 
+  /** The messages are drawn somewhere else, so nothing says any more that the mouse left them. */
+  releaseAll(): void {
+    this.holds.clear();
+    this.shown().forEach((message) => this.startTime(message));
+  }
+
   /** Ctrl Z: the Undo of the newest message that has one. */
   undoNewest(): boolean {
     for (const message of this.shown()) {

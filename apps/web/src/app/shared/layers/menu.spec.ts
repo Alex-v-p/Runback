@@ -1,7 +1,26 @@
+import { Component, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
+import { Dialog } from './dialog';
 import { MenuOutlet } from './menu-outlet';
 import { Menus } from './menus';
+
+@Component({
+  imports: [Dialog, MenuOutlet],
+  template: `
+    <button type="button" id="dots">More</button>
+
+    @if (renaming()) {
+      <app-dialog heading="Rename" (closed)="renaming.set(false)"><input /></app-dialog>
+    }
+
+    <app-menu-outlet />
+  `,
+})
+class RenameHost {
+  readonly menus = inject(Menus);
+  readonly renaming = signal(false);
+}
 
 describe('Menu', () => {
   async function opened() {
@@ -60,5 +79,46 @@ describe('Menu', () => {
 
     expect(await answer).toBeNull();
     expect(document.activeElement).toBe(anchor);
+  });
+
+  it('gives the focus back after a dialog that was opened from the menu', async () => {
+    const fixture = TestBed.createComponent(RenameHost);
+    const { menus, renaming } = fixture.componentInstance;
+    const element = document.body.appendChild(fixture.nativeElement as HTMLElement);
+    const dots = element.querySelector<HTMLElement>('#dots')!;
+
+    void menus
+      .open({ title: 'Game', anchor: dots, items: [{ id: 'rename', label: 'Rename' }] })
+      .then((chosen) => renaming.set(chosen === 'rename'));
+    await fixture.whenStable();
+
+    element.querySelector<HTMLElement>('[role="menuitem"]')?.click();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(element.querySelector('dialog input'));
+
+    renaming.set(false);
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(dots);
+  });
+
+  it('closes before the dialog under it, also when the focus is outside the menu', async () => {
+    const fixture = TestBed.createComponent(RenameHost);
+    const { menus, renaming } = fixture.componentInstance;
+    const element = document.body.appendChild(fixture.nativeElement as HTMLElement);
+
+    renaming.set(true);
+    await fixture.whenStable();
+
+    const field = element.querySelector<HTMLElement>('dialog input')!;
+
+    void menus.open({ title: 'Game', anchor: field, items: [{ id: 'open', label: 'Open' }] });
+    await fixture.whenStable();
+    field.focus();
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+
+    expect(menus.current()).toBeNull();
+    expect(renaming()).toBe(true);
   });
 });
