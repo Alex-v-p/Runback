@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   afterNextRender,
   computed,
@@ -27,13 +28,19 @@ import {
   RESOLUTION_LABELS,
   STATE_LABELS,
   clearedFilters,
-  filterChips,
+  isDay,
   setRange,
+  shownChips,
   toggleLength,
   toggleResolution,
   toggleValue,
   toggleYear,
 } from './list-filters';
+
+/** A date is taken this long after the last key, or when its field is left. */
+const TYPING_PAUSE_MS = 800;
+
+type RangeEnd = 'from' | 'to';
 
 export interface FilterChoice {
   value: string;
@@ -94,9 +101,13 @@ export class FilterPanel {
 
   protected readonly gameWords = signal('');
 
-  protected readonly rangeOpen = linkedSignal(
-    () => this.value().from !== null || this.value().to !== null,
-  );
+  private readonly ranged = computed(() => this.value().from !== null || this.value().to !== null);
+
+  /** The owner's own choice: a range opens the fields and never closes them. */
+  protected readonly rangeOpen = linkedSignal<boolean, boolean>({
+    source: this.ranged,
+    computation: (ranged, previous) => ranged || (previous?.value ?? false),
+  });
 
   protected readonly from = linkedSignal(() => this.value().from ?? '');
 
@@ -106,7 +117,14 @@ export class FilterPanel {
     () => !!this.from() && !!this.to() && this.to() < this.from(),
   );
 
-  protected readonly anyOn = computed(() => filterChips(this.draft()).length > 0);
+  protected readonly anyOn = computed(
+    () => shownChips(this.draft(), this.groups().inFolder).length > 0,
+  );
+
+  /** What stands in a date field and wasn't taken yet. */
+  private readonly typedDays: Partial<Record<RangeEnd, string>> = {};
+
+  private readonly dayTimers: Partial<Record<RangeEnd, ReturnType<typeof setTimeout>>> = {};
 
   protected readonly gameRows = computed(() => {
     const words = this.gameWords().trim().toLowerCase();
@@ -145,10 +163,15 @@ export class FilterPanel {
 
   constructor() {
     afterNextRender(() => {
-      if (!this.phone()) {
+      if (this.phone()) {
+        // So that the sheet's button counts what is chosen as it opens.
+        this.drafted.emit(this.draft());
+      } else {
         this.host.querySelector<HTMLElement>('[data-panel] button')?.focus();
       }
     });
+
+    inject(DestroyRef).onDestroy(() => Object.values(this.dayTimers).forEach(clearTimeout));
   }
 
   protected choose(next: ListFilters): void {
@@ -189,9 +212,28 @@ export class FilterPanel {
     this.choose({ ...this.draft(), game: chosen });
   }
 
-  protected typedDay(end: 'from' | 'to', event: Event): void {
+  protected typedDay(end: RangeEnd, event: Event): void {
     const day = (event.target as HTMLInputElement).value;
 
+    this.typedDays[end] = day;
+    clearTimeout(this.dayTimers[end]);
+
+    // An emptied field may be one that is being retyped, so that waits until it is left.
+    if (isDay(day)) {
+      this.dayTimers[end] = setTimeout(() => this.takeDay(end), TYPING_PAUSE_MS);
+    }
+  }
+
+  protected takeDay(end: RangeEnd): void {
+    const day = this.typedDays[end];
+
+    clearTimeout(this.dayTimers[end]);
+
+    if (day === undefined || (day !== '' && !isDay(day))) {
+      return;
+    }
+
+    delete this.typedDays[end];
     (end === 'from' ? this.from : this.to).set(day);
 
     // While the end is before the start the list stays as it was.
@@ -201,20 +243,53 @@ export class FilterPanel {
   }
 
   protected clearAll(): void {
+    // Its button leaves the page with the focus on it.
+    this.host.querySelector<HTMLElement>(this.phone() ? '[data-show]' : '[data-heading]')?.focus();
+
+    this.forgetDays();
     this.from.set('');
     this.to.set('');
     this.choose(clearedFilters(this.draft(), this.groups().inFolder));
   }
 
   protected show(): void {
+    this.takeDays();
     this.changed.emit(this.draft());
+    this.closed.emit();
+  }
+
+  /** The cross, Esc and a click beside the desktop panel. */
+  protected close(): void {
+    this.takeDays();
     this.closed.emit();
   }
 
   protected onEscape(event: Event): void {
     if (!this.phone()) {
       event.preventDefault();
-      this.closed.emit();
+      this.close();
+    }
+  }
+
+  /** Tab out of the desktop panel closes it, rather than walk the page under its click catcher. */
+  protected onFocusOut(event: FocusEvent): void {
+    const panel = event.currentTarget as HTMLElement;
+
+    if (event.relatedTarget instanceof Node && !panel.contains(event.relatedTarget)) {
+      // The focus is on its way; the bar looks where it arrived.
+      setTimeout(() => this.close());
+    }
+  }
+
+  private takeDays(): void {
+    this.takeDay('from');
+    this.takeDay('to');
+  }
+
+  private forgetDays(): void {
+    for (const end of ['from', 'to'] as const) {
+      clearTimeout(this.dayTimers[end]);
+      delete this.typedDays[end];
     }
   }
 }

@@ -77,6 +77,7 @@
               class="min-h-11 rounded-control border border-edge bg-surface px-3 text-body font-normal text-text"
               [value]="from()"
               (input)="typedDay('from', $event)"
+              (blur)="takeDay('from')"
             />
           </label>
 
@@ -90,6 +91,7 @@
               [attr.aria-describedby]="endBeforeStart() ? 'filter-range-error' : null"
               [value]="to()"
               (input)="typedDay('to', $event)"
+              (blur)="takeDay('to')"
             />
           </label>
         </div>
@@ -179,6 +181,7 @@
         appButton="primary"
         type="button"
         size="dialog"
+        data-show
         [off]="results() === 0 || endBeforeStart()"
         (click)="show()"
       >
@@ -188,16 +191,17 @@
   </app-dialog>
 } @else {
   <!-- Catches the click beside it. -->
-  <div class="fixed inset-0 z-20" (click)="closed.emit()" aria-hidden="true"></div>
+  <div class="fixed inset-0 z-20" (click)="close()" aria-hidden="true"></div>
 
   <div
     class="absolute z-30 flex max-h-[70vh] w-details max-w-[calc(100vw-(--spacing(8)))] flex-col gap-4 overflow-y-auto rounded-panel border border-line bg-raised p-5 text-text shadow-overlay"
     role="dialog"
     aria-label="Filters"
     data-panel
+    (focusout)="onFocusOut($event)"
   >
     <div class="flex items-center gap-3">
-      <h2 class="mr-auto text-heading">Filters</h2>
+      <h2 class="mr-auto text-heading" tabindex="-1" data-heading>Filters</h2>
 
       @if (anyOn()) {
         <button appButton="quiet" type="button" size="small" (click)="clearAll()">Clear all</button>
@@ -207,7 +211,7 @@
         type="button"
         class="inline-flex size-8 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
         aria-label="Close"
-        (click)="closed.emit()"
+        (click)="close()"
       >
         <app-icon name="x" />
       </button>
