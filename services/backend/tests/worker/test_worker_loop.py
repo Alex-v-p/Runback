@@ -1,0 +1,177 @@
+from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from runback.activity.service import OWNER
+from runback.core.correlation import current_correlation_id
+from runback.jobs import service
+from runback.jobs.contracts import (
+    JobContext,
+    JobHandler,
+    PermanentJobError,
+    RetryableJobError,
+)
+from runback.jobs.models import Job, JobAttempt
+
+
+class Work(BaseModel):
+    pass
+
+
+@pytest.fixture
+def run_work(db: Session, add_job_handler, run_jobs) -> Callable[..., Job]:
+    """Queues one job for the given function, runs what is due and returns the job."""
+
+    def run(work: Callable[[JobContext, Work], dict | None], **options) -> Job:
+        add_job_handler(JobHandler(kind="test.work", payload=Work, resource="cpu", run=work))
+        job = service.enqueue(db, "test.work", Work(), dedupe_key="one", requested_by=OWNER, **options)
+        db.commit()
+
+        run_jobs()
+        db.refresh(job)
+
+        return job
+
+    return run
+
+
+def outcomes(db: Session) -> list[str | None]:
+    return list(db.scalars(select(JobAttempt.outcome).order_by(JobAttempt.number)))
+
+
+def test_a_job_runs_with_its_correlation_and_private_scratch_space(run_work, stores: Path):
+    request_id = uuid4()
+    seen: dict[str, object] = {}
+
+    def work(context: JobContext, _work: Work) -> dict:
+        seen["correlation"] = current_correlation_id()
+        seen["folder"] = context.scratch_dir
+        (context.scratch_dir / "partial.mp4").touch()
+        context.progress(3, 4, unit="files", stage="copying")
+
+        return {"files": 3}
+
+    job = run_work(work, correlation_id=request_id)
+
+    assert (job.state, job.result, job.progress_done, job.stage) == ("succeeded", {"files": 3}, 3, "copying")
+    assert job.lease_token is None
+    assert seen["correlation"] == request_id
+    assert Path(str(seen["folder"])).parent == stores / "scratch"
+    assert list((stores / "scratch").iterdir()) == []
+
+
+def test_a_retryable_error_queues_the_job_for_later(run_work, db: Session):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise RetryableJobError("source_offline", "The archive is offline.", timedelta(minutes=5))
+
+    job = run_work(work)
+
+    assert (job.state, job.attempts, job.error_code) == ("queued", 1, "source_offline")
+    assert job.run_after is not None
+    assert outcomes(db) == ["retrying"]
+
+
+def test_retries_are_bounded_and_can_be_granted_again(run_work, run_jobs, db: Session):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise RetryableJobError("busy", "Busy.", timedelta(seconds=-1))
+
+    job = run_work(work)
+    assert (job.state, job.attempts) == ("failed", 3)
+
+    service.retry(db, job.id)
+    db.commit()
+    run_jobs()
+    db.refresh(job)
+
+    assert (job.state, job.attempts) == ("failed", 6)
+
+
+def test_a_permanent_error_is_not_retried(run_work, db: Session):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise PermanentJobError("damaged", "The file is damaged.")
+
+    job = run_work(work)
+
+    assert (job.state, job.error_detail) == ("failed", "The file is damaged.")
+    assert outcomes(db) == ["failed"]
+
+
+def test_an_unexpected_error_does_not_show_its_text(run_work):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise RuntimeError("/private/path")
+
+    job = run_work(work)
+
+    assert (job.state, job.error_code) == ("queued", "unexpected_error")
+    assert "/private/path" not in job.error_detail
+
+
+def test_a_cancelled_job_stops_at_the_next_check(run_work, db: Session):
+    def work(context: JobContext, _work: Work) -> None:
+        with context.db() as session:
+            service.request_cancel(session, context.job_id)
+
+        context.check_stop()
+        raise AssertionError("not reached")
+
+    assert run_work(work).state == "cancelled"
+    assert outcomes(db) == ["cancelled"]
+
+
+def test_a_paused_job_continues_from_its_checkpoint(run_work, run_jobs, db: Session):
+    def work(context: JobContext, _work: Work) -> dict:
+        done = context.load_checkpoint("part-1")
+
+        if done is not None:
+            return done
+
+        context.checkpoint("part-1", {"frames": 0})
+        context.checkpoint("part-1", {"frames": 12})
+
+        with context.db() as session:
+            service.request_pause(session, context.job_id)
+
+        context.check_stop()
+        raise AssertionError("not reached")
+
+    job = run_work(work)
+    assert (job.state, outcomes(db)) == ("paused", ["paused"])
+
+    service.resume(db, job.id)
+    db.commit()
+    run_jobs()
+    db.refresh(job)
+
+    assert (job.state, job.result) == ("succeeded", {"frames": 12})
+
+
+def test_urgent_jobs_run_first(db: Session, add_job_handler, run_jobs):
+    order: list[str] = []
+
+    class Named(BaseModel):
+        name: str
+
+    add_job_handler(
+        JobHandler(
+            kind="test.named",
+            payload=Named,
+            resource="media",
+            run=lambda _context, work: order.append(work.name),
+        )
+    )
+
+    for name, priority in (("later", 200), ("first", 10), ("normal", 100)):
+        service.enqueue(
+            db, "test.named", Named(name=name), dedupe_key=name, requested_by=OWNER, priority=priority
+        )
+
+    db.commit()
+
+    assert run_jobs() == 3
+    assert order == ["first", "normal", "later"]

@@ -1,0 +1,85 @@
+"""What the owner makes while browsing. It hangs on content, recordings or entries, never on a path."""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Text, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from runback.core import clock
+from runback.core.db import Base, Json
+from runback.core.ids import new_id
+
+
+class Bookmark(Base):
+    """The owner's mark on a moment. The position, title and note are on the moment itself."""
+
+    __tablename__ = "bookmark"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    moment_id: Mapped[UUID] = mapped_column(ForeignKey("moment.id"))
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    deleted_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index(
+            "uq_bookmark_live_moment", "moment_id", unique=True, postgresql_where=text("deleted_at IS NULL")
+        ),
+    )
+
+
+class PlaybackPosition(Base):
+    __tablename__ = "playback_position"
+
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), primary_key=True)
+    position_ms: Mapped[int] = mapped_column(BigInteger)
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    finished: Mapped[bool] = mapped_column(default=False)
+    # Taken out of "continue watching" by the owner; the position itself stays.
+    dismissed_at: Mapped[datetime | None]
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now, index=True)
+
+
+class OpenedItem(Base):
+    __tablename__ = "opened_item"
+
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"), primary_key=True)
+    opened_at: Mapped[datetime] = mapped_column(default=clock.now, index=True)
+    # Where the owner left off in something without a timeline, such as the last page of a PDF.
+    position: Mapped[Json | None]
+
+
+class Note(Base):
+    __tablename__ = "note"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    content_id: Mapped[UUID | None] = mapped_column(ForeignKey("content.id"), index=True)
+    entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
+    recording_id: Mapped[UUID | None] = mapped_column(ForeignKey("recording.id"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(content_id, entry_id, recording_id) >= 1", name="has_target"),
+    )
+
+
+class SavedSearch(Base):
+    __tablename__ = "saved_search"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(Text)
+    scope: Mapped[Json | None]
+    filters: Mapped[Json | None]
+    sort: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+
+
+class BrowseState(Base):
+    __tablename__ = "browse_state"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[Json]
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)

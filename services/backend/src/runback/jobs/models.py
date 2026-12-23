@@ -1,0 +1,96 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from sqlalchemy import ForeignKey, Index, Text, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from runback.core import clock
+from runback.core.config import JobResource
+from runback.core.db import Base, Json
+from runback.core.enums import one_of
+from runback.core.ids import new_id
+
+JobState = Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"]
+AttemptOutcome = Literal["succeeded", "failed", "retrying", "cancelled", "paused", "lost"]
+
+# While a job is in one of these states, no second job with the same kind and dedupe key exists.
+ACTIVE_STATES: tuple[JobState, ...] = ("queued", "running", "paused")
+ACTIVE_JOB_PREDICATE = text("state IN ('queued', 'running', 'paused')")
+
+DEFAULT_PRIORITY = 100
+
+
+class Job(Base):
+    __tablename__ = "job"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    kind: Mapped[str] = mapped_column(Text)
+    payload: Mapped[Json]
+    dedupe_key: Mapped[str] = mapped_column(Text)
+    state: Mapped[JobState] = mapped_column(Text, default="queued")
+    resource: Mapped[JobResource] = mapped_column(Text)
+    # Lower runs first.
+    priority: Mapped[int] = mapped_column(default=DEFAULT_PRIORITY)
+    attempts: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int]
+    run_after: Mapped[datetime | None]
+
+    lease_owner: Mapped[str | None] = mapped_column(Text)
+    lease_token: Mapped[UUID | None]
+    lease_expires_at: Mapped[datetime | None]
+    cancel_requested_at: Mapped[datetime | None]
+    pause_requested_at: Mapped[datetime | None]
+
+    progress_done: Mapped[float | None]
+    progress_total: Mapped[float | None]
+    progress_unit: Mapped[str | None] = mapped_column(Text)
+    stage: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[Json | None]
+
+    correlation_id: Mapped[UUID | None] = mapped_column(index=True)
+    requested_by: Mapped[str] = mapped_column(Text)
+    parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        one_of("state", JobState),
+        one_of("resource", JobResource),
+        Index(
+            "uq_job_active_dedupe_key",
+            "kind",
+            "dedupe_key",
+            unique=True,
+            postgresql_where=ACTIVE_JOB_PREDICATE,
+        ),
+        Index(None, "state", "resource", "priority", "created_at"),
+    )
+
+
+class JobAttempt(Base):
+    __tablename__ = "job_attempt"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("job.id"))
+    number: Mapped[int]
+    worker: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(default=clock.now)
+    finished_at: Mapped[datetime | None]
+    outcome: Mapped[AttemptOutcome | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (one_of("outcome", AttemptOutcome), UniqueConstraint("job_id", "number"))
+
+
+class JobCheckpoint(Base):
+    __tablename__ = "job_checkpoint"
+
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("job.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    data: Mapped[Json]
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
