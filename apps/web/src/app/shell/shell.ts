@@ -41,9 +41,9 @@ export class Shell {
   constructor() {
     this.appInfo.load();
 
-    // The first request may have failed while the server was still starting.
+    // A request may have failed while the server was still starting, before or after a good check.
     effect(() => {
-      if (this.reachability() === 'reachable') {
+      if (this.serverStatus.successfulChecks() > 0) {
         untracked(() => this.appInfo.loadIfMissing());
       }
     });

@@ -21,7 +21,12 @@ export class ServerStatus {
   private readonly state = signal<ServerReachability>('checking');
   private pendingCheck?: Subscription;
 
+  private readonly successCount = signal(0);
+
   readonly reachability = this.state.asReadonly();
+
+  /** Changes after every successful check, also when the server was reachable already. */
+  readonly successfulChecks = this.successCount.asReadonly();
 
   constructor() {
     const timer = setInterval(() => this.check(), CHECK_INTERVAL_MS);
@@ -41,7 +46,10 @@ export class ServerStatus {
       .get('/health')
       .pipe(timeout(ANSWER_TIMEOUT_MS))
       .subscribe({
-        next: () => this.state.set('reachable'),
+        next: () => {
+          this.state.set('reachable');
+          this.successCount.update((count) => count + 1);
+        },
         error: (error: unknown) => this.state.set(isFailing(error) ? 'failing' : 'unreachable'),
       });
   }
