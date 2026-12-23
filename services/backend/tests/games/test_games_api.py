@@ -11,10 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.core import clock
-from runback.games.frames import frame_reader
+from runback.games import frames
 from runback.games.models import Rendition
-from runback.games.pairs import AcceptedPair, accept_pairs
+from runback.games.pairs import ALIGNMENT_JOB, AcceptedPair, accept_pairs
 from runback.games.service import on_content_ready
+from runback.jobs.models import Job
+from runback.media.contracts import MediaToolError
 from runback.sources.local import LocalFileSource
 from runback.sources.models import Content, Entry
 from tests.conftest import FIXTURES
@@ -355,13 +357,24 @@ def test_a_check_that_cannot_open_the_files_keeps_the_earlier_result(
     assert (rendition.evidence or {})["reason"] == "The pictures match."
 
 
-def test_a_playlist_named_as_a_video_is_not_opened(tmp_path: Path):
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("needs ffmpeg")
+def test_a_failing_share_is_no_evidence_about_a_copy(
+    db: Session,
+    library: Library,
+    real_videos: dict[str, Entry],
+    run_jobs: Callable[[], int],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise MediaToolError("source_unreadable", "The file could not be read.")
 
-    video = FIXTURES / "generated" / "source" / "run-1.mp4"
-    playlist = tmp_path / "take.mp4"
-    playlist.write_text(f"ffconcat version 1.0\nfile '{video}'\n", encoding="utf-8")
+    monkeypatch.setattr(frames, "extract_frame", fail)
+    accept_pairs(db, [AcceptedPair(item) for item in library.candidate_ids()])
+    db.commit()
+    run_jobs()
+    db.expire_all()
 
-    assert frame_reader(video)(1000) is not None
-    assert frame_reader(playlist)(1000) is None
+    checks = db.scalars(select(Job).where(Job.kind == ALIGNMENT_JOB)).all()
+    copies = db.scalars(select(Rendition).where(Rendition.home_recording_id.is_not(None))).all()
+
+    assert {(job.state, job.error_code) for job in checks} == {("queued", "source_unreadable")}
+    assert {(copy.alignment, copy.evidence is None) for copy in copies} == {("unverified", True)}

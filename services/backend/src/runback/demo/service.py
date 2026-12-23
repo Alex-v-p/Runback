@@ -18,6 +18,8 @@ from pydantic import BaseModel, ValidationError
 
 from runback.core.config import DemoLibrary, Settings
 from runback.core.errors import StartupRefused
+from runback.demo.edge_cases_documents import add_documents_and_images
+from runback.demo.edge_cases_video import EdgeCaseError, build_edge_case_videos
 
 # Next to the share roots, never inside one, so the library does not show them.
 MARKER_NAME = ".runback-demo.json"
@@ -134,9 +136,19 @@ def _build_signal_ridge(fixtures: Path, staging: Path) -> None:
             shutil.copyfile(video, target / video.name)
 
 
+def _build_edge_cases(_fixtures: Path, staging: Path) -> None:
+    try:
+        build_edge_case_videos(staging)
+    except EdgeCaseError as error:
+        raise DemoLibraryError(str(error)) from error
+
+    add_documents_and_images(staging)
+
+
 DEMO_SHARES: dict[DemoLibrary, DemoShares] = {
     "mixed-smb": DemoShares(("Recordings", "Recordings-Archive"), _build_mixed_smb),
     "signal-ridge": DemoShares(("Signal-Ridge",), _build_signal_ridge),
+    "edge-cases": DemoShares(("Recordings", "Recordings-Archive"), _build_edge_cases),
 }
 
 

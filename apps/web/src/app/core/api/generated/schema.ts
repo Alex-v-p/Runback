@@ -1435,6 +1435,230 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/media/frames/{frame_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Saved Frame */
+    get: operations['get_saved_frame'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete Saved Frame
+     * @description Can be undone with `restore`.
+     */
+    delete: operations['delete_saved_frame'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/frames/{frame_id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Saved Frame File */
+    get: operations['get_saved_frame_file'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/frames/{frame_id}/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Restore Saved Frame */
+    post: operations['restore_saved_frame'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/previews/{preview_id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Preview File */
+    get: operations['get_preview_file'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Video */
+    get: operations['get_video'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Original Video
+     * @description The recording itself, byte for byte. Anything that is not a known video is only a download.
+     */
+    get: operations['get_original_video'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/frames': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Saved Frames */
+    get: operations['list_saved_frames'];
+    put?: never;
+    /**
+     * Save Video Frame
+     * @description Saves the picture that is on screen at this moment, at full size.
+     */
+    post: operations['save_video_frame'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/full-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Full Check
+     * @description Reads the whole video to find out which parts can be played.
+     */
+    post: operations['start_full_check'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/previews': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create Preview
+     * @description Makes a version that browsers can play. `playback` in the details says what it will change.
+     */
+    post: operations['create_preview'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/seek-sheets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Seek Sheets
+     * @description Small pictures along the timeline, for showing where a jump will land.
+     */
+    get: operations['list_seek_sheets'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/seek-sheets/{index}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Seek Sheet */
+    get: operations['get_seek_sheet'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/media/{content_id}/thumbnail': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Video Thumbnail */
+    get: operations['get_video_thumbnail'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/playthroughs/{playthrough_id}': {
     parameters: {
       query?: never;
@@ -1931,6 +2155,24 @@ export interface components {
       /** Version */
       version: string;
     };
+    /**
+     * AudioTrack
+     * @description `index` is the track's number in the file. The name is only there when the file has one.
+     */
+    AudioTrack: {
+      /** Channels */
+      channels: number | null;
+      /** Codec */
+      codec: string;
+      /** Index */
+      index: number;
+      /** Is Default */
+      is_default: boolean;
+      /** Language */
+      language: string | null;
+      /** Name */
+      name: string | null;
+    };
     /** AuthStatus */
     AuthStatus: {
       /** Secure Cookies */
@@ -2074,6 +2316,18 @@ export interface components {
       pages?: {
         [key: string]: number;
       };
+    };
+    /**
+     * ChapterMark
+     * @description A mark that the file itself holds, not one of the owner's.
+     */
+    ChapterMark: {
+      /** End Ms */
+      end_ms: number;
+      /** Start Ms */
+      start_ms: number;
+      /** Title */
+      title: string | null;
     };
     /**
      * CheckUpItem
@@ -2556,6 +2810,29 @@ export interface components {
       source: components['schemas']['SourceRef'];
       /** Year */
       year: number | null;
+    };
+    /** FrameRequest */
+    FrameRequest: {
+      /** At Ms */
+      at_ms: number;
+      /**
+       * Keep
+       * @description False: only to download; it is removed after a day.
+       * @default true
+       */
+      keep: boolean;
+    };
+    /** FullCheck */
+    FullCheck: {
+      /** Checked At */
+      checked_at: string | null;
+      /** Job Id */
+      job_id: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
     };
     /** GameCandidateOut */
     GameCandidateOut: {
@@ -3897,6 +4174,60 @@ export interface components {
       /** Title */
       title: string | null;
     };
+    /** Playback */
+    Playback: {
+      /** Default Audio Track */
+      default_audio_track: number | null;
+      fallback: components['schemas']['PlaybackVersion'] | null;
+      /** Free Bytes */
+      free_bytes: number;
+      /** Versions */
+      versions: components['schemas']['PlaybackVersion'][];
+    };
+    /**
+     * PlaybackVersion
+     * @description How one sound track can be played. `original`: the recording itself, untouched.
+     */
+    PlaybackVersion: {
+      /** Audio Track */
+      audio_track: number | null;
+      /** Covers Until Ms */
+      covers_until_ms: number | null;
+      /** Estimated Bytes */
+      estimated_bytes: number | null;
+      /** Gaps */
+      gaps: components['schemas']['PreviewGap'][];
+      /** Height */
+      height: number | null;
+      /** Is Outdated */
+      is_outdated: boolean;
+      /** Job Id */
+      job_id: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'original' | 'preview';
+      /**
+       * Picture
+       * @enum {string}
+       */
+      picture: 'unchanged' | 'converted';
+      /** Preview Id */
+      preview_id: string | null;
+      /** Size Bytes */
+      size_bytes: number | null;
+      /**
+       * Sound
+       * @enum {string}
+       */
+      sound: 'unchanged' | 'converted';
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
+    };
     /** PlaythroughDetail */
     PlaythroughDetail: {
       /** Companions */
@@ -4025,6 +4356,27 @@ export interface components {
        */
       theme: 'dark' | 'light' | 'system';
     };
+    /** PreviewGap */
+    PreviewGap: {
+      /** End Ms */
+      end_ms: number;
+      /** Start Ms */
+      start_ms: number;
+    };
+    /** PreviewRequest */
+    PreviewRequest: {
+      /**
+       * Audio Track
+       * @description None: the default track.
+       */
+      audio_track?: number | null;
+      /**
+       * Convert Picture
+       * @description The browser could not play the unchanged picture.
+       * @default false
+       */
+      convert_picture: boolean;
+    };
     /**
      * Problem
      * @description What every failed request returns. `code` is stable; `detail` is written for the owner.
@@ -4045,6 +4397,14 @@ export interface components {
        * @default about:blank
        */
       type: string;
+    };
+    /** QueuedJob */
+    QueuedJob: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
     };
     /** QuickOpenHit */
     QuickOpenHit: {
@@ -4396,6 +4756,50 @@ export interface components {
        */
       left_playthroughs: string[];
     };
+    /** SavedPicture */
+    SavedPicture: {
+      /** At Ms */
+      at_ms: number;
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Error Code */
+      error_code: string | null;
+      /** Frame Ms */
+      frame_ms: number | null;
+      /** Height */
+      height: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Job Id */
+      job_id: string | null;
+      /** Kept */
+      kept: boolean;
+      /** Size Bytes */
+      size_bytes: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
+      /** Width */
+      width: number | null;
+    };
+    /** SavedPictures */
+    SavedPictures: {
+      /** Items */
+      items: components['schemas']['SavedPicture'][];
+    };
     /** SavedSearchChange */
     SavedSearchChange: {
       /**
@@ -4507,6 +4911,34 @@ export interface components {
       /** Groups */
       groups: components['schemas']['SearchGroup'][];
     };
+    /**
+     * SeekSheet
+     * @description One picture with a grid of frames, row by row, `columns` wide.
+     */
+    SeekSheet: {
+      /** Columns */
+      columns: number;
+      /** Frame Height */
+      frame_height: number | null;
+      /** Frame Width */
+      frame_width: number | null;
+      /** Frames */
+      frames: (number | null)[];
+      /** Index */
+      index: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
+    };
+    /** SeekSheets */
+    SeekSheets: {
+      /** Interval Ms */
+      interval_ms: number;
+      /** Sheets */
+      sheets: components['schemas']['SeekSheet'][];
+    };
     /** SetupRequest */
     SetupRequest: {
       /** Password */
@@ -4582,6 +5014,17 @@ export interface components {
       id: string;
       /** Name */
       name: string;
+    };
+    /** SubtitleTrack */
+    SubtitleTrack: {
+      /** Codec */
+      codec: string;
+      /** Index */
+      index: number;
+      /** Language */
+      language: string | null;
+      /** Name */
+      name: string | null;
     };
     /**
      * Totals
@@ -4687,6 +5130,71 @@ export interface components {
        * @enum {string}
        */
       role: 'original' | 'copy' | 'excerpt' | 'unknown';
+    };
+    /** VideoDetails */
+    VideoDetails: {
+      /** Audio Tracks */
+      audio_tracks: components['schemas']['AudioTrack'][];
+      /** Availability */
+      availability:
+        'available' | ('unknown' | 'missing' | 'offline' | 'denied' | 'changed' | 'unreadable');
+      /** Chapters */
+      chapters: components['schemas']['ChapterMark'][];
+      /** Container */
+      container: string | null;
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Duration Source */
+      duration_source: ('video_stream' | 'container') | null;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Frame Rate */
+      frame_rate: number | null;
+      full_check: components['schemas']['FullCheck'];
+      /** Height */
+      height: number | null;
+      playback: components['schemas']['Playback'] | null;
+      /** Ranges */
+      ranges: components['schemas']['VideoRange'][];
+      /** Readable Until Ms */
+      readable_until_ms: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'pending' | 'ok' | 'partial' | 'failed';
+      /** Subtitle Tracks */
+      subtitle_tracks: components['schemas']['SubtitleTrack'][];
+      /**
+       * Thumbnail
+       * @enum {string}
+       */
+      thumbnail: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
+      /** Variable Frame Rate */
+      variable_frame_rate: boolean | null;
+      /** Video Codec */
+      video_codec: string | null;
+      /** Width */
+      width: number | null;
+    };
+    /** VideoRange */
+    VideoRange: {
+      /** End Ms */
+      end_ms: number;
+      /** Start Ms */
+      start_ms: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'readable' | 'failed' | 'unverified';
     };
   };
   responses: never;
@@ -7796,6 +8304,536 @@ export interface operations {
         content: {
           'application/json': components['schemas']['UndoResult'];
         };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_saved_frame: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        frame_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedPicture'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  delete_saved_frame: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        frame_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedPicture'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_saved_frame_file: {
+    parameters: {
+      query?: {
+        download?: boolean;
+      };
+      header?: never;
+      path: {
+        frame_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The whole file. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The requested bytes. */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The browser already has this version. */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The range starts after the end of the file. */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  restore_saved_frame: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        frame_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedPicture'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_preview_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        preview_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The whole file. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The requested bytes. */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The browser already has this version. */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The range starts after the end of the file. */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_video: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VideoDetails'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_original_video: {
+    parameters: {
+      query?: {
+        download?: boolean;
+      };
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The whole file. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The requested bytes. */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': unknown;
+        };
+      };
+      /** @description The browser already has this version. */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The range starts after the end of the file. */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_saved_frames: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedPictures'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  save_video_frame: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FrameRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedPicture'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  start_full_check: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['QueuedJob'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  create_preview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PreviewRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PlaybackVersion'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_seek_sheets: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SeekSheets'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_seek_sheet: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+        index: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/jpeg': unknown;
+        };
+      };
+      /** @description The browser already has this version. */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_video_thumbnail: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/jpeg': unknown;
+        };
+      };
+      /** @description The browser already has this version. */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description The request failed. */
       default: {

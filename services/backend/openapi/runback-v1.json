@@ -764,6 +764,66 @@
         "title": "AppInfo",
         "type": "object"
       },
+      "AudioTrack": {
+        "description": "`index` is the track's number in the file. The name is only there when the file has one.",
+        "properties": {
+          "channels": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          },
+          "codec": {
+            "title": "Codec",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "language",
+          "channels",
+          "codec",
+          "is_default"
+        ],
+        "title": "AudioTrack",
+        "type": "object"
+      },
       "AuthStatus": {
         "properties": {
           "secure_cookies": {
@@ -1198,6 +1258,37 @@
           "from_content_id"
         ],
         "title": "CarryOverInput",
+        "type": "object"
+      },
+      "ChapterMark": {
+        "description": "A mark that the file itself holds, not one of the owner's.",
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "title"
+        ],
+        "title": "ChapterMark",
         "type": "object"
       },
       "CheckUpItem": {
@@ -2425,6 +2516,74 @@
           "origin"
         ],
         "title": "FolderRef",
+        "type": "object"
+      },
+      "FrameRequest": {
+        "properties": {
+          "at_ms": {
+            "maximum": 9007199254740992.0,
+            "minimum": 0.0,
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "keep": {
+            "default": true,
+            "description": "False: only to download; it is removed after a day.",
+            "title": "Keep",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at_ms"
+        ],
+        "title": "FrameRequest",
+        "type": "object"
+      },
+      "FullCheck": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "state": {
+            "enum": [
+              "not_made",
+              "waiting",
+              "running",
+              "ready",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "checked_at",
+          "job_id"
+        ],
+        "title": "FullCheck",
         "type": "object"
       },
       "GameCandidateOut": {
@@ -6102,6 +6261,198 @@
         "title": "PdfDetails",
         "type": "object"
       },
+      "Playback": {
+        "properties": {
+          "default_audio_track": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Audio Track"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaybackVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "free_bytes": {
+            "title": "Free Bytes",
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/PlaybackVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "default_audio_track",
+          "versions",
+          "fallback",
+          "free_bytes"
+        ],
+        "title": "Playback",
+        "type": "object"
+      },
+      "PlaybackVersion": {
+        "description": "How one sound track can be played. `original`: the recording itself, untouched.",
+        "properties": {
+          "audio_track": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Track"
+          },
+          "covers_until_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covers Until Ms"
+          },
+          "estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewGap"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "is_outdated": {
+            "title": "Is Outdated",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "kind": {
+            "enum": [
+              "original",
+              "preview"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "picture": {
+            "enum": [
+              "unchanged",
+              "converted"
+            ],
+            "title": "Picture",
+            "type": "string"
+          },
+          "preview_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Id"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "sound": {
+            "enum": [
+              "unchanged",
+              "converted"
+            ],
+            "title": "Sound",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_made",
+              "waiting",
+              "running",
+              "ready",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "audio_track",
+          "picture",
+          "sound",
+          "height",
+          "state",
+          "preview_id",
+          "job_id",
+          "size_bytes",
+          "estimated_bytes",
+          "is_outdated",
+          "covers_until_ms",
+          "gaps"
+        ],
+        "title": "PlaybackVersion",
+        "type": "object"
+      },
       "PlaythroughDetail": {
         "properties": {
           "companions": {
@@ -6429,6 +6780,48 @@
         "title": "PreferencesUpdate",
         "type": "object"
       },
+      "PreviewGap": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "PreviewGap",
+        "type": "object"
+      },
+      "PreviewRequest": {
+        "properties": {
+          "audio_track": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: the default track.",
+            "title": "Audio Track"
+          },
+          "convert_picture": {
+            "default": false,
+            "description": "The browser could not play the unchanged picture.",
+            "title": "Convert Picture",
+            "type": "boolean"
+          }
+        },
+        "title": "PreviewRequest",
+        "type": "object"
+      },
       "Problem": {
         "description": "What every failed request returns. `code` is stable; `detail` is written for the owner.",
         "properties": {
@@ -6474,6 +6867,20 @@
           "correlation_id"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "QueuedJob": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "QueuedJob",
         "type": "object"
       },
       "QuickOpenHit": {
@@ -7370,6 +7777,144 @@
         "title": "SavedOut",
         "type": "object"
       },
+      "SavedPicture": {
+        "properties": {
+          "at_ms": {
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "frame_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ms"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "state": {
+            "enum": [
+              "not_made",
+              "waiting",
+              "running",
+              "ready",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "id",
+          "content_id",
+          "at_ms",
+          "frame_ms",
+          "kept",
+          "state",
+          "job_id",
+          "error_code",
+          "width",
+          "height",
+          "size_bytes",
+          "created_at"
+        ],
+        "title": "SavedPicture",
+        "type": "object"
+      },
+      "SavedPictures": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SavedPicture"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SavedPictures",
+        "type": "object"
+      },
       "SavedSearchChange": {
         "properties": {
           "event_id": {
@@ -7719,6 +8264,98 @@
         "title": "SearchResults",
         "type": "object"
       },
+      "SeekSheet": {
+        "description": "One picture with a grid of frames, row by row, `columns` wide.",
+        "properties": {
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "frame_height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Height"
+          },
+          "frame_width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Width"
+          },
+          "frames": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Frames",
+            "type": "array"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "not_made",
+              "waiting",
+              "running",
+              "ready",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "state",
+          "columns",
+          "frame_width",
+          "frame_height",
+          "frames"
+        ],
+        "title": "SeekSheet",
+        "type": "object"
+      },
+      "SeekSheets": {
+        "properties": {
+          "interval_ms": {
+            "title": "Interval Ms",
+            "type": "integer"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/SeekSheet"
+            },
+            "title": "Sheets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "interval_ms",
+          "sheets"
+        ],
+        "title": "SeekSheets",
+        "type": "object"
+      },
       "SetupRequest": {
         "properties": {
           "password": {
@@ -7881,6 +8518,48 @@
           "name"
         ],
         "title": "SourceRef",
+        "type": "object"
+      },
+      "SubtitleTrack": {
+        "properties": {
+          "codec": {
+            "title": "Codec",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "language",
+          "codec"
+        ],
+        "title": "SubtitleTrack",
         "type": "object"
       },
       "Totals": {
@@ -8129,6 +8808,276 @@
           "files"
         ],
         "title": "VersionOut",
+        "type": "object"
+      },
+      "VideoDetails": {
+        "properties": {
+          "audio_tracks": {
+            "items": {
+              "$ref": "#/components/schemas/AudioTrack"
+            },
+            "title": "Audio Tracks",
+            "type": "array"
+          },
+          "availability": {
+            "anyOf": [
+              {
+                "const": "available",
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "unknown",
+                  "missing",
+                  "offline",
+                  "denied",
+                  "changed",
+                  "unreadable"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "Availability"
+          },
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterMark"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          },
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "duration_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "video_stream",
+                  "container"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Source"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "frame_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Rate"
+          },
+          "full_check": {
+            "$ref": "#/components/schemas/FullCheck"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Playback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/VideoRange"
+            },
+            "title": "Ranges",
+            "type": "array"
+          },
+          "readable_until_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable Until Ms"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "ok",
+              "partial",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subtitle_tracks": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleTrack"
+            },
+            "title": "Subtitle Tracks",
+            "type": "array"
+          },
+          "thumbnail": {
+            "enum": [
+              "not_made",
+              "waiting",
+              "running",
+              "ready",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Thumbnail",
+            "type": "string"
+          },
+          "variable_frame_rate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variable Frame Rate"
+          },
+          "video_codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Codec"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "content_id",
+          "state",
+          "availability",
+          "error_code",
+          "error_detail",
+          "container",
+          "duration_ms",
+          "duration_source",
+          "width",
+          "height",
+          "frame_rate",
+          "variable_frame_rate",
+          "video_codec",
+          "audio_tracks",
+          "subtitle_tracks",
+          "chapters",
+          "ranges",
+          "readable_until_ms",
+          "full_check",
+          "thumbnail",
+          "playback"
+        ],
+        "title": "VideoDetails",
+        "type": "object"
+      },
+      "VideoRange": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "readable",
+              "failed",
+              "unverified"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "state"
+        ],
+        "title": "VideoRange",
         "type": "object"
       }
     },
@@ -14674,6 +15623,753 @@
         "summary": "Undo Library Change",
         "tags": [
           "library"
+        ]
+      }
+    },
+    "/api/media/frames/{frame_id}": {
+      "delete": {
+        "description": "Can be undone with `restore`.",
+        "operationId": "delete_saved_frame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "frame_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Frame Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Saved Frame",
+        "tags": [
+          "media"
+        ]
+      },
+      "get": {
+        "operationId": "get_saved_frame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "frame_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Frame Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Saved Frame",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/frames/{frame_id}/file": {
+      "get": {
+        "operationId": "get_saved_frame_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "frame_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Frame Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The whole file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The requested bytes."
+          },
+          "304": {
+            "description": "The browser already has this version."
+          },
+          "416": {
+            "description": "The range starts after the end of the file."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Saved Frame File",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/frames/{frame_id}/restore": {
+      "post": {
+        "operationId": "restore_saved_frame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "frame_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Frame Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Restore Saved Frame",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/previews/{preview_id}/file": {
+      "get": {
+        "operationId": "get_preview_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Preview Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The whole file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The requested bytes."
+          },
+          "304": {
+            "description": "The browser already has this version."
+          },
+          "416": {
+            "description": "The range starts after the end of the file."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Preview File",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}": {
+      "get": {
+        "operationId": "get_video",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoDetails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Video",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/file": {
+      "get": {
+        "description": "The recording itself, byte for byte. Anything that is not a known video is only a download.",
+        "operationId": "get_original_video",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The whole file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The requested bytes."
+          },
+          "304": {
+            "description": "The browser already has this version."
+          },
+          "416": {
+            "description": "The range starts after the end of the file."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Original Video",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/frames": {
+      "get": {
+        "operationId": "list_saved_frames",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPictures"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Saved Frames",
+        "tags": [
+          "media"
+        ]
+      },
+      "post": {
+        "description": "Saves the picture that is on screen at this moment, at full size.",
+        "operationId": "save_video_frame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save Video Frame",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/full-check": {
+      "post": {
+        "description": "Reads the whole video to find out which parts can be played.",
+        "operationId": "start_full_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Start Full Check",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/previews": {
+      "post": {
+        "description": "Makes a version that browsers can play. `playback` in the details says what it will change.",
+        "operationId": "create_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create Preview",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/seek-sheets": {
+      "get": {
+        "description": "Small pictures along the timeline, for showing where a jump will land.",
+        "operationId": "list_seek_sheets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeekSheets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Seek Sheets",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/seek-sheets/{index}": {
+      "get": {
+        "operationId": "get_seek_sheet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "maximum": 9999,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "The picture."
+          },
+          "304": {
+            "description": "The browser already has this version."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Seek Sheet",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/media/{content_id}/thumbnail": {
+      "get": {
+        "operationId": "get_video_thumbnail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "The picture."
+          },
+          "304": {
+            "description": "The browser already has this version."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Video Thumbnail",
+        "tags": [
+          "media"
         ]
       }
     },

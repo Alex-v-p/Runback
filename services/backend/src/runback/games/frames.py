@@ -1,66 +1,54 @@
-"""Small grey frames of a video, to compare two versions with.
+"""Small grey frames of a video, to compare two versions with."""
 
-ASSUMPTION(B5): a stopgap until `media.service.extract_frame` is merged; it should replace `_read_frame`,
-because it also knows the damaged ranges. Until then this has the same limits as `media.ffmpeg`: local
-files only, no playlists or other formats that open more files, and limits on time and memory. The output
-is one small picture.
-"""
-
-import os
-import subprocess
+from datetime import timedelta
 from pathlib import Path
 
 from PIL import Image
 
 from runback.games.alignment import FRAME_SIZE, FrameReader
+from runback.jobs.contracts import RetryableJobError
+from runback.media.contracts import MediaToolError, StopCheck
+from runback.media.service import OpenVideo, extract_frame
 
-FRAME_TIMEOUT_SECONDS = 60
-# Address space, so more than what is really used.
-MEMORY_LIMIT_BYTES = 4 * 1024**3
-ALLOWED_FORMATS = "mov,matroska,avi,mpegts,mpeg,flv,asf"
+# Larger than what is compared: the last step down averages, so that compression does not count.
+EXTRACTED_WIDTH = FRAME_SIZE[0] * 5
+
+RETRY_AFTER = timedelta(minutes=5)
 
 
-def frame_reader(path: Path) -> FrameReader:
-    """Repeated positions are read once."""
+def frame_reader(video: OpenVideo, scratch_dir: Path, check_stop: StopCheck | None = None) -> FrameReader:
+    """Repeated positions are read once. A share or disk that fails is no evidence: the job tries again."""
     frames: dict[int, Image.Image | None] = {}
 
     def read(position_ms: int) -> Image.Image | None:
         if position_ms not in frames:
-            frames[position_ms] = _read_frame(path, position_ms)
+            frames[position_ms] = _read_frame(video, position_ms, scratch_dir, check_stop)
 
         return frames[position_ms]
 
     return read
 
 
-def _read_frame(path: Path, position_ms: int) -> Image.Image | None:
-    width, height = FRAME_SIZE
-    command = [
-        *("prlimit", f"--as={MEMORY_LIMIT_BYTES}", "--core=0", "--"),
-        *("ffmpeg", "-v", "error", "-nostdin"),
-        *("-protocol_whitelist", "file", "-format_whitelist", ALLOWED_FORMATS),
-        *("-ss", f"{position_ms / 1000:.3f}", "-i", f"file:{path}"),
-        *("-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={width}:{height}:flags=area,format=gray"),
-        *("-f", "rawvideo", "pipe:1"),
-    ]
-
-    # One memory pool per thread would count towards the address space limit.
-    environment = {"PATH": os.environ.get("PATH", os.defpath), "MALLOC_ARENA_MAX": "2"}
+def _read_frame(
+    video: OpenVideo, position_ms: int, scratch_dir: Path, check_stop: StopCheck | None
+) -> Image.Image | None:
+    output = scratch_dir / "compared-frame.png"
 
     try:
-        run = subprocess.run(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=FRAME_TIMEOUT_SECONDS,
-            env=environment,
+        extract_frame(
+            video,
+            position_ms,
+            output,
+            scratch_dir=scratch_dir,
+            max_width=EXTRACTED_WIDTH,
+            check_stop=check_stop,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except MediaToolError as problem:
+        if problem.code in ("source_unreadable", "no_space"):
+            raise RetryableJobError(problem.code, problem.detail, RETRY_AFTER) from problem
+
+        # No frame at this position, or a damaged one.
         return None
 
-    # No frame at this position, or a damaged one.
-    if run.returncode != 0 or len(run.stdout) != width * height:
-        return None
-
-    return Image.frombytes("L", FRAME_SIZE, run.stdout)
+    with Image.open(output) as picture:
+        return picture.convert("L").resize(FRAME_SIZE, Image.Resampling.BOX)

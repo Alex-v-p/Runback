@@ -38,10 +38,10 @@ from runback.games.models import CopyCandidate, Playthrough, Recording, Renditio
 from runback.games.refresh import lock_library, refresh_library
 from runback.jobs.contracts import JobContext
 from runback.jobs.service import enqueue
-from runback.media.models import MediaProbe
+from runback.media.contracts import MediaToolError
+from runback.media.service import open_video
 from runback.sources.contracts import ContentUnavailable
 from runback.sources.models import Entry
-from runback.sources.service import open_content
 
 ALIGNMENT_JOB = "games.check_alignment"
 
@@ -280,22 +280,26 @@ def run_alignment_check(context: JobContext, payload: AlignmentPayload) -> dict[
 
         recording_id = rendition.recording_id
         original_id = _original_content(db, recording_id)
-        durations = [_duration(db, content_id) for content_id in (original_id, payload.content_id)]
 
         try:
-            paths = [open_content(db, item).local_path() for item in (original_id, payload.content_id)]
+            videos = [open_video(db, item) for item in (original_id, payload.content_id)]
         except ContentUnavailable as error:
             reason = NOT_CHECKED.get(error.reason, "Not checked: the file cannot be read now.")
             result = AlignmentResult("unverified", reason)
             _save_alignment(db, rendition, result, compared=False)
             return {"verdict": result.verdict, "reason": error.reason}
+        except MediaToolError as error:
+            result = AlignmentResult("unverified", f"Not checked: {error.detail}")
+            _save_alignment(db, rendition, result, compared=False)
+            return {"verdict": result.verdict, "reason": error.code}
 
     # Outside a transaction: reading frames from a share can take minutes.
-    known = [duration for duration in durations if duration is not None]
+    known = [video.duration_ms for video in videos if video.duration_ms is not None]
     compared = len(known) == 2
 
     if compared:
-        result = compare(frame_reader(paths[0]), frame_reader(paths[1]), min(known), context.check_stop)
+        original, copy = (frame_reader(video, context.scratch_dir, context.check_stop) for video in videos)
+        result = compare(original, copy, min(known), context.check_stop)
     else:
         result = AlignmentResult("unverified", "Not checked: the length of a file is unknown.")
 
@@ -334,10 +338,6 @@ def _original_content(db: Session, recording_id: UUID) -> UUID:
         .where(Rendition.recording_id == recording_id, Rendition.home_recording_id.is_(None))
         .limit(1)
     ).one()
-
-
-def _duration(db: Session, content_id: UUID) -> int | None:
-    return db.scalar(select(MediaProbe.duration_ms).where(MediaProbe.content_id == content_id))
 
 
 # ---------------------------------------------------------------- helpers

@@ -10,7 +10,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 | `jobs` | `job`, `job_attempt`, `job_checkpoint`, `periodic_slot` | Background work, each try, finished parts, and the last time slot in which each periodic job was started |
 | `sources` | `source`, `dataset`, `entry`, `scan_run`, `scan_error` | Physical location: roots, year folders, files and folders, scans |
 | `sources` | `content`, `content_match`, `entry_content` | Content identity: which bytes, possible matches that wait for a decision, and which entry held them when |
-| `media` | `media_probe`, `readable_range`, `derived_asset` | Facts about a video, and the files made from it |
+| `media` | `media_probe`, `readable_range`, `derived_asset`, `saved_frame` | Facts about a video, the files made from it, and single pictures the owner saved |
 | `documents` | `image_info`, `document_info`, `document_page`, `text_recognition`, `document_reading` | Facts about images and PDFs, searchable page text, how far text recognition got per page, and reading that is busy or ended without a result |
 | `games` | `game`, `game_alias`, `game_rule`, `game_assignment`, `playthrough`, `recording`, `rendition`, `copy_candidate`, `companion_link`, `dismissed_suggestion` | Library meaning |
 | `moments` | `moment` | Positions and intervals in a recording |
@@ -46,6 +46,8 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - `game.removed_at` and `playthrough.removed_at` mark a game whose creation was undone and a playthrough that was taken apart. The rows stay for history and undo, and no list shows them. `playthrough.folder_entry_id` is the folder it was suggested from.
 - A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason, in either order. A rejected pair therefore stays rejected.
 - `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
+- `media_probe.duration_source` says whether the length comes from the picture or the container. `chapters` are facts of the file, apart from the owner's bookmarks. `full_checked_at` is set once the whole video was read; `full_check_job_id` is the latest request for that.
+- A `saved_frame` with `kept` is in the saved store and stays; `deleted_at` marks one the owner removed, which can be put back. The others were only downloaded and go at `expires_at`.
 - `dismissed_suggestion` holds the questions the owner does not want to see again, by key.
 - A page has at most one `document_page` per `text_source`: embedded text and recognised text (`ocr`) live side by side and neither replaces the other. An image is page 1.
 - `document_reading` says why nothing is known about a file yet, such as an offline source. That is never damage. The row goes away once the file is read.

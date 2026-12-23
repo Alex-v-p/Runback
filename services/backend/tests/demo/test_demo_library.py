@@ -1,11 +1,12 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from runback.core.config import Settings
 from runback.core.errors import StartupRefused
-from runback.demo import service
+from runback.demo import edge_cases_video, service
 from runback.demo.__main__ import main
 from runback.demo.service import (
     MARKER_NAME,
@@ -52,6 +53,26 @@ def test_signal_ridge_is_a_separate_root_with_videos_only(sources: Path):
     assert len(files) == 5
     assert {path.suffix for path in files} == {".mp4"}
     assert not ANSWER_KEYS & {path.name for path in sources.rglob("*")}
+
+
+def test_edge_cases_have_several_games_and_years_in_both_roots(sources: Path, monkeypatch):
+    # The long recording takes a while to make, and its length does not matter here.
+    monkeypatch.setattr(
+        edge_cases_video, "CLIPS", [replace(clip, seconds=2) for clip in edge_cases_video.CLIPS]
+    )
+
+    added = build_demo_library(sources, FIXTURES, "edge-cases")
+
+    assert added == ["Recordings", "Recordings-Archive"]
+    folders = {path.relative_to(sources).parts[:3] for path in sources.rglob("*") if path.is_file()}
+    assert {(root, year) for root, year, _ in {parts for parts in folders if len(parts) == 3}} == {
+        ("Recordings", "2024"),
+        ("Recordings", "2025"),
+        ("Recordings-Archive", "2022"),
+        ("Recordings-Archive", "2023"),
+    }
+    assert len({game for _, _, game in {parts for parts in folders if len(parts) == 3}}) >= 3
+    assert {".mp4", ".mkv", ".pdf", ".jpg"} <= {path.suffix for path in sources.rglob("*")}
 
 
 def test_a_restart_changes_nothing(sources: Path):
