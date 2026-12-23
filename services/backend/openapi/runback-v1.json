@@ -1097,10 +1097,23 @@
           "kind": {
             "enum": [
               "bookmark",
+              "note",
               "position"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "note_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Id"
           },
           "page_number": {
             "anyOf": [
@@ -1249,7 +1262,7 @@
                 "type": "null"
               }
             ],
-            "description": "On the timeline of the version asked for; null when the two were not compared.",
+            "description": "On the timeline of the version asked for; null when the two were not compared, or when that version does not show this second.",
             "title": "Shown Position Ms"
           },
           "target": {
@@ -3221,7 +3234,7 @@
                 "type": "null"
               }
             ],
-            "description": "The alias or merged title that matched.",
+            "description": "What matched instead of the shown name: an alias, a merged title, or the title that the owner gave the recording.",
             "title": "Matched Name"
           },
           "note": {
@@ -3413,6 +3426,12 @@
             "format": "uuid",
             "title": "Event Id",
             "type": "string"
+          },
+          "position_left": {
+            "default": false,
+            "description": "Only for a carry-over: the owner watched since, so the position was not moved back.",
+            "title": "Position Left",
+            "type": "boolean"
           }
         },
         "required": [

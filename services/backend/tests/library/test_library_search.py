@@ -212,6 +212,53 @@ def test_nothing_of_a_hidden_file_is_found(api, find, share, build):
     }
 
 
+def test_a_search_for_hidden_files_lists_nothing_else(api, share, build):
+    entry = share[f"{RUN_A}/Session 2.mp4"]
+    entry.hidden_at = clock.now()
+    build.db.flush()
+    by_game_name = {group["group"]: group for group in _groups(api, "terraria")}
+    by_file_name = {group["group"]: group for group in _groups(api, "session")}
+
+    assert {name: group["total"] for name, group in by_game_name.items()} == dict.fromkeys(by_game_name, 0)
+    assert [hit["item"]["id"] for hit in by_file_name.pop("names")["hits"]] == [str(entry.id)]
+    assert {group["total"] for group in by_file_name.values()} == {0}
+
+
+def _groups(api, text: str) -> list[dict]:
+    groups: list[dict] = api.get("/search", q=text, hidden_only=True)["groups"]
+
+    return groups
+
+
+def test_a_recording_is_found_by_the_title_the_owner_gave_it(api, share, build):
+    entry = share[f"{RUN_A}/Session 10.mp4"]
+    build.recording(entry).title = "The red harbour"
+    build.file(share.sources["Recordings"], "2024/Old red harbour.txt")
+    build.file(share.sources["Recordings"], "2024/Red things of the harbour.txt")
+    build.db.flush()
+    [quick] = api.get("/quick-open", q="red harbour")
+    first = api.get("/search/names", q="red harbour", limit=2)
+    second = api.get("/search/names", q="red harbour", limit=2, cursor=first["next_cursor"])
+    hits = first["items"] + second["items"]
+
+    assert quick["id"] == str(build.recording(entry).id)
+    assert first["total"] == 3
+    # The title ranks like a name would.
+    assert [(hit["item"]["name"], hit["matched_name"]) for hit in hits] == [
+        ("Old red harbour.txt", None),
+        ("Session 10.mp4", "The red harbour"),
+        ("Red things of the harbour.txt", None),
+    ]
+    assert (
+        api.get("/search/names", q="session 10", folder_id=entry.parent_id)["items"][0]["matched_name"]
+        is None
+    )
+
+    entry.hidden_at = clock.now()
+    build.db.flush()
+    assert api.get("/search/names", q="red harbour")["total"] == 2
+
+
 def test_an_offline_source_stays_searchable(api, find, share, build):
     share.sources["Recordings-Archive"].health = "offline"
     build.db.flush()

@@ -101,7 +101,8 @@ class LibraryBookmark(BaseModel):
     content_id: UUID | None = Field(description="The version it was made in.")
     position_ms: int | None = Field(description="On the timeline of `content_id`.")
     shown_position_ms: int | None = Field(
-        description="On the timeline of the version asked for; null when the two were not compared."
+        description="On the timeline of the version asked for; null when the two were not compared, "
+        "or when that version does not show this second."
     )
     page_number: int | None
     item: LibraryItem | None = Field(description="The file, also when it is hidden or gone.")
@@ -408,6 +409,7 @@ def restore_bookmark(
         target_id=bookmark.id,
         target_label=holder.title,
         summary=f"Brought back the bookmark on {_describe(db, bookmark)}",
+        changes={"title": (None, holder.title), "note": (None, holder.note)},
         parent_event_id=parent_event_id,
         corrects_event_id=corrects_event_id,
     )
@@ -416,29 +418,70 @@ def restore_bookmark(
 
 
 def _place_is_taken(db: Session, bookmark: Bookmark) -> bool:
-    live = select(Bookmark.id).where(Bookmark.deleted_at.is_(None))
+    if bookmark.moment_id is not None:
+        moment = db.get_one(Moment, bookmark.moment_id)
 
-    if bookmark.moment_id is None:
-        return (
-            db.scalar(
-                live.where(
-                    Bookmark.entry_id == bookmark.entry_id,
-                    Bookmark.page_number.is_not_distinct_from(bookmark.page_number),
-                    # A whole file has one bookmark, whatever version it was made in.
-                    or_(Bookmark.page_number.is_(None), Bookmark.content_id == bookmark.content_id),
-                )
-            )
-            is not None
-        )
+        return bool(find_taken_seconds(db, moment.content_id, [moment.start_ms]))
 
-    moment = db.get_one(Moment, bookmark.moment_id)
-    timeline = load_timelines(db, {moment.content_id}).get(moment.content_id)
-    places = timeline.places(moment.start_ms, moment.content_id) if timeline else {}
-    on_the_same_second = live.join(Moment, Moment.id == Bookmark.moment_id).where(
-        Moment.deleted_at.is_(None), tuple_(Moment.content_id, Moment.start_ms).in_(places.items())
+    assert bookmark.entry_id is not None
+
+    if bookmark.page_number is not None:
+        assert bookmark.content_id is not None
+
+        return is_page_taken(db, bookmark.entry_id, bookmark.content_id, bookmark.page_number)
+
+    # A whole file has one bookmark, whatever version it was made in.
+    on_the_file = select(Bookmark.id).where(
+        Bookmark.deleted_at.is_(None),
+        Bookmark.entry_id == bookmark.entry_id,
+        Bookmark.page_number.is_(None),
     )
 
-    return db.scalar(on_the_same_second.limit(1)) is not None
+    return db.scalar(on_the_file) is not None
+
+
+def is_page_taken(db: Session, entry_id: UUID, content_id: UUID, page_number: int) -> bool:
+    """Whether a live bookmark is on this page of this version."""
+    on_the_page = select(Bookmark.id).where(
+        Bookmark.deleted_at.is_(None),
+        Bookmark.entry_id == entry_id,
+        Bookmark.content_id == content_id,
+        Bookmark.page_number == page_number,
+    )
+
+    return db.scalar(on_the_page) is not None
+
+
+def find_taken_seconds(
+    db: Session, content_id: UUID, positions: Collection[int], *, ignoring: Collection[UUID] = ()
+) -> set[int]:
+    """The positions that have a live bookmark, in this content or in a copy on the same timeline.
+
+    `ignoring` holds moments that do not count, such as the ones that are being moved.
+    """
+    if not positions:
+        return set()
+
+    timeline = load_timelines(db, {content_id}).get(content_id)
+    position_by_place = {
+        place: position_ms
+        for position_ms in positions
+        for place in (
+            timeline.places(position_ms, content_id) if timeline else {content_id: position_ms}
+        ).items()
+    }
+    taken = db.execute(
+        select(Moment.content_id, Moment.start_ms)
+        .join(Bookmark, Bookmark.moment_id == Moment.id)
+        .where(
+            Bookmark.deleted_at.is_(None),
+            Moment.deleted_at.is_(None),
+            Moment.id.not_in(ignoring),
+            tuple_(Moment.content_id, Moment.start_ms).in_(position_by_place),
+        )
+    )
+
+    return {position_by_place[(place_id, start_ms)] for place_id, start_ms in taken}
 
 
 def _live_bookmark(db: Session, bookmark_id: UUID) -> Bookmark:
@@ -547,6 +590,7 @@ def load_bookmarks(
     moment_contents = {place.moment.content_id for place in places if place.moment}
     locations = locate_contents(db, moment_contents)
     timelines = load_timelines(db, moment_contents)
+    shown_length_ms = load_lengths(db, [shown_in])[shown_in].duration_ms if shown_in else None
     entry_ids = {location.entry_id for location in locations.values()}
     entry_ids |= {place.bookmark.entry_id for place in places if place.bookmark.entry_id}
     items = {item.id: item for item in load_items(db, list(entry_ids))}
@@ -565,6 +609,15 @@ def load_bookmarks(
             shown_position_ms = timeline.convert(
                 moment.start_ms, moment.content_id, shown_in or moment.content_id
             )
+
+        is_beyond_the_end = (
+            shown_position_ms is not None
+            and shown_length_ms is not None
+            and shown_position_ms > shown_length_ms
+        )
+
+        if is_beyond_the_end:
+            shown_position_ms = None
 
         holder = moment or place.bookmark
         result.append(

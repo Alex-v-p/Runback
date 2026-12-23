@@ -1067,7 +1067,9 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: 'bookmark' | 'position';
+      kind: 'bookmark' | 'note' | 'position';
+      /** Note Id */
+      note_id?: string | null;
       /** Page Number */
       page_number?: number | null;
       /** Position Ms */
@@ -1117,7 +1119,7 @@ export interface components {
       recording_id: string | null;
       /**
        * Shown Position Ms
-       * @description On the timeline of the version asked for; null when the two were not compared.
+       * @description On the timeline of the version asked for; null when the two were not compared, or when that version does not show this second.
        */
       shown_position_ms: number | null;
       /**
@@ -1855,7 +1857,7 @@ export interface components {
       kind: 'game' | 'folder' | 'file' | 'page' | 'image_text' | 'bookmark' | 'note';
       /**
        * Matched Name
-       * @description The alias or merged title that matched.
+       * @description What matched instead of the shown name: an alias, a merged title, or the title that the owner gave the recording.
        */
       matched_name?: string | null;
       note?: components['schemas']['LibraryNote'] | null;
@@ -1941,6 +1943,12 @@ export interface components {
        * @description The new event. Undoing this one does the change again.
        */
       event_id: string;
+      /**
+       * Position Left
+       * @description Only for a carry-over: the owner watched since, so the position was not moved back.
+       * @default false
+       */
+      position_left: boolean;
     };
   };
   responses: never;

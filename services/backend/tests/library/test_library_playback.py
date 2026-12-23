@@ -206,6 +206,70 @@ def test_finishing_one_copy_finishes_the_recording(share, build, watch, watching
     assert watching() == []
 
 
+@pytest.mark.parametrize("gone", ["hidden", "missing"])
+@pytest.mark.parametrize("watched_original_before", [True, False])
+def test_a_recording_stays_listed_when_the_watched_copy_is_gone(
+    api, share, build, watch, gone: str, watched_original_before: bool
+):
+    original, mobile = share[SESSION_10], share[MOBILE]
+    build.pair(original, mobile, offset_ms=5_000)
+
+    if watched_original_before:
+        watch(original, 12_000)
+
+    watch(mobile, 20_000)
+
+    if gone == "hidden":
+        mobile.hidden_at = clock.now()
+    else:
+        mobile.presence = "missing"
+
+    build.db.flush()
+    [listed] = api.get("/continue-watching")["items"]
+
+    assert (listed["item"]["id"], listed["position_ms"]) == (str(original.id), 25_000)
+
+
+def test_an_unchecked_or_shorter_copy_does_not_replace_the_watched_one(share, build, watch, watching):
+    original = share[SESSION_10]
+    build.pair(original, share[MOBILE], alignment="unverified")
+    excerpt = build.video(share.sources["Recordings"], "2024/Excerpt.mp4", duration_ms=8_000)
+    build.pair(original, excerpt)
+    watch(original, 12_000)
+    assert watching() == ["Session 10.mp4"]
+
+    original.hidden_at = clock.now()
+    build.db.flush()
+    assert watching() == []
+
+
+@pytest.mark.parametrize(("position_ms", "ended"), [(32_000, False), (30_000, True)])
+def test_the_end_of_a_copy_with_a_slightly_other_length_is_the_end(
+    api, share, build, watch, position_ms: int, ended: bool
+):
+    original, mobile = share[SESSION_10], share[MOBILE]
+    build.db.get_one(MediaProbe, mobile.content_id).duration_ms = 31_967
+    build.db.flush()
+    watch(mobile, 12_000)
+    build.pair(original, mobile)
+    watch(original, position_ms, ended=ended)
+    resume = api.get(f"/positions/{mobile.content_id}")
+
+    assert (resume["position_ms"], resume["finished"]) == (min(position_ms, 31_967), True)
+
+
+def test_a_place_just_after_an_excerpt_is_not_its_end(api, share, build, watch):
+    original = share[SESSION_10]
+    excerpt = build.video(share.sources["Recordings"], "2024/Excerpt.mp4", duration_ms=15_000)
+    build.pair(original, excerpt)
+    watch(original, 15_500)
+    assert api.get(f"/positions/{excerpt.content_id}") is None
+
+    # And the end of the excerpt is not the end of the recording.
+    watch(excerpt, 15_000)
+    assert api.get(f"/positions/{original.content_id}")["finished"] is False
+
+
 # ---------------------------------------------------------------- playthroughs
 
 

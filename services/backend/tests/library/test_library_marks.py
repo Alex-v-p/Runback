@@ -155,6 +155,21 @@ def test_an_unchecked_copy_does_not_show_a_position(share, build, mark, listed):
     assert (shown["position_ms"], shown["shown_position_ms"]) == (9_000, None)
 
 
+def test_a_copy_does_not_show_a_second_beyond_its_end(share, build, mark, listed):
+    original = share[SESSION_10]
+    mark(original, 10_000)
+    mark(original, 25_000)
+    # An excerpt of 8 seconds that starts at 5 s.
+    excerpt = build.video(share.sources["Recordings"], "2024/Excerpt.mp4", duration_ms=8_000)
+    build.pair(original, excerpt, offset_ms=5_000)
+    rows = listed(recording_id=build.recording(original).id, content_id=excerpt.content_id)
+
+    assert [(row["position_ms"], row["shown_position_ms"]) for row in rows] == [
+        (25_000, None),
+        (10_000, 5_000),
+    ]
+
+
 def test_removing_a_bookmark_tells_what_goes_and_can_be_undone(api, db, share, mark, listed):
     bookmark = mark(share[SESSION_2], 9_000, title="Bridge", note="Built here")["bookmark"]
     mark(share[SESSION_10], 9_000)
@@ -344,6 +359,34 @@ def test_saved_searches_are_undone_by_name_only(api, db):
     assert api.get(path)["search"]["q"] == "y"
 
 
+def test_undoing_a_return_is_refused_after_a_later_edit(api, share, mark):
+    entry = str(share[PICTURE].id)
+    note = api("POST", "/notes", json={"entry_id": entry, "body": "one"})["note"]["id"]
+    bookmark = mark(share[PICTURE], title="One")["bookmark"]["id"]
+    search = api("POST", "/saved-searches", json={"name": "One", "search": {"q": "x"}})["saved_search"]["id"]
+
+    for path, edited in (
+        (f"/notes/{note}", {"body": "two"}),
+        (f"/bookmarks/{bookmark}", {"title": "Two"}),
+        (f"/saved-searches/{search}", {"search": {"q": "y"}}),
+    ):
+        restored = api("POST", f"/undo/{api('DELETE', path)['event_id']}")
+        removed_again = api("POST", f"/undo/{restored['event_id']}")
+        restored = api("POST", f"/undo/{removed_again['event_id']}")
+        api("PATCH", path, json=edited)
+
+        assert api("POST", f"/undo/{restored['event_id']}", 409)["code"] == "changed_since"
+
+
+def test_undoing_a_saved_search_is_refused_after_it_was_edited(api):
+    saved = api("POST", "/saved-searches", json={"name": "Fish", "search": {"q": "x"}})
+    path = f"/saved-searches/{saved['saved_search']['id']}"
+    api("PATCH", path, json={"search": {"q": "y"}})
+
+    assert api("POST", f"/undo/{saved['event_id']}", 409)["code"] == "changed_since"
+    assert api.get(path)["search"]["q"] == "y"
+
+
 def test_other_events_have_nothing_to_undo_here(api, db):
     api("POST", "/undo/00000000-0000-7000-8000-000000000000", 404)
 
@@ -405,7 +448,128 @@ def test_carrying_over_moves_what_fits_once(api, build, listed, replaced_video):
     api("POST", f"/undo/{result['event_id']}")
     assert listed(recording_id=recording) == []
     [earlier] = api.get(f"/items/{entry.id}")["earlier_versions"]
-    assert (earlier["bookmarks"], earlier["notes"]) == (2, 1)
+    assert (earlier["bookmarks"], earlier["notes"], earlier["has_position"]) == (2, 1, True)
+
+
+@pytest.fixture
+def carry_over(api):
+    def carry_over(entry, old_id, status: int = 200):
+        return api("POST", f"/items/{entry.id}/carry-over", status, json={"from_content_id": str(old_id)})
+
+    return carry_over
+
+
+@pytest.fixture
+def watched_and_replaced(api, share, build):
+    """`Session 2.mp4` with only a position, replaced by a video that was not read yet."""
+    entry = share[SESSION_2]
+    old_id = entry.content_id
+    api("PUT", f"/positions/{old_id}", json={"position_ms": 15_000})
+    content = build.content("video")
+    build.replace(entry, content)
+
+    return entry, old_id, content
+
+
+def test_a_position_waits_until_the_new_version_is_read(api, build, carry_over, watched_and_replaced):
+    entry, old_id, content = watched_and_replaced
+    assert carry_over(entry, old_id, 409)["code"] == "version_not_ready"
+
+    build.describe_video(content.id, duration_ms=10_000)
+    result = carry_over(entry, old_id)
+
+    assert [(row["kind"], row["reason"]) for row in result["left_behind"]] == [("position", "beyond_the_end")]
+    assert (result["position"], result["event_id"]) == (False, None)
+    assert api.get(f"/positions/{old_id}")["position_ms"] == 15_000
+
+
+def test_a_carried_over_position_goes_back_and_forth(api, build, carry_over, watched_and_replaced):
+    entry, old_id, content = watched_and_replaced
+    build.describe_video(content.id, duration_ms=20_000)
+    watched_at = api.get(f"/positions/{old_id}")["updated_at"]
+    result = carry_over(entry, old_id)
+
+    undone = api("POST", f"/undo/{result['event_id']}")
+    assert undone["position_left"] is False
+    assert api.get(f"/positions/{content.id}") is None
+    back = api.get(f"/positions/{old_id}")
+    assert (back["position_ms"], back["updated_at"]) == (15_000, watched_at)
+
+    again = api("POST", f"/undo/{undone['event_id']}")
+    assert api.get(f"/positions/{old_id}") is None
+    assert api.get(f"/positions/{content.id}")["position_ms"] == 15_000
+
+    # Watched since, and there is nothing else to undo.
+    api("PUT", f"/positions/{content.id}", json={"position_ms": 16_000})
+    assert api("POST", f"/undo/{again['event_id']}", 409)["code"] == "changed_since"
+    assert api.get(f"/positions/{content.id}")["position_ms"] == 16_000
+
+
+def test_undoing_a_carry_over_says_that_a_newer_position_stayed(api, carry_over, replaced_video):
+    entry, old_id = replaced_video
+    result = carry_over(entry, old_id)
+    api("PUT", f"/positions/{entry.content_id}", json={"position_ms": 16_000})
+    undone = api("POST", f"/undo/{result['event_id']}")
+
+    assert undone["position_left"] is True
+    assert api.get(f"/positions/{entry.content_id}")["position_ms"] == 16_000
+    [earlier] = api.get(f"/items/{entry.id}")["earlier_versions"]
+    assert (earlier["bookmarks"], earlier["has_position"]) == (2, False)
+
+    # Doing it again moves the marks only.
+    api("POST", f"/undo/{undone['event_id']}")
+    [earlier] = api.get(f"/items/{entry.id}")["earlier_versions"]
+    assert (earlier["bookmarks"], earlier["notes"]) == (1, 0)
+
+
+def test_notes_on_a_recording_stay_reachable(api, share, build, carry_over):
+    entry = share[SESSION_2]
+    old_id, recording = entry.content_id, build.recording(entry).id
+    api("POST", "/notes", json={"recording_id": str(recording), "body": "Keep"})
+    video = build.content("video")
+    build.replace(entry, video)
+    assert carry_over(entry, old_id, 409)["code"] == "version_not_ready"
+
+    build.replace(entry, build.content("other"))
+    refused = carry_over(entry, old_id)
+    assert [(row["kind"], row["reason"]) for row in refused["left_behind"]] == [("note", "not_a_video")]
+    assert (refused["notes"], refused["event_id"]) == (0, None)
+
+    build.replace(entry, video)
+    new_recording = build.describe_video(video.id).id
+    moved = carry_over(entry, old_id)
+    assert [row["body"] for row in api.get("/notes", recording_id=new_recording)] == ["Keep"]
+
+    api("POST", f"/undo/{moved['event_id']}")
+    assert [row["body"] for row in api.get("/notes", recording_id=recording)] == ["Keep"]
+    assert build.db.scalars(select(Note.recording_id)).one() == recording
+
+
+@pytest.mark.parametrize("path", [SESSION_2, PDF])
+def test_undoing_a_carry_over_does_not_double_a_newer_bookmark(
+    api, share, build, mark, listed, carry_over, path: str
+):
+    entry = share[path]
+    old = build.db.get_one(Content, entry.content_id)
+    place = {"page_number": 2} if path == PDF else {"position_ms": 9_000}
+    mark(entry, **place, title="First")
+    new = build.content(old.media_kind)
+    build.replace(entry, new)
+
+    if path == PDF:
+        build.describe_pdf(new.id, ["One", "Two"])
+    else:
+        build.describe_video(new.id)
+
+    moved = carry_over(entry, old.id)
+    build.replace(entry, old)
+    mark(entry, **place, title="Second")
+
+    assert api("POST", f"/undo/{moved['event_id']}", 409)["code"] == "already_bookmarked"
+    assert [(row["title"], row["content_id"]) for row in listed()] == [
+        ("Second", str(old.id)),
+        ("First", str(new.id)),
+    ]
 
 
 def test_a_version_that_is_elsewhere_keeps_its_data(api, share, build, replaced_video):

@@ -142,7 +142,9 @@ def restore_note(db: Session, note_id: UUID, *, corrects_event_id: UUID | None =
     note.deleted_at = None
     db.flush()
 
-    return _recorded(db, note, "note.restored", "Brought back a note", None, corrects_event_id)
+    changes = {"body": (None, note.body)}
+
+    return _recorded(db, note, "note.restored", "Brought back a note", changes, corrects_event_id)
 
 
 def list_notes(db: Session, *, recording_id: UUID | None, entry_id: UUID | None) -> list[LibraryNote]:
@@ -217,7 +219,7 @@ def _recorded(
     note: Note,
     action: str,
     summary: str,
-    changes: dict[str, Any] | None,
+    changes: dict[str, Any],
     corrects_event_id: UUID | None = None,
 ) -> NoteChange:
     loaded = _load_note(db, note)

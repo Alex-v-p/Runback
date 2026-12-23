@@ -4,6 +4,7 @@ Allowed without a time limit, as long as the same fields still hold what that ch
 """
 
 from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -22,6 +23,10 @@ from runback.moments.models import Moment
 
 class UndoResult(BaseModel):
     event_id: UUID = Field(description="The new event. Undoing this one does the change again.")
+    position_left: bool = Field(
+        False,
+        description="Only for a carry-over: the owner watched since, so the position was not moved back.",
+    )
 
 
 def undo(db: Session, event_id: UUID) -> UndoResult:
@@ -35,7 +40,9 @@ def undo(db: Session, event_id: UUID) -> UndoResult:
     if db.scalar(select(ActivityEvent.id).where(ActivityEvent.corrects_event_id == event_id).limit(1)):
         raise Conflict("This change was undone already.", code="already_undone")
 
-    return UndoResult(event_id=undo_change(db, event))
+    result = undo_change(db, event)
+
+    return result if isinstance(result, UndoResult) else UndoResult(event_id=result)
 
 
 def _undo_bookmark_added(db: Session, event: ActivityEvent) -> UUID:
@@ -105,10 +112,6 @@ def _undo_bookmark_removed(db: Session, event: ActivityEvent) -> UUID:
     return _made(bookmarks.restore_bookmark(db, _target(event), corrects_event_id=event.id).event_id)
 
 
-def _undo_bookmark_restored(db: Session, event: ActivityEvent) -> UUID:
-    return bookmarks.remove_bookmark(db, _target(event), corrects_event_id=event.id).event_id
-
-
 def _undo_note_added(db: Session, event: ActivityEvent) -> UUID:
     _require_unchanged(_live(db.get(Note, _target(event))), _changes(event))
 
@@ -127,11 +130,13 @@ def _undo_note_removed(db: Session, event: ActivityEvent) -> UUID:
     return _made(notes.restore_note(db, _target(event), corrects_event_id=event.id).event_id)
 
 
-def _undo_note_restored(db: Session, event: ActivityEvent) -> UUID:
-    return notes.remove_note(db, _target(event), corrects_event_id=event.id).event_id
-
-
 def _undo_saved_search_added(db: Session, event: ActivityEvent) -> UUID:
+    row = _live(db.get(SavedSearch, _target(event)))
+
+    # Compared by time, because the words that it searches for are not in the history.
+    if row.updated_at != datetime.fromisoformat(_changes(event)["updated_at"]):
+        raise _changed_since()
+
     return saved_searches.remove_saved_search(db, _target(event), corrects_event_id=event.id).event_id
 
 
@@ -156,26 +161,39 @@ def _undo_saved_search_removed(db: Session, event: ActivityEvent) -> UUID:
     return _made(change.event_id)
 
 
-def _undo_carry_over(db: Session, event: ActivityEvent) -> UUID:
-    return earlier_versions.undo_carry_over(db, _target(event), _changes(event), event_id=event.id)
+def _undo_carry_over(db: Session, event: ActivityEvent) -> UndoResult:
+    event_id, position_left = earlier_versions.undo_carry_over(
+        db, _target(event), _changes(event), event_id=event.id
+    )
+
+    return UndoResult(event_id=event_id, position_left=position_left)
 
 
-UNDO_BY_ACTION: dict[str, Callable[[Session, ActivityEvent], UUID]] = {
+def _carry_over_again(db: Session, event: ActivityEvent) -> UndoResult:
+    event_id, position_left = earlier_versions.undo_carry_over(
+        db, _target(event), _changes(event), event_id=event.id, again=True
+    )
+
+    return UndoResult(event_id=event_id, position_left=position_left)
+
+
+UNDO_BY_ACTION: dict[str, Callable[[Session, ActivityEvent], UUID | UndoResult]] = {
     "bookmark.added": _undo_bookmark_added,
     "bookmark.changed": _undo_bookmark_changed,
     "bookmark.removed": _undo_bookmark_removed,
-    "bookmark.restored": _undo_bookmark_restored,
+    "bookmark.restored": _undo_bookmark_added,
     "bookmarks.added": _undo_bookmarks_added,
     "bookmarks.removed": _undo_bookmarks_removed,
     "note.added": _undo_note_added,
     "note.changed": _undo_note_changed,
     "note.removed": _undo_note_removed,
-    "note.restored": _undo_note_restored,
+    "note.restored": _undo_note_added,
     "saved_search.added": _undo_saved_search_added,
     "saved_search.changed": _undo_saved_search_changed,
     "saved_search.removed": _undo_saved_search_removed,
     "saved_search.restored": _undo_saved_search_added,
     "file.carried_over": _undo_carry_over,
+    "file.carry_over_undone": _carry_over_again,
 }
 
 

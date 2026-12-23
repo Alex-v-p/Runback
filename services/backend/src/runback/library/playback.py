@@ -3,7 +3,8 @@
 None of this is recorded in the activity history: watching is not a change to the library.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -31,11 +32,17 @@ from runback.library.timeline import (
     load_lengths,
     load_recording_timeline,
     load_timeline,
+    load_timelines,
 )
+from runback.media.models import MediaProbe
 from runback.sources.models import Entry
 
 # Less than this is only a look at the start.
 STARTED_MS = 10_000
+
+# Encoding a video again can change its length a little. Two copies that end this close to each other
+# end at the same place.
+SAME_END_MS = 1_000
 
 # How many finished recordings are looked at to find sessions to go on with.
 RECENTLY_FINISHED = 100
@@ -146,21 +153,33 @@ def find_resume(db: Session, timeline: Timeline, content_id: UUID) -> ResumePoin
         .order_by(PlaybackPosition.updated_at.desc(), PlaybackPosition.content_id.desc())
         .execution_options(populate_existing=True)
     ).all()
-    length = load_lengths(db, [content_id])[content_id]
+    lengths = load_lengths(db, {content_id, *(position.content_id for position in positions)})
+    length = lengths[content_id]
+    end_ms = length.duration_ms
 
     for position in positions:
         converted = timeline.convert(position.position_ms, position.content_id, content_id)
 
-        # An excerpt may not contain the place where the owner was.
-        if converted is None or (length.duration_ms is not None and converted > length.duration_ms):
+        if converted is None:
             continue
 
-        is_own = position.content_id == content_id
+        watched_length_ms = lengths[position.content_id].duration_ms or position.duration_ms
+        ends_together = position.content_id == content_id or _end_together(
+            timeline, position.content_id, watched_length_ms, content_id, end_ms
+        )
+        beyond_the_end_ms = 0 if end_ms is None else converted - end_ms
+
+        # An excerpt may not contain the place where the owner was.
+        if beyond_the_end_ms > (SAME_END_MS if ends_together else 0):
+            continue
+
+        position_ms = converted if end_ms is None else min(converted, end_ms)
+        finished = position.finished if ends_together else length.is_finished(position_ms)
 
         return ResumePoint(
             content_id=content_id,
-            position_ms=converted,
-            finished=position.finished if is_own else length.is_finished(converted),
+            position_ms=position_ms,
+            finished=finished or beyond_the_end_ms > 0,
             updated_at=position.updated_at,
             watched_content_id=position.content_id,
         )
@@ -168,11 +187,30 @@ def find_resume(db: Session, timeline: Timeline, content_id: UUID) -> ResumePoin
     return None
 
 
+def _end_together(
+    timeline: Timeline,
+    watched_id: UUID,
+    watched_length_ms: int | None,
+    shown_id: UUID,
+    shown_length_ms: int | None,
+) -> bool:
+    """Whether finishing one copy finishes the other. Not so for an excerpt."""
+    if watched_length_ms is None or shown_length_ms is None:
+        return False
+
+    watched_end_ms = timeline.convert(watched_length_ms, watched_id, shown_id)
+
+    return watched_end_ms is not None and abs(watched_end_ms - shown_length_ms) <= SAME_END_MS
+
+
 # ---------------------------------------------------------------- continue watching
 
 
 def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Page[ContinueItem]:
-    """Started and unfinished recordings, last watched first. Copies on one timeline are one item."""
+    """Started and unfinished recordings, last watched first. Copies on one timeline are one item.
+
+    When the copy that was watched is hidden or gone, the item is another copy that shows the place.
+    """
     newer = aliased(PlaybackPosition)
     other = aliased(Rendition)
     watched_later_in_a_copy = exists(
@@ -193,6 +231,28 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
             Entry.content_id == PlaybackPosition.content_id, Entry.presence == "present", is_shown()
         )
     )
+    copy = aliased(Rendition)
+    place_in_copy = (
+        PlaybackPosition.position_ms
+        + func.coalesce(Rendition.offset_ms, 0)
+        - func.coalesce(copy.offset_ms, 0)
+    )
+    # The same rule as `_choose_copies`.
+    has_a_file_of_a_copy = exists(
+        select(Entry.id)
+        .join(copy, copy.content_id == Entry.content_id)
+        .outerjoin(MediaProbe, MediaProbe.content_id == copy.content_id)
+        .where(
+            copy.recording_id == Rendition.recording_id,
+            copy.content_id != Rendition.content_id,
+            is_aligned(copy),
+            is_aligned(Rendition),
+            Entry.presence == "present",
+            is_shown(),
+            place_in_copy >= 0,
+            place_in_copy <= func.coalesce(MediaProbe.duration_ms, place_in_copy),
+        )
+    )
     statement = (
         select(PlaybackPosition, Recording.id, Recording.title)
         .join(Rendition, Rendition.content_id == PlaybackPosition.content_id)
@@ -201,7 +261,7 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
             ~PlaybackPosition.finished,
             PlaybackPosition.dismissed_at.is_(None),
             PlaybackPosition.position_ms >= STARTED_MS,
-            has_a_file,
+            has_a_file | has_a_file_of_a_copy,
             ~watched_later_in_a_copy,
         )
         .order_by(PlaybackPosition.updated_at.desc(), PlaybackPosition.content_id.desc())
@@ -216,7 +276,8 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
 
     rows = db.execute(statement).all()
     page = rows[:limit]
-    items = _best_items(db, [position.content_id for position, _, _ in page])
+    copies = _choose_copies(db, [position for position, _, _ in page])
+    items = {item.id: item for item in load_items(db, [copy.entry_id for copy in copies.values()])}
     last = page[-1][0] if len(rows) > limit else None
 
     return Page[ContinueItem](
@@ -224,15 +285,50 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
             ContinueItem(
                 recording_id=recording_id,
                 recording_title=title,
-                item=items[position.content_id],
-                position_ms=position.position_ms,
-                duration_ms=items[position.content_id].duration_ms or position.duration_ms,
+                item=items[copies[position.content_id].entry_id],
+                position_ms=copies[position.content_id].position_ms,
+                duration_ms=items[copies[position.content_id].entry_id].duration_ms or position.duration_ms,
                 watched_at=position.updated_at,
             )
             for position, recording_id, title in page
         ],
         next_cursor=make_cursor("continue", [last.updated_at, last.content_id]) if last else None,
     )
+
+
+@dataclass(frozen=True)
+class CopyToOpen:
+    entry_id: UUID
+    position_ms: int
+
+
+def _choose_copies(db: Session, positions: Sequence[PlaybackPosition]) -> dict[UUID, CopyToOpen]:
+    """By watched content: that version itself, or else the first copy that shows the same place."""
+    timelines = load_timelines(db, {position.content_id for position in positions})
+    content_ids = {
+        content_id
+        for watched_id, timeline in timelines.items()
+        for content_id in timeline.sharing_with(watched_id)
+    }
+    entries = find_entries_of_contents(db, content_ids)
+    lengths = load_lengths(db, content_ids)
+    chosen: dict[UUID, CopyToOpen] = {}
+
+    for position in positions:
+        watched_id = position.content_id
+        places = timelines[watched_id].places(position.position_ms, watched_id)
+
+        # The watched version is the first of the places.
+        for content_id, position_ms in places.items():
+            entry = next((found for found in entries[content_id] if found.shown and found.present), None)
+            length_ms = lengths[content_id].duration_ms
+            shows_place = content_id == watched_id or length_ms is None or position_ms <= length_ms
+
+            if entry is not None and shows_place:
+                chosen[watched_id] = CopyToOpen(entry.id, position_ms)
+                break
+
+    return chosen
 
 
 def dismiss_from_continue_watching(db: Session, recording_id: UUID, *, dismissed: bool) -> None:
@@ -481,10 +577,3 @@ def list_recent(db: Session, *, limit: int, cursor: str | None) -> Page[RecentIt
         if len(rows) > limit
         else None,
     )
-
-
-def _best_items(db: Session, content_ids: Collection[UUID]) -> dict[UUID, LibraryItem]:
-    places = find_entries_of_contents(db, content_ids)
-    items = {item.id: item for item in load_items(db, [found[0].id for found in places.values()])}
-
-    return {content_id: items[found[0].id] for content_id, found in places.items()}

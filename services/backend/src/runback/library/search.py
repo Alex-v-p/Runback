@@ -10,14 +10,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, Integer, case, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from runback.core.names import name_key, natural_sort_key
 from runback.core.pagination import Page
 from runback.documents.models import DocumentPage, TextSource
-from runback.games.models import Game, GameAlias, Recording
+from runback.games.models import Game, GameAlias, Recording, Rendition
 from runback.library.availability import is_shown
 from runback.library.bookmarks import (
     LibraryBookmark,
@@ -51,6 +51,7 @@ from runback.library.paging import (
     read_text,
 )
 from runback.library.search_words import (
+    NO_MATCH,
     SearchWords,
     Snippet,
     make_snippet,
@@ -98,7 +99,11 @@ class SearchHit(BaseModel):
     kind: HitKind
     item: LibraryItem | None = None
     game: LibraryGame | None = None
-    matched_name: str | None = Field(None, description="The alias or merged title that matched.")
+    matched_name: str | None = Field(
+        None,
+        description="What matched instead of the shown name: an alias, a merged title, or the title "
+        "that the owner gave the recording.",
+    )
     page_number: int | None = Field(None, description="The page of a PDF, from 1.")
     text_source: TextSource | None = Field(
         None, description="`embedded` text of the file, or `ocr`: recognised by the app."
@@ -161,25 +166,75 @@ def search_group(
 def _search_names(
     db: Session, words: SearchWords, query: SearchFilters, limit: int, cursor: str | None
 ) -> SearchHitPage:
+    """Files and folders by name, and recordings by the title that the owner gave them."""
     conditions = filter_conditions(db, query)
+    titled = _find_titled_contents(db, words)
 
     if not words.is_empty:
-        conditions.append(name_matches(Entry.name_key, words))
+        by_name = name_matches(Entry.name_key, words)
+        conditions.append(or_(by_name, Entry.content_id.in_(titled)) if titled else by_name)
 
     if query.sort is None and not words.is_empty:
-        best_first = SortColumn(name_rank(Entry.name_key, words), read_integer)
+        best_first = SortColumn(_best_rank(words, titled), read_integer)
         columns = [best_first, *sort_columns("name", "asc")]
     else:
         columns = sort_columns(query.sort or "name", query.direction)
 
     list_name = f"names:{query.sort}:{query.direction}"
     ids, next_cursor = page_of_ids(db, conditions, columns, list_name, limit, cursor)
-    hits = [
-        SearchHit(kind="folder" if item.kind == "directory" else "file", item=item)
-        for item in load_items(db, ids)
-    ]
+    hits = []
+
+    for item in load_items(db, ids):
+        title = titled.get(item.content_id) if item.content_id else None
+        name_matched = title is None or rank_of(name_key(item.name), words) < NO_MATCH
+        hits.append(
+            SearchHit(
+                kind="folder" if item.kind == "directory" else "file",
+                item=item,
+                matched_name=None if name_matched else title,
+            )
+        )
 
     return SearchHitPage(items=hits, next_cursor=next_cursor, total=count_items(db, conditions))
+
+
+def _find_titled_contents(db: Session, words: SearchWords) -> dict[UUID, str]:
+    """The videos whose recording has a matching title, with that title.
+
+    Read first: a condition over both tables at once could not use the index on names.
+    """
+    rows = db.execute(
+        select(Rendition.content_id, Recording.title)
+        .join(Recording, Recording.id == Rendition.recording_id)
+        .where(Recording.title.is_not(None), text_matches(Recording.title, words))
+        .order_by(Recording.id, Rendition.content_id)
+        .limit(MAX_OWN_WORDS)
+    )
+
+    return {content_id: title for content_id, title in rows if title is not None}
+
+
+def _title_rank(title: str, words: SearchWords) -> int:
+    # The words can also be spread in a way that is no match for a name.
+    return min(rank_of(name_key(title), words), NO_MATCH - 1)
+
+
+def _best_rank(words: SearchWords, titled: dict[UUID, str]) -> ColumnElement[int]:
+    """The rank of the name or of the title, whichever matches better."""
+    by_name = name_rank(Entry.name_key, words)
+    contents_by_rank: dict[int, list[UUID]] = {}
+
+    for content_id, title in titled.items():
+        contents_by_rank.setdefault(_title_rank(title, words), []).append(content_id)
+
+    if not contents_by_rank:
+        return by_name
+
+    by_title = case(
+        *((Entry.content_id.in_(ids), rank) for rank, ids in contents_by_rank.items()), else_=NO_MATCH
+    )
+
+    return func.least(by_name, by_title, type_=Integer)
 
 
 def _search_text(
@@ -254,7 +309,10 @@ def _search_text(
 def _search_games(
     db: Session, words: SearchWords, query: SearchFilters, limit: int, cursor: str | None
 ) -> SearchHitPage:
-    """Filters are about files, so they do not apply to games."""
+    """Filters are about files, so they do not apply to games. A game itself is never hidden."""
+    if query.hidden_only:
+        return SearchHitPage(items=[], total=0)
+
     ranked = _rank_games(db, words)
     games = find_shown_games(db, [game_id for game_id, _, _ in ranked])
     hits = [hit for hit in ranked if hit[0] in games]
@@ -485,7 +543,7 @@ def _quick_titled_recordings(db: Session, words: SearchWords, limit: int) -> lis
 
     return [
         (
-            min(rank_of(name_key(row.title), words), 3),
+            _title_rank(row.title, words),
             QuickOpenHit(
                 kind="recording",
                 id=row.id,
@@ -505,5 +563,5 @@ def _quick_saved_searches(db: Session, words: SearchWords) -> list[RankedHit]:
     return [
         (rank, QuickOpenHit(kind="saved_search", id=row.id, title=row.name, path=None, source_name=None))
         for rank, row in ranked
-        if rank < 4
+        if rank < NO_MATCH
     ]

@@ -84,7 +84,7 @@ def add_saved_search(db: Session, given: SavedSearchInput) -> SavedSearchChange:
     db.add(row)
     db.flush()
 
-    return _recorded(db, row, "saved_search.added", f"Saved the search {row.name}")
+    return _recorded(db, row, "saved_search.added", f"Saved the search {row.name}", _state_to_undo(row))
 
 
 def change_saved_search(
@@ -160,8 +160,14 @@ def restore_saved_search(
         row,
         "saved_search.restored",
         f"Brought back the saved search {row.name}",
+        _state_to_undo(row),
         corrects_event_id=corrects_event_id,
     )
+
+
+def _state_to_undo(row: SavedSearch) -> Json:
+    """The time tells whether the search changed since, without putting its words in the history."""
+    return {"name": (None, row.name), "updated_at": row.updated_at}
 
 
 def _live_search(db: Session, saved_search_id: UUID) -> SavedSearch:

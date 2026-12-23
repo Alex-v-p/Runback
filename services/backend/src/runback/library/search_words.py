@@ -22,6 +22,9 @@ SHORTEST_INDEXED = 3
 
 CONTEXT_CHARACTERS = 90
 
+# What `rank_of` gives a name that does not match; every match ranks lower.
+NO_MATCH = 4
+
 
 class Highlight(BaseModel):
     start: int
@@ -96,7 +99,7 @@ def name_rank(column: Any, words: SearchWords) -> ColumnElement[int]:
 
 
 def rank_of(key: str, words: SearchWords) -> int:
-    """`name_rank` for a name that is already loaded; 4 when it does not match."""
+    """`name_rank` for a name that is already loaded; `NO_MATCH` when it does not match."""
     if key == words.key:
         return 0
 
@@ -105,7 +108,7 @@ def rank_of(key: str, words: SearchWords) -> int:
 
     terms = [name_key(term) for term in words.terms]
 
-    return 3 if len(terms) > 1 and all(_has_word(key, term) for term in terms) else 4
+    return 3 if len(terms) > 1 and all(_has_word(key, term) for term in terms) else NO_MATCH
 
 
 def _has_word(key: str, term: str) -> bool:
