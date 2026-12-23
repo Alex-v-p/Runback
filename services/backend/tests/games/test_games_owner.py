@@ -161,7 +161,12 @@ def test_a_recording_that_gets_another_game_leaves_the_playthrough_openly(
 
 def test_a_recording_added_to_a_suggested_playthrough_comes_last(library: Library):
     db = library.db
-    names = ("Run A/2024-05-01 10-00-00", "Run A/2024-05-02 10-00-00", "Run A/2023-12-31 20-00-00", "2024-01-01 10-00-00")
+    names = (
+        "Run A/2024-05-01 10-00-00",
+        "Run A/2024-05-02 10-00-00",
+        "Run A/2023-12-31 20-00-00",
+        "2024-01-01 10-00-00",
+    )
     # The third has no date: its name contradicts the year folder.
     files = [library.file(f"2024/Moon Ink/{name}.mp4", seconds=60) for name in names]
     library.refresh()
