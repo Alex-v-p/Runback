@@ -1,18 +1,35 @@
 import { DOCUMENT } from '@angular/common';
-import { DestroyRef, Injectable, effect, inject, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  Signal,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 
 import { ServerStatus } from '../server/server-status';
+import { SessionState } from '../session/session-state';
 
 const LOOK_EVERY_MS = 30_000;
 
 /** The window often reports coming to the front twice. */
 const SAME_LOOK_MS = 1_000;
 
-type Look = () => void;
+/** `afterChange`: a request that is already on its way may be too old to answer it. */
+type Look = (afterChange: boolean) => void;
+
+interface Part {
+  look: Look;
+  loadedAt?: Signal<Date | null>;
+}
 
 /**
  * The one look for changes (rule 382): every 30 seconds, when the window comes back to the front,
- * after an own action and when Runback answers again. The menu and the open list register here.
+ * after an own action, when Runback answers again and after signing in again. The menu and the open
+ * list register here.
  */
 @Injectable({ providedIn: 'root' })
 export class SharedLook {
@@ -20,17 +37,28 @@ export class SharedLook {
 
   private readonly serverStatus = inject(ServerStatus);
 
-  private readonly looks = new Set<Look>();
+  private readonly session = inject(SessionState);
+
+  private readonly parts = signal<ReadonlySet<Part>>(new Set());
 
   private lastReturn = 0;
 
   private wasAway = false;
 
+  private wasSignedOut = false;
+
+  /** How old the oldest thing on screen is; null while nothing was loaded. */
+  readonly oldestLoadedAt = computed(() => {
+    const times = [...this.parts()].flatMap((part) => part.loadedAt?.() ?? []);
+
+    return times.length > 0 ? new Date(Math.min(...times.map(Number))) : null;
+  });
+
   constructor() {
     const timer = setInterval(() => {
       // A window in the background catches up when it comes to the front.
       if (this.document.visibilityState !== 'hidden') {
-        this.lookNow();
+        this.lookAtAll(false);
       }
     }, LOOK_EVERY_MS);
 
@@ -44,10 +72,21 @@ export class SharedLook {
       const isAway = this.serverStatus.isAway();
 
       if (this.wasAway && !isAway) {
-        untracked(() => this.lookNow());
+        untracked(() => this.lookAtAll(false));
       }
 
       this.wasAway = isAway;
+    });
+
+    effect(() => {
+      const signedOut = this.session.signedOut();
+
+      // What is on its way was asked for without a session.
+      if (this.wasSignedOut && !signedOut) {
+        untracked(() => this.lookNow());
+      }
+
+      this.wasSignedOut = signedOut;
     });
 
     inject(DestroyRef).onDestroy(() => {
@@ -57,15 +96,25 @@ export class SharedLook {
     });
   }
 
-  /** Returns how to stop taking part. */
-  register(look: Look): () => void {
-    this.looks.add(look);
+  /** Returns how to stop taking part. `loadedAt` is the age of what the part shows. */
+  register(look: Look, loadedAt?: Signal<Date | null>): () => void {
+    const part: Part = { look, loadedAt };
 
-    return () => this.looks.delete(look);
+    untracked(() => this.parts.update((parts) => new Set([...parts, part])));
+
+    return () =>
+      untracked(() =>
+        this.parts.update((parts) => new Set([...parts].filter((each) => each !== part))),
+      );
   }
 
+  /** After an own action: looks at once, also where a request is already on its way. */
   lookNow(): void {
-    this.looks.forEach((look) => look());
+    this.lookAtAll(true);
+  }
+
+  private lookAtAll(afterChange: boolean): void {
+    untracked(() => this.parts().forEach((part) => part.look(afterChange)));
   }
 
   private onReturn(): void {
@@ -74,6 +123,6 @@ export class SharedLook {
     }
 
     this.lastReturn = Date.now();
-    this.lookNow();
+    this.lookAtAll(false);
   }
 }

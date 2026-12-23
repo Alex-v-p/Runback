@@ -20,7 +20,7 @@ const ANSWER_TIMEOUT_MS = 10_000;
 export const requireSession: CanActivateFn = (_route, state) => {
   const session = inject(SessionState);
   const router = inject(Router);
-  const storage = inject(DOCUMENT).defaultView?.sessionStorage;
+  const document = inject(DOCUMENT);
 
   if (session.hadSession()) {
     return true;
@@ -31,14 +31,10 @@ export const requireSession: CanActivateFn = (_route, state) => {
     .get('/app-info')
     .pipe(
       timeout(ANSWER_TIMEOUT_MS),
-      map(() => {
-        session.markSignedIn();
-
-        return true;
-      }),
+      map(() => true),
       catchError((error: unknown) => {
         if (error instanceof ApiError && error.status === 401) {
-          storage?.setItem(ASKED_PAGE, state.url);
+          keepAskedPage(document, state.url);
 
           return of(router.createUrlTree(addresses.signIn().commands));
         }
@@ -47,6 +43,11 @@ export const requireSession: CanActivateFn = (_route, state) => {
       }),
     );
 };
+
+/** Before going to Sign in. */
+export function keepAskedPage(document: Document, url: string): void {
+  document.defaultView?.sessionStorage.setItem(ASKED_PAGE, url);
+}
 
 /** For Sign in: the page that was asked for, else Home. Asking forgets it. */
 export function takeAskedPage(document: Document): string {

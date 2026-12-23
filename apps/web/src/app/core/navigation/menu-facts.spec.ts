@@ -28,7 +28,8 @@ describe('sourceFacts', () => {
       ]),
       '2021 can’t be reached',
     ],
-    [source('healthy', [[2021, 'healthy']], 'queued'), 'Still checking'],
+    [source('healthy', [[2021, 'healthy']], 'running'), 'Still checking'],
+    [source('healthy', [[2021, 'healthy']], 'queued'), '2021'],
     [
       source('healthy', [
         [2019, 'healthy'],

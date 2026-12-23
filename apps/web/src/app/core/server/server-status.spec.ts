@@ -73,6 +73,10 @@ describe('ServerStatus', () => {
     }
 
     serverStatus.check();
+
+    // No countdown while the try is running.
+    expect(serverStatus.nextTryAt()).toBeNull();
+
     server.expectOne('/api/health').flush({ status: 'ok' });
 
     expect(serverStatus.isAway()).toBe(false);

@@ -1,15 +1,19 @@
 /** Loading a page or a part of one (rule 381), and keeping it up to date (rule 382). */
 
-import { DestroyRef, Signal, inject, signal } from '@angular/core';
+import { DestroyRef, Signal, inject, signal, untracked } from '@angular/core';
 import { Observable, Subscription } from 'rxjs';
 
 import { SharedLook } from '../refresh/shared-look';
 import { ServerStatus } from '../server/server-status';
+import { SessionState } from '../session/session-state';
 import { ApiError, isNoAnswerStatus } from './api-error';
 
 /**
  * `waiting`: show nothing yet. `shapes`: grey shapes. `slow`: the shapes and "This takes longer
  * than usual." with Try again. `failed`: the error text. `ready`: the content.
+ *
+ * A look by itself never leaves `failed` for the shapes: the error stays on screen until an answer
+ * arrives. Only `reload()`, the owner's Try again, does.
  */
 export type LoadPhase = 'waiting' | 'shapes' | 'slow' | 'failed' | 'ready';
 
@@ -35,6 +39,9 @@ export interface Load<Value> {
 export interface LoadOptions<Value> {
   /** What to show when a later look brings something else. A list keeps its order here. */
   merge?: (shown: Value, fresh: Value) => Value;
+
+  /** For a part without a Try again of its own: every look tries after any failure. */
+  retryFailed?: boolean;
 }
 
 const SHAPES_AFTER_MS = 300;
@@ -46,10 +53,11 @@ const GIVE_UP_AFTER_MS = 60_000;
 /** Call in an injection context; starts at once and stops with its component. */
 export function createLoad<Value>(
   request: () => Observable<Value>,
-  { merge }: LoadOptions<Value> = {},
+  { merge, retryFailed = false }: LoadOptions<Value> = {},
 ): Load<Value> {
   const serverStatus = inject(ServerStatus);
   const sharedLook = inject(SharedLook);
+  const session = inject(SessionState);
 
   const phase = signal<LoadPhase>('waiting');
   const value = signal<Value | undefined>(undefined);
@@ -79,12 +87,14 @@ export function createLoad<Value>(
     }
   }
 
-  function start(): void {
+  /** Starts over: phases, time limit and request. */
+  function start(byOwner: boolean): void {
     stop();
 
-    const isFirst = value() === undefined;
+    // A failed part keeps its words and its button while it is looked at by itself.
+    const staysFailed = !byOwner && phase() === 'failed';
 
-    if (isFirst) {
+    if (value() === undefined && !staysFailed) {
       // After Try again the shapes stay; an empty moment would look like a second failure.
       if (phase() === 'slow' || phase() === 'failed') {
         phase.set('shapes');
@@ -103,6 +113,10 @@ export function createLoad<Value>(
       ),
     );
 
+    send();
+  }
+
+  function send(): void {
     const subscription = request().subscribe({
       next: (fresh) => {
         const shown = value();
@@ -126,37 +140,58 @@ export function createLoad<Value>(
     pending = subscription.closed ? undefined : subscription;
   }
 
-  function look(): void {
+  /** A part that failed for another reason waits for Try again. */
+  function waitsForOwner(): boolean {
     const failure = error();
 
-    // A part that failed for another reason waits for Try again.
-    const waitsForOwner = phase() === 'failed' && failure && !isNoAnswerStatus(failure.status);
+    if (retryFailed || phase() !== 'failed' || !failure) {
+      return false;
+    }
 
-    if (!pending && !waitsForOwner) {
-      start();
+    // What failed for lack of a session is asked for again once there is one.
+    const sessionIsBack = failure.status === 401 && !session.signedOut();
+
+    return !isNoAnswerStatus(failure.status) && !sessionIsBack;
+  }
+
+  function look(afterChange: boolean): void {
+    if (pending) {
+      // The answer on its way may be older than the change. Phases and time limit stay.
+      if (afterChange) {
+        pending.unsubscribe();
+        send();
+      }
+    } else if (!waitsForOwner()) {
+      start(false);
     }
   }
 
-  const stopLooking = sharedLook.register(look);
+  const stopLooking = sharedLook.register(
+    (afterChange) => untracked(() => look(afterChange)),
+    loadedAt.asReadonly(),
+  );
 
   inject(DestroyRef).onDestroy(() => {
     stopLooking();
     stop();
   });
 
-  start();
+  // Untracked, so that an effect which restarts a load doesn't come to depend on its state.
+  untracked(() => start(false));
 
   return {
     phase: phase.asReadonly(),
     value: value.asReadonly(),
     error: error.asReadonly(),
     loadedAt: loadedAt.asReadonly(),
-    reload: start,
-    restart: () => {
-      value.set(undefined);
-      error.set(null);
-      phase.set('waiting');
-      start();
-    },
+    reload: () => untracked(() => start(true)),
+    restart: () =>
+      untracked(() => {
+        value.set(undefined);
+        error.set(null);
+        loadedAt.set(null);
+        phase.set('waiting');
+        start(false);
+      }),
   };
 }

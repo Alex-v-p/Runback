@@ -22,6 +22,7 @@ export interface MenuSource {
   name: string;
   line: SourceLine;
   hasYears: boolean;
+  /** A check is running or queued. */
   checking: boolean;
 }
 
@@ -50,7 +51,8 @@ export class MenuFacts {
           name: source.display_name,
           line: sourceLine(facts),
           hasYears: facts.years.length > 0,
-          checking: facts.checking,
+          // Running or waiting its turn: the source menu says "Already being checked".
+          checking: source.scan?.state === 'running' || source.scan?.state === 'queued',
         };
       }),
   );
@@ -69,17 +71,14 @@ export class MenuFacts {
     }
 
     runInInjectionContext(this.injector, () => {
+      // The menu has no Try again, so these look again after any failure.
+      const options = { retryFailed: true };
+
       this.loads.set({
-        sources: createLoad(() => this.api.get<{ items: Source[] }>('/sources')),
-        checkUp: createLoad(() => this.api.get<CheckUpPage>('/check-up', { limit: 1 })),
+        sources: createLoad(() => this.api.get<{ items: Source[] }>('/sources'), options),
+        checkUp: createLoad(() => this.api.get<CheckUpPage>('/check-up', { limit: 1 }), options),
       });
     });
-  }
-
-  /** After signing in again: what failed for lack of a session is asked for once more. */
-  reload(): void {
-    this.loads()?.sources.reload();
-    this.loads()?.checkUp.reload();
   }
 }
 
@@ -112,7 +111,8 @@ export function sourceFacts(source: Source): SourceFacts {
   return {
     wholeProblem,
     folderProblems,
-    checking: scan?.state === 'running' || scan?.state === 'queued',
+    // A queued check is "Next in line": the menu keeps the years of such a source (rule 22).
+    checking: scan?.state === 'running',
     paused: scan?.state === 'paused',
     checkNotFinished: datasets.some(
       ({ last_scan }) => last_scan?.state === 'incomplete' || last_scan?.state === 'failed',
