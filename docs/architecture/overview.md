@@ -11,11 +11,11 @@ One deployable app: a web UI, an API and a media worker over one PostgreSQL data
 
 The API and the worker run the same image with a different command. They share one Python package and one schema, and hand work over only through the job tables (PostgreSQL row locks with leases). There is no message broker: add one only when a measured need appears.
 
-The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WORKER_*`), and starts the periodic jobs that features list. The limits count per worker process. `python -m runback.worker.health` tells whether the worker is alive and reaches the database.
+The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WORKER_*`), and starts the periodic jobs that features list. The limits count per worker process. The container's health check, `python -m runback.worker.health`, fails when the worker has shown no sign of life for a minute: it hangs, lost a thread or cannot reach the database. Docker then only reports the container as unhealthy; it does not restart it.
 
 ## Code placement
 
-- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. Three exceptions: `library` is the read side, so it may join other features' tables to *read* a list page, and `documents` reads `sources` rows and records its pictures in `derived_asset` directly, because no service functions exist for that yet. `sources/owner_data.py` moves the owner's work between two files or versions in the tables of other features, so that it succeeds or fails as a whole. Foreign keys may point at another feature's tables.
+- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature changes another feature's records through that feature's service functions, not through its tables. Reading them directly is allowed where a query needs a join: `library` is the read side and joins most tables for its list pages, `games`, `media` and `documents` read the files and contents of `sources`, `games` also reads video lengths, and `media` and `sources` read the state of their own jobs. Two exceptions write: `documents` records its pictures in `derived_asset`, because `media` has no service function for that yet, and `sources/owner_data.py` moves the owner's work between two files or versions in the tables of other features, so that it succeeds or fails as a whole. Foreign keys may point at another feature's tables.
 - `services/backend/src/runback/features.py`: the explicit list of features: routers, public routers, job handlers, periodic jobs and the listeners that queue work for a new file or a checked video.
 - `services/backend/src/runback/core/`, `api/`, `worker/`: shared basics, the API process and the worker process.
 - `services/backend/migrations/`: Alembic, one head. The schema and its rules: [data model](data-model.md).
@@ -38,7 +38,7 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 
 nginx overwrites `X-Forwarded-For` with the address that connected to it, and the API uses that as `request.client`. A client therefore cannot choose its own address. Two limits:
 
-- Behind another HTTPS proxy, every device has the address of that proxy. A rate limit per address is then shared, so sign-in also needs a limit that does not depend on the address and that cannot lock the owner out for long.
+- Behind another HTTPS proxy, every device has the address of that proxy. Its limit on wrong tries is then shared, and a second limit counts all addresses together. Each purpose (setup, sign-in, sign-in from a known browser, password change, reset) has its own budget. While somebody keeps guessing, a browser that never signed in can stay blocked; the owner still gets in from a browser that signed in before, or with a [reset code](data-safety.md).
 - The scheme the API sees is always `http`. Nothing may be derived from it: secure cookies follow `RUNBACK_COOKIE_SECURE`.
 
 ## Interfaces that outlive the demo

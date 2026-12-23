@@ -106,7 +106,6 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # No health check: the worker serves nothing, and its container ends when the process does.
   worker:
     <<: *backend
     command: [python, -m, runback.worker]
@@ -123,6 +122,13 @@ services:
     depends_on: *after-setup
     volumes: *library-volumes
     mem_limit: 2g
+    # Unhealthy after a minute without a sign of life: it hangs or cannot reach the database.
+    healthcheck:
+      test: [CMD, python, -m, runback.worker.health]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     stop_grace_period: 30s
     restart: unless-stopped
 
