@@ -18,8 +18,10 @@ The result of each job lists its stages with seconds and bytes read from the rec
 ## Which parts can be played
 
 - A strict decoder on one thread reads the part, because the result of decoding damage with several threads differs from run to run. A damaged frame is absent, never repaired. A gap counts as damage only when the decoder complained; otherwise it is a still screen.
+- A complaint does not say which moment it is about. A gap is damage when the container holds a picture there that could not be decoded. When that is not certain, the piece is decoded alone, in ever smaller steps down to a second.
 - `readable`, `failed` and `unverified` together cover the whole declared length. The last second before damage is `unverified`: players read ahead.
-- An error of the file system is never stored as damage. The job tries again later.
+- An error of the file system is never stored as damage. FFprobe can end without a word after one, so a part that looks damaged or ends early is read directly through its source and decoded a second time. Only the same result twice counts; otherwise the job tries again later.
+- A probe that takes too long is tried three times. After that the video is listed as `not_checked`, not as unreadable, and the next scan or a request for a full check tries again.
 - Positions count from the start of the file's own timeline, in milliseconds.
 
 ## Limits on FFmpeg
@@ -28,7 +30,9 @@ The result of each job lists its stages with seconds and bytes read from the rec
 
 ## Versions for the browser
 
-`playback.py` picks the least invasive one per sound track: the original, a repackaged copy with the same picture, or a converted picture of at most 720 lines. The API says which, and the original stays available. A version is checked at both ends before it is offered.
+`playback.py` picks the least invasive one per sound track: the original, a repackaged copy with the same picture, or a converted picture of at most 720 lines. The API says which, and the original stays available. A version is checked at both ends before it is offered, and its size is limited to twice the estimate.
+
+Known damage is left out of a version, and all other footage keeps its time. `gaps` says where it has no picture of its own; with an unchanged picture that lasts until the next key picture. `covers_until_ms` says where it stops when nothing after that can be read.
 
 ## Chapters
 

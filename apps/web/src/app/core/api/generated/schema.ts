@@ -361,6 +361,8 @@ export interface components {
       covers_until_ms: number | null;
       /** Estimated Bytes */
       estimated_bytes: number | null;
+      /** Gaps */
+      gaps: components['schemas']['PreviewGap'][];
       /** Height */
       height: number | null;
       /** Job Id */
@@ -389,6 +391,13 @@ export interface components {
        * @enum {string}
        */
       state: 'not_made' | 'waiting' | 'running' | 'ready' | 'failed' | 'cancelled';
+    };
+    /** PreviewGap */
+    PreviewGap: {
+      /** End Ms */
+      end_ms: number;
+      /** Start Ms */
+      start_ms: number;
     };
     /** PreviewRequest */
     PreviewRequest: {

@@ -3,6 +3,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PIL import Image, ImageChops, ImageStat
@@ -14,6 +15,8 @@ from runback.media.ffmpeg import FFmpegTools
 from runback.media.playback import Stream, audio_streams, default_audio_track
 from runback.media.process import run_tool
 from tests.media.conftest import RECOVERED_MKV, RUN_2, RUN_4_DAMAGED, SIGNAL_RIDGE
+
+LIMITS: dict[str, Any] = {"timeout": 60, "max_output_bytes": 10**9}
 
 
 def video_file(path: Path, probe: ProbeResult) -> VideoFile:
@@ -237,7 +240,7 @@ def test_repackaging_keeps_the_timeline_and_starts_with_a_picture(tools: FFmpegT
     output = tmp_path / "out.mp4"
     source = video_file(RECOVERED_MKV, tools.probe(RECOVERED_MKV))
 
-    tools.make_preview(source, output, PreviewPlan(None, 1, False, None), timeout=60)
+    tools.make_preview(source, output, PreviewPlan(None, 1, False, None), **LIMITS)
 
     made = tools.probe(output)
     assert made.container == "mp4"
@@ -262,7 +265,7 @@ def test_converting_gives_a_picture_that_browsers_play(
     output = tmp_path / "out.mp4"
 
     tools.make_preview(
-        video_file(path, tools.probe(path)), output, PreviewPlan(720, 1, False, None), timeout=60
+        video_file(path, tools.probe(path)), output, PreviewPlan(720, 1, False, None), **LIMITS
     )
 
     made = tools.probe(output)
@@ -270,3 +273,44 @@ def test_converting_gives_a_picture_that_browsers_play(
     assert (made.video_codec, made.width, made.height) == ("h264", 320, 180)
     assert made.streams[0]["pixel_format"] == "yuv420p"
     assert made.duration_ms == pytest.approx(8000, abs=200)
+
+
+def test_a_version_that_grows_too_large_is_stopped(tools: FFmpegTools, tmp_path: Path):
+    limits = {**LIMITS, "max_output_bytes": 50_000}
+
+    with pytest.raises(MediaToolError) as failure:
+        tools.make_preview(
+            VideoFile(RUN_2, 0, 0), tmp_path / "out.mp4", PreviewPlan(720, 1, False, None), **limits
+        )
+
+    assert failure.value.code == "output_too_large"
+    assert (tmp_path / "out.mp4").stat().st_size <= 50_000
+
+
+@pytest.mark.parametrize("convert", [False, True])
+def test_damage_is_left_out_and_the_rest_keeps_its_time(
+    tools: FFmpegTools, edge_library: Path, tmp_path: Path, convert: bool
+):
+    path = edge_library / edge_cases.WITH_CHAPTERS
+    source = video_file(path, tools.probe(path))
+    output = tmp_path / "out.mp4"
+    plan = PreviewPlan(720 if convert else None, 1, convert, None, left_out=((0, 1000), (5000, 7000)))
+
+    tools.make_preview(source, output, plan, **LIMITS)
+
+    made = tools.probe(output)
+    copy = video_file(output, made)
+    part = tools.decode(copy, 0, 12_000)
+    assert made.duration_ms == pytest.approx(12_000, abs=200)
+    assert not part.reported_errors
+    assert not any(100 < frame.start_ms < 1000 or 5000 <= frame.start_ms < 7000 for frame in part.video)
+    # A key picture every 2 s: an unchanged picture is back at 8 s at the latest.
+    assert any(7000 <= frame.start_ms <= 8000 for frame in part.video)
+
+    # The sound stays in step with the picture.
+    assert part.audio[-1].start_ms == pytest.approx(12_000, abs=200)
+
+    ours = tools.extract_frame(copy, 10_000, tmp_path / "ours.png", max_width=None)
+    theirs = tools.extract_frame(source, 10_000, tmp_path / "theirs.png", max_width=None)
+    assert ours.at_ms == pytest.approx(theirs.at_ms, abs=2)
+    assert difference(ours.path, theirs.path) < 5

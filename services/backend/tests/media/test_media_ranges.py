@@ -1,5 +1,13 @@
 from runback.media.contracts import DecodedFrame, DecodedPart
-from runback.media.ranges import Span, Step, conclude, fill_gaps, judge_part, with_margin
+from runback.media.ranges import (
+    Span,
+    Step,
+    conclude,
+    failures_to_leave_out,
+    fill_gaps,
+    judge_part,
+    with_margin,
+)
 
 FRAME_MS = 100
 
@@ -23,23 +31,50 @@ def test_a_hole_is_damage_only_when_the_decoder_complained():
     assert [step.outcome for step in quiet] == ["readable"]
     assert [step.outcome for step in complaining] == [
         *("readable", "readable"),
-        *("failed", "failed"),
+        *("unclear", "unclear"),
         *("readable", "readable"),
     ]
 
 
 def test_one_missing_picture_marks_only_its_own_second():
-    video = tuple(frame for frame in frames((0, 3000)) if frame.start_ms != 1500)
+    recorded = frames((0, 3000))
+    video = tuple(frame for frame in recorded if frame.start_ms != 1500)
+    times = tuple(frame.start_ms for frame in recorded)
 
-    steps = judge_part(DecodedPart(video, (), reported_errors=True), 0, 3000)
+    steps = judge_part(DecodedPart(video, (), reported_errors=True, picture_times=times), 0, 3000)
 
     assert [step.outcome for step in steps] == ["readable", "failed", "readable"]
 
 
-def test_missing_sound_is_damage_too():
+def test_a_picture_that_was_held_is_not_damage_when_nothing_was_lost():
+    recorded = frames((0, 1000), (3000, 5000))
+    video = tuple(frame for frame in recorded if frame.start_ms != 4500)
+    times = tuple(frame.start_ms for frame in recorded)
+    part = DecodedPart(video, (), reported_errors=True, picture_times=times, knows_all_pictures=True)
+
+    assert [step.outcome for step in judge_part(part, 0, 5000)] == [*["readable"] * 4, "failed"]
+
+
+def test_complete_sound_next_to_a_held_picture_means_that_nothing_was_lost():
+    part = DecodedPart(frames((0, 1000), (3000, 4000)), frames((0, 4000)), reported_errors=True)
+
+    assert [step.outcome for step in judge_part(part, 0, 4000)] == ["readable"] * 4
+
+
+def test_only_a_failed_ending_stops_a_version():
+    middle = Span(5000, 6000, "failed", "full_check")
+    good = [Span(0, 5000, "readable", "full_check"), middle, Span(6000, 9000, "readable", "full_check")]
+    ending = [*good, Span(9000, 12_000, "failed", "full_check")]
+
+    assert failures_to_leave_out(good, 9000) == (None, ((5000, 6000),))
+    assert failures_to_leave_out(ending, 12_000) == (9000, ((5000, 6000),))
+    assert failures_to_leave_out([Span(0, 9000, "failed", "full_check")], 9000) == (0, ())
+
+
+def test_missing_sound_is_suspect_too():
     part = DecodedPart(frames((0, 3000)), frames((0, 1000), (2000, 3000)), reported_errors=True)
 
-    assert [step.outcome for step in judge_part(part, 0, 3000)] == ["readable", "failed", "readable"]
+    assert [step.outcome for step in judge_part(part, 0, 3000)] == ["readable", "unclear", "readable"]
 
 
 def test_a_picture_that_starts_after_the_sound_is_not_damage():

@@ -24,6 +24,7 @@ ToolErrorCode = Literal[
     "no_frame",
     "tool_timeout",
     "tool_failed",
+    "output_too_large",
     "no_space",
 ]
 
@@ -52,6 +53,8 @@ class ProbeResult:
     # As declared by the file, which proves nothing about a readable ending. May be unknown.
     duration_ms: int | None
     duration_source: DurationSource | None
+    # Until the end of the longest track, which can go on after the last picture.
+    file_duration_ms: int | None
     start_offset_ms: int
     # As stored; `rotation` (clockwise degrees) still has to be applied.
     width: int | None
@@ -77,6 +80,8 @@ class VideoFile:
     # Index of the picture in the file: a cover image can come before it.
     video_stream: int
     frame_rate: float | None = None
+    # Index of the sound track to decode; None takes the first one.
+    audio_stream: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,15 @@ class DecodedPart:
     video: tuple[DecodedFrame, ...]
     audio: tuple[DecodedFrame, ...]
     reported_errors: bool
+    # The last picture before the part, which is still on screen when the part starts. None when the
+    # tool did not come across one.
+    held: DecodedFrame | None = None
+    # When the container says that there is a picture, also where it could not be decoded.
+    picture_times: tuple[float, ...] = ()
+    # Whether `picture_times` is complete. Not when the container itself is damaged.
+    knows_all_pictures: bool = False
+    # Where the first and last piece that was read lie in the file.
+    byte_range: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,8 +127,10 @@ class PreviewPlan:
     # Index of the sound track in the file; None for a video without sound.
     audio_stream: int | None
     convert_audio: bool
-    # Where to stop: the part after it cannot be read.
+    # Where to stop: nothing after it can be read.
     end_ms: int | None
+    # Damaged ranges before that, as start and end. They are left out; the rest keeps its time.
+    left_out: tuple[tuple[int, int], ...] = ()
 
 
 class MediaTools(Protocol):
@@ -132,4 +148,7 @@ class MediaTools(Protocol):
     ) -> FrameImage:
         """A PNG of the first frame at or after `at_ms`; with `keyframe` a nearby one, which is cheaper."""
 
-    def make_preview(self, video: VideoFile, output: Path, plan: PreviewPlan, *, timeout: float) -> None: ...
+    def make_preview(
+        self, video: VideoFile, output: Path, plan: PreviewPlan, *, timeout: float, max_output_bytes: int
+    ) -> None:
+        """Raises `output_too_large` when the output would become larger than `max_output_bytes`."""

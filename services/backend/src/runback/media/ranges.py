@@ -1,5 +1,6 @@
 """Which parts of a video can really be played, judged by what a strict decoder got out of it."""
 
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -15,6 +16,8 @@ STEP_MS = 1000
 MARGIN_MS = 1000
 # Sound and picture seldom end at exactly the declared length.
 ENDING_TOLERANCE_MS = 500
+# Times of the same picture can be rounded differently.
+SAME_TIME_MS = 1
 
 START_CHECK = "start_check"
 END_CHECK = "end_check"
@@ -36,11 +39,15 @@ class Span:
 
 @dataclass(frozen=True)
 class Step:
-    """A judged piece. `silent`: no frames and no complaint, which is a held picture or a missing end."""
+    """A judged piece.
+
+    `silent`: no frames and no complaint, which is a held picture or a missing end. `unclear`: a gap
+    that may belong to a complaint about another moment; only decoding this piece alone can tell.
+    """
 
     start_ms: int
     end_ms: int
-    outcome: Literal["readable", "failed", "silent"]
+    outcome: Literal["readable", "failed", "silent", "unclear"]
 
 
 def judge_part(part: DecodedPart, start_ms: int, end_ms: int) -> list[Step]:
@@ -59,6 +66,13 @@ def judge_part(part: DecodedPart, start_ms: int, end_ms: int) -> list[Step]:
         steps.append(Step(covered_until, end_ms, "silent"))
 
     return steps
+
+
+def looks_incomplete(part: DecodedPart, end_ms: int) -> bool:
+    """Whether something may be missing: through damage, or because the file could not be read."""
+    return (
+        part.reported_errors or max(_end_of(part.video), _end_of(part.audio)) < end_ms - ENDING_TOLERANCE_MS
+    )
 
 
 def conclude(steps: Sequence[Step], *, method: str, reaches_end: bool) -> list[Span]:
@@ -137,6 +151,20 @@ def is_failed_at(spans: Iterable[Span], position_ms: float) -> bool:
     return any(span.state == "failed" and span.start_ms <= position_ms < span.end_ms for span in spans)
 
 
+def failures_to_leave_out(
+    spans: Sequence[Span], duration_ms: int | None
+) -> tuple[int | None, tuple[tuple[int, int], ...]]:
+    """Where a video has to stop because nothing readable follows (None: nowhere), and the damage before."""
+    remaining = list(spans)
+    end_ms: int | None = None
+
+    if duration_ms is None or (remaining and remaining[-1].end_ms >= duration_ms):
+        while remaining and remaining[-1].state == "failed":
+            end_ms = remaining.pop().start_ms
+
+    return end_ms, tuple((span.start_ms, span.end_ms) for span in remaining if span.state == "failed")
+
+
 def first_failure_ms(spans: Iterable[Span]) -> int | None:
     return min((span.start_ms for span in spans if span.state == "failed"), default=None)
 
@@ -145,15 +173,54 @@ def _judge_steps(part: DecodedPart, start_ms: int, end_ms: int) -> list[Step]:
     steps: list[Step] = []
     video_from = _first_position(part.video, part.audio, start_ms)
     audio_from = _first_position(part.audio, part.video, start_ms)
+    lost_pictures = _lost_pictures(part, end_ms)
 
     for step_start in range(start_ms, end_ms, STEP_MS):
         step_end = min(step_start + STEP_MS, end_ms)
-        is_covered = _covers(part.video, max(step_start, video_from), step_end) and (
-            not part.audio or _covers(part.audio, max(step_start, audio_from), step_end)
-        )
-        steps.append(Step(step_start, step_end, "readable" if is_covered else "failed"))
+        has_picture = _covers(part.video, max(step_start, video_from), step_end)
+        has_sound = not part.audio or _covers(part.audio, max(step_start, audio_from), step_end)
+        outcome: Literal["readable", "failed", "unclear"] = "unclear"
+
+        if has_picture and has_sound:
+            outcome = "readable"
+        elif not has_picture and any(start < step_end and end > step_start for start, end in lost_pictures):
+            outcome = "failed"
+        elif has_sound and _is_held_picture(part, step_end):
+            outcome = "readable"
+
+        steps.append(Step(step_start, step_end, outcome))
 
     return steps
+
+
+def _lost_pictures(part: DecodedPart, end_ms: int) -> list[tuple[float, float]]:
+    """From when each picture that could not be decoded should have been on screen, until the next one."""
+    lost: list[tuple[float, float]] = []
+    starts = [frame.start_ms for frame in part.video]
+
+    for time_ms in part.picture_times:
+        following = bisect_left(starts, time_ms - SAME_TIME_MS)
+        next_start = starts[following] if following < len(starts) else end_ms
+
+        if next_start > time_ms + SAME_TIME_MS:
+            lost.append((time_ms, next_start))
+
+    return lost
+
+
+def _is_held_picture(part: DecodedPart, step_end: int) -> bool:
+    """Whether a gap is a still screen, although the decoder complained somewhere in the part.
+
+    Only for a gap without a lost picture, and next to complete sound when there is any.
+    A damaged container can lose a picture without a trace. But it holds sound and pictures side by
+    side, so where the sound is complete and pictures follow, nothing was lost.
+    """
+    is_followed = bool(part.video) and part.video[-1].start_ms >= step_end
+
+    if part.knows_all_pictures:
+        return is_followed or bool(part.audio)
+
+    return is_followed and bool(part.audio)
 
 
 def _first_position(frames: Sequence[DecodedFrame], other: Sequence[DecodedFrame], start_ms: int) -> float:

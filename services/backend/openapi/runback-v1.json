@@ -279,6 +279,13 @@
             ],
             "title": "Estimated Bytes"
           },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewGap"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
           "height": {
             "anyOf": [
               {
@@ -373,9 +380,28 @@
           "job_id",
           "size_bytes",
           "estimated_bytes",
-          "covers_until_ms"
+          "covers_until_ms",
+          "gaps"
         ],
         "title": "PlaybackVersion",
+        "type": "object"
+      },
+      "PreviewGap": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "PreviewGap",
         "type": "object"
       },
       "PreviewRequest": {

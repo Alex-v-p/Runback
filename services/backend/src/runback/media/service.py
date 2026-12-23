@@ -58,8 +58,9 @@ ACTIVITY_SOURCE = "media"
 # A frame that was only downloaded is not kept for longer.
 DOWNLOADED_FRAME_LIFETIME = timedelta(days=1)
 
-# How far to look back for the picture on screen; the second is for footage with long still parts.
-LOOK_BACK_MS = (1500, 15_000)
+# How far to look back for the picture on screen, and how much further each time that none is found.
+LOOK_BACK_MS = 1500
+LOOK_BACK_GROWTH = 4
 # A player's clock and a frame's time are rounded differently.
 ROUNDING_MS = 1
 
@@ -101,7 +102,8 @@ class VideoFacts:
 @dataclass(frozen=True)
 class VideoProblem:
     content_id: UUID
-    kind: Literal["unreadable", "damaged"]
+    # `not_checked`: reading took too long every time, which says nothing about the file.
+    kind: Literal["unreadable", "damaged", "not_checked"]
     detail: str
     duration_ms: int | None
     readable_until_ms: int | None
@@ -125,6 +127,8 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
 
     if probe.state == "pending":
         _enqueue_for_content(db, CHECK_JOB, content.id, entry.source_id, CHECK_PRIORITY)
+    elif took_too_long(probe):
+        _check_again(db, probe, entry.source_id)
     elif probe.state != "failed":
         refresh_pictures(db, probe, entry.source_id, try_failed_again=True)
 
@@ -152,13 +156,20 @@ def list_problems(db: Session) -> list[VideoProblem]:
     return [
         VideoProblem(
             content_id=probe.content_id,
-            kind="unreadable" if probe.state == "failed" else "damaged",
+            kind=_problem_kind(probe),
             detail=probe.error_detail or "Part of this video cannot be read.",
             duration_ms=probe.duration_ms,
             readable_until_ms=first_failure_ms(spans.get(probe.content_id, [])),
         )
         for probe in probes
     ]
+
+
+def _problem_kind(probe: MediaProbe) -> Literal["unreadable", "damaged", "not_checked"]:
+    if took_too_long(probe):
+        return "not_checked"
+
+    return "unreadable" if probe.state == "failed" else "damaged"
 
 
 def open_video(db: Session, content_id: UUID) -> OpenVideo:
@@ -197,22 +208,44 @@ def extract_frame(
     if is_failed_at(video.spans, at_ms):
         raise _no_frame()
 
-    for look_back_ms in LOOK_BACK_MS:
+    look_back_ms = LOOK_BACK_MS
+
+    while True:
         part = tools.decode(video.file, max(at_ms - look_back_ms, 0), at_ms + ROUNDING_MS + 1)
         frames = [frame for frame in part.video if frame.start_ms <= at_ms + ROUNDING_MS]
+        shown = frames[-1] if frames else part.held
 
-        if frames:
-            shown = frames[-1]
-            shown_for = shown.duration_ms or typical_frame_ms(frames) or 0
+        if shown is not None or part.reported_errors or look_back_ms >= at_ms:
+            break
 
-            # The picture that belongs here is damaged: an earlier one must not take its place.
-            if part.reported_errors and shown.start_ms + 1.5 * shown_for < at_ms:
-                raise _no_frame()
+        # A still screen. MP4 can jump to the picture after it, which is stored before its time.
+        look_back_ms *= LOOK_BACK_GROWTH
 
-            return tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
+    if shown is None:
+        # The picture that belongs here is damaged.
+        if part.reported_errors:
+            raise _no_frame()
 
-    # Before the first picture of a video that starts with sound.
-    return tools.extract_frame(video.file, at_ms, output, max_width=max_width)
+        # A video that starts with sound shows its first picture from the start.
+        first = tools.extract_frame(video.file, 0, output, max_width=max_width)
+
+        if first.at_ms <= at_ms:
+            raise _no_frame()
+
+        return first
+
+    shown_for = shown.duration_ms or typical_frame_ms(frames) or 0
+
+    # The same: an earlier picture must not take its place.
+    if part.reported_errors and shown.start_ms + 1.5 * shown_for < at_ms:
+        raise _no_frame()
+
+    image = tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
+
+    if image.at_ms > at_ms + ROUNDING_MS:
+        raise _no_frame()
+
+    return image
 
 
 # ---------------------------------------------------------------- reading
@@ -358,8 +391,18 @@ def unavailable_error(reason: UnavailableReason) -> AppError:
 
 
 def request_full_check(db: Session, content_id: UUID) -> UUID:
-    """Queues reading the whole video. Returns the job, which is the running one when there is one."""
-    probe = _require_checked(db, content_id)
+    """Queues reading the whole video. Returns the job, which is the running one when there is one.
+
+    When even the first check took too long, that one is tried again first.
+    """
+    probe = get_probe(db, content_id)
+
+    if took_too_long(probe):
+        source_id = open_for_api(db, content_id).entry.source_id
+
+        return _check_again(db, probe, source_id, by_owner=True)
+
+    _require_checked(db, content_id)
     handle = open_for_api(db, content_id)
 
     if describe_full_check(db, probe) not in ("waiting", "running"):
@@ -642,10 +685,37 @@ def _require_checked(db: Session, content_id: UUID) -> MediaProbe:
     if probe.state == "pending":
         raise Conflict("This video is not checked yet. Try again in a moment.", code="video_not_checked")
 
+    if took_too_long(probe):
+        raise Conflict(
+            "Checking this video took too long. Ask for a full check to try again.",
+            code="video_check_too_slow",
+        )
+
     if probe.state == "failed":
         raise Conflict("The app cannot read this video.", code="video_unreadable")
 
     return probe
+
+
+def took_too_long(probe: MediaProbe) -> bool:
+    """Nothing is known about the file then, so it is worth another try."""
+    return probe.state == "failed" and probe.error_code == "tool_timeout"
+
+
+def _check_again(db: Session, probe: MediaProbe, source_id: UUID, *, by_owner: bool = False) -> UUID:
+    probe.state = "pending"
+    probe.error_code = None
+    probe.error_detail = None
+    db.flush()
+
+    return _enqueue_for_content(
+        db,
+        CHECK_JOB,
+        probe.content_id,
+        source_id,
+        OWNER_PRIORITY if by_owner else CHECK_PRIORITY,
+        actor=activity.OWNER if by_owner else activity.APP,
+    ).id
 
 
 def _enqueue_for_content(

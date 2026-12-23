@@ -343,7 +343,7 @@ def test_no_version_is_made_when_it_is_not_needed_or_does_not_fit(
 def test_a_failed_version_is_never_offered(
     db: Session, signed_in_client: TestClient, add_checked, run_jobs, monkeypatch, stores: Path
 ):
-    def make_half_a_video(_tools, _video, output: Path, _plan, *, timeout: float) -> None:
+    def make_half_a_video(_tools, _video, output: Path, _plan, **_limits: float) -> None:
         output.write_bytes(RUN_2.read_bytes()[:100_000])
 
     address = add_checked(RECOVERED_MKV)

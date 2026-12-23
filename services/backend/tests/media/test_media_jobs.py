@@ -180,17 +180,6 @@ def test_what_is_no_video_is_listed_as_unreadable(
     assert service.get_probe(db, good_id).state == "ok"
 
 
-def test_a_file_that_keeps_the_tools_busy_is_reported(db: Session, add_video, run_jobs, monkeypatch):
-    def hang(_tools: FFmpegTools, _path: Path) -> None:
-        raise MediaToolError("tool_timeout", "Too slow.")
-
-    content_id = add_video(RUN_2)
-    monkeypatch.setattr(FFmpegTools, "probe", hang)
-    run_jobs()
-
-    assert service.get_probe(db, content_id).error_code == "tool_timeout"
-
-
 # ---------------------------------------------------------------- pictures
 
 

@@ -6,9 +6,9 @@ near the end, and its pictures. Only a failed ending or the owner starts the ful
 
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -20,9 +20,10 @@ from runback.core import clock
 from runback.core.config import get_settings
 from runback.core.db import Json
 from runback.jobs.contracts import JobContext, PermanentJobError, RetryableJobError
+from runback.jobs.models import Job
 from runback.media import pictures, playback, service, store
+from runback.media.checking import PartChecker
 from runback.media.contracts import (
-    DecodedPart,
     MediaToolError,
     MediaTools,
     PreviewPlan,
@@ -38,10 +39,10 @@ from runback.media.ranges import (
     Span,
     Step,
     conclude,
+    failures_to_leave_out,
     fill_gaps,
     first_failure_ms,
     is_failed_at,
-    judge_part,
     with_margin,
 )
 from runback.media.service import AssetPayload, ContentPayload, FramePayload, OpenVideo
@@ -53,9 +54,15 @@ FULL_CHECK_PART_MS = 60_000
 
 RETRY_WHEN_AWAY = timedelta(minutes=10)
 RETRY_WHEN_FULL = timedelta(hours=1)
+RETRY_WHEN_SLOW = timedelta(minutes=10)
 
 # A made version may differ this much in length from what was asked.
 LENGTH_TOLERANCE_MS = 1000
+# An estimated size can be this far off before making the version is stopped.
+SIZE_MARGIN = 2
+SIZE_MARGIN_BYTES = 64 * 1024**2
+
+DIRECT_READ_CHUNK_BYTES = 1024**2
 
 # So many frames in a row that take too long mean that the file or its share is stuck.
 MAX_TIMEOUTS_IN_A_ROW = 3
@@ -78,18 +85,47 @@ class Work:
     handle: ContentHandle
     path: Path
     tools: MediaTools
+    check_stop: Callable[[], None]
     stages: list[Stage] = field(default_factory=list)
+    _read_directly: int = 0
+
+    @property
+    def bytes_read(self) -> int:
+        return self.tools.bytes_read + self._read_directly
+
+    def checker(self, video: VideoFile, duration_ms: int | None) -> PartChecker:
+        return PartChecker(self.tools, video, self.handle.facts.size_bytes, duration_ms, self.read_bytes)
+
+    def read_bytes(self, start: int, end: int) -> None:
+        """Only to hear about an error of the file system, which the tools can keep to themselves."""
+        try:
+            with self.handle.open() as file:
+                file.seek(start)
+
+                while start < end:
+                    self.check_stop()
+                    chunk = file.read(min(DIRECT_READ_CHUNK_BYTES, end - start))
+
+                    if not chunk:
+                        raise OSError("The file ended before its known size")
+
+                    start += len(chunk)
+                    self._read_directly += len(chunk)
+        except OSError as problem:
+            raise MediaToolError(
+                "source_unreadable", "The file could not be read. Its source may be offline."
+            ) from problem
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:
         started = time.monotonic()
-        read_before = self.tools.bytes_read
+        read_before = self.bytes_read
 
         try:
             yield
         finally:
             seconds = round(time.monotonic() - started, 3)
-            self.stages.append(Stage(name, seconds, self.tools.bytes_read - read_before))
+            self.stages.append(Stage(name, seconds, self.bytes_read - read_before))
 
     def result(self, **values: object) -> Json:
         return {**values, "stages": [asdict(stage) for stage in self.stages]}
@@ -102,7 +138,7 @@ def _open_work(context: JobContext, content_id: UUID) -> Iterator[Work]:
         with context.db() as db:
             handle = open_content(db, content_id)
 
-        yield Work(handle, handle.local_path(), make_tools(context))
+        yield Work(handle, handle.local_path(), make_tools(context), context.check_stop)
     except ContentUnavailable as problem:
         raise _source_away(f"source_{problem.reason}") from problem
     except FileSourceError as problem:
@@ -156,9 +192,14 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
                 probe = work.tools.probe(work.path)
 
             context.check_stop()
-            spans = _short_checks(work.tools, _video_file(probe, work.path), probe.duration_ms, work.stage)
+            checker = work.checker(_video_file(probe, work.path), probe.duration_ms)
+            spans = _short_checks(checker, work.stage)
             _ensure_unchanged(work)
         except MediaToolError as problem:
+            # A share that stalls looks the same as a file that keeps the tools busy.
+            if problem.code == "tool_timeout" and not _is_last_attempt(context):
+                raise RetryableJobError(problem.code, problem.detail, RETRY_WHEN_SLOW) from problem
+
             if problem.code not in ("source_unreadable", "no_space"):
                 _ensure_unchanged(work)
                 _save_failed_probe(context, content_id, problem)
@@ -180,12 +221,16 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
         return work.result(damaged=first_failure_ms(spans) is not None)
 
 
-def _short_checks(
-    tools: MediaTools,
-    video: VideoFile,
-    duration_ms: int | None,
-    stage: Callable[[str], AbstractContextManager[None]],
-) -> list[Span]:
+def _is_last_attempt(context: JobContext) -> bool:
+    with context.db() as db:
+        job = db.get_one(Job, context.job_id)
+
+        return job.attempts >= job.max_attempts
+
+
+def _short_checks(checker: PartChecker, stage: Callable[[str], AbstractContextManager[None]]) -> list[Span]:
+    duration_ms = checker.duration_ms
+
     if duration_ms is not None and duration_ms <= 2 * SHORT_CHECK_MS:
         checks = [(START_CHECK, 0, duration_ms, True)]
     else:
@@ -199,7 +244,7 @@ def _short_checks(
     for method, start_ms, end_ms, reaches_end in checks:
         try:
             with stage(method):
-                part = tools.decode(video, start_ms, end_ms)
+                steps = checker.check(start_ms, end_ms).steps
         except MediaToolError as problem:
             # Without an index, jumping to the end means reading everything. Then it is not known.
             if problem.code == "tool_timeout":
@@ -207,7 +252,6 @@ def _short_checks(
 
             raise
 
-        steps = judge_part(part, start_ms, end_ms)
         spans += conclude(steps, method=method, reaches_end=reaches_end)
 
     return fill_gaps(with_margin(spans), duration_ms)
@@ -266,10 +310,10 @@ def check_everything(context: JobContext, payload: ContentPayload) -> Json:
         probe = service.get_probe(db, content_id)
 
     with _open_work(context, content_id) as work:
-        video = service.video_file(probe, work.path)
+        checker = work.checker(service.video_file(probe, work.path), probe.duration_ms)
 
         with work.stage(FULL_CHECK):
-            steps = _decode_everything(context, work, video, probe.duration_ms)
+            steps = _decode_everything(context, checker)
 
         _ensure_unchanged(work)
         reaches_end = probe.duration_ms is not None
@@ -286,9 +330,8 @@ def check_everything(context: JobContext, payload: ContentPayload) -> Json:
         return work.result(damaged=first_failure_ms(spans) is not None)
 
 
-def _decode_everything(
-    context: JobContext, work: Work, video: VideoFile, duration_ms: int | None
-) -> list[Step]:
+def _decode_everything(context: JobContext, checker: PartChecker) -> list[Step]:
+    duration_ms = checker.duration_ms
     saved = context.load_checkpoint("steps") or {"position_ms": 0, "steps": []}
     position_ms: int = saved["position_ms"]
     steps = [Step(**step) for step in saved["steps"]]
@@ -302,25 +345,21 @@ def _decode_everything(
         if duration_ms is not None:
             end_ms = min(end_ms, duration_ms)
 
-        part = work.tools.decode(video, position_ms, end_ms)
+        part = checker.check(position_ms, end_ms)
 
         # The length is unknown, and nothing comes any more: this was the end.
-        if duration_ms is None and _is_empty(part):
+        if duration_ms is None and part.is_empty:
             break
 
-        steps += judge_part(part, position_ms, end_ms)
+        steps += part.steps
         position_ms = end_ms
         checkpoint = {"position_ms": position_ms, "steps": [asdict(step) for step in steps]}
         context.checkpoint("steps", checkpoint)
 
-    if duration_ms is None and len(steps) > 1 and steps[-1].outcome == "silent":
+    while duration_ms is None and len(steps) > 1 and steps[-1].outcome == "silent":
         steps.pop()
 
     return steps
-
-
-def _is_empty(part: DecodedPart) -> bool:
-    return not part.video and not part.audio
 
 
 # ---------------------------------------------------------------- thumbnail and seek sheets
@@ -491,18 +530,22 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
         probe, request.get("audio_track"), convert_picture=request.get("convert_picture", False)
     )
 
-    # The part after the first damage is left out rather than filled with guesses.
-    end_ms = first_failure_ms(spans)
+    # Damage is left out rather than filled with guesses. All other footage keeps its time.
+    end_ms, left_out = failures_to_leave_out(spans, probe.duration_ms)
     expected_ms = probe.duration_ms if end_ms is None else end_ms
 
     with _open_work(context, asset.content_id) as work:
         try:
+            if end_ms == 0:
+                raise MediaToolError("tool_failed", "No part of this video can be read.")
+
             output = context.scratch_dir / "preview.mp4"
             plan = PreviewPlan(
                 convert_to_height=None if version.picture == "unchanged" else playback.CONVERTED_HEIGHT,
                 audio_stream=version.audio_track,
                 convert_audio=version.sound == "converted",
                 end_ms=end_ms,
+                left_out=left_out,
             )
             needed_bytes = playback.estimate_size(
                 version, original_bytes=work.handle.facts.size_bytes, duration_ms=expected_ms
@@ -511,11 +554,19 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
             context.progress(0, None, unit="files", stage="preview")
 
             with work.stage("preview"):
-                video = service.video_file(probe, work.path)
-                work.tools.make_preview(video, output, plan, timeout=_preview_timeout(expected_ms))
+                video = replace(service.video_file(probe, work.path), audio_stream=version.audio_track)
+                _make_limited_preview(
+                    work, video, output, plan, expected_ms=expected_ms, estimated_bytes=needed_bytes
+                )
 
+            made_tools = make_tools(context)
+            made = made_tools.probe(output)
+            gaps = _find_gaps(
+                made_tools, _video_file(made, output), made.duration_ms or 0, expected_ms, left_out
+            )
+            _validate_preview(made_tools, made, output)
+            _ensure_complete(work.checker(video, probe.duration_ms), probe, made, expected_ms, gaps)
             _ensure_unchanged(work)
-            made = _validate_preview(context, output, expected_ms)
         except MediaToolError as problem:
             if problem.code not in ("source_unreadable", "no_space"):
                 _fail_asset(context, asset.content_id, "preview", asset.config_key, problem.code, request)
@@ -530,7 +581,7 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
             output,
             mime_type="video/mp4",
             size=(made.width or 0, made.height or 0),
-            detail={**request, "duration_ms": made.duration_ms, "covers_until_ms": end_ms},
+            detail={**request, "duration_ms": made.duration_ms, "covers_until_ms": end_ms, "gaps": gaps},
         )
 
         return work.result(size_bytes=output.stat().st_size)
@@ -541,21 +592,109 @@ def _preview_timeout(duration_ms: int | None) -> float:
     return 24 * 3600 if duration_ms is None else 600 + duration_ms / 1000 * 10
 
 
-def _validate_preview(context: JobContext, output: Path, expected_ms: int | None) -> ProbeResult:
-    """The result must have the right length and play at both ends before anyone gets to see it."""
-    tools = make_tools(context)
-    made = tools.probe(output)
-    made_ms = made.duration_ms or 0
+def _make_limited_preview(
+    work: Work,
+    video: VideoFile,
+    output: Path,
+    plan: PreviewPlan,
+    *,
+    expected_ms: int | None,
+    estimated_bytes: int | None,
+) -> None:
+    """A version that grows without end must not fill the disk, which the database may share."""
+    free_bytes = store.free_bytes(output.parent)
+    limit = free_bytes
 
-    if expected_ms is not None and abs(made_ms - expected_ms) > max(LENGTH_TOLERANCE_MS, expected_ms // 100):
-        raise MediaToolError("tool_failed", "The version for the browser came out incomplete.")
+    if estimated_bytes is not None:
+        limit = min(estimated_bytes * SIZE_MARGIN + SIZE_MARGIN_BYTES, free_bytes)
 
-    spans = _short_checks(tools, _video_file(made, output), made_ms, lambda _name: nullcontext())
+    try:
+        work.tools.make_preview(
+            video, output, plan, timeout=_preview_timeout(expected_ms), max_output_bytes=limit
+        )
+    except MediaToolError as problem:
+        if problem.code == "output_too_large" and limit == free_bytes:
+            raise store.no_space() from problem
 
-    if first_failure_ms(spans) is not None:
+        raise
+
+
+def _find_gaps(
+    tools: MediaTools,
+    made: VideoFile,
+    made_ms: int,
+    expected_ms: int | None,
+    left_out: Sequence[tuple[int, int]],
+) -> list[Json]:
+    """Where the version has no picture of its own.
+
+    That can be longer than the damage: an unchanged picture only comes back at the next one that needs
+    no earlier one.
+    """
+    gaps: list[Json] = []
+
+    for start_ms, damaged_until_ms in left_out:
+        if gaps and start_ms <= gaps[-1]["end_ms"]:
+            # The picture was not back yet when the next damage began.
+            start_ms = gaps.pop()["start_ms"]
+
+        position_ms = damaged_until_ms
+        back_at_ms: float | None = None
+
+        while back_at_ms is None and position_ms < made_ms:
+            part = tools.decode(made, position_ms, position_ms + FULL_CHECK_PART_MS)
+            back_at_ms = part.video[0].start_ms if part.video else None
+            position_ms += FULL_CHECK_PART_MS
+
+        if back_at_ms is None:
+            back_at_ms = max(expected_ms or made_ms, damaged_until_ms)
+
+        gaps.append({"start_ms": start_ms, "end_ms": round(back_at_ms)})
+
+    return gaps
+
+
+def _validate_preview(tools: MediaTools, made: ProbeResult, output: Path) -> None:
+    """The result must play at both ends before anyone gets to see it."""
+    checker = PartChecker(
+        tools,
+        _video_file(made, output),
+        output.stat().st_size,
+        made.duration_ms or 0,
+        # The app's own disk: an error there would show up in the tools' next step.
+        read_bytes=lambda _start, _end: None,
+    )
+
+    if first_failure_ms(_short_checks(checker, lambda _name: nullcontext())) is not None:
         raise MediaToolError("tool_failed", "The version for the browser came out damaged.")
 
-    return made
+
+def _ensure_complete(
+    source: PartChecker, probe: MediaProbe, made: ProbeResult, expected_ms: int | None, gaps: list[Json]
+) -> None:
+    if expected_ms is None:
+        return
+
+    # Compare like with like: the length of a whole file is that of its longest track.
+    is_whole_file = probe.duration_source == "container"
+    made_ms = (made.file_duration_ms if is_whole_file else made.duration_ms) or 0
+    tolerance_ms = max(LENGTH_TOLERANCE_MS, expected_ms // 100)
+
+    if abs(made_ms - expected_ms) <= tolerance_ms:
+        return
+
+    if made_ms < expected_ms:
+        if gaps and gaps[-1]["end_ms"] >= expected_ms:
+            return
+
+        # The longest track may be one that this version leaves out, such as other sound.
+        missing_from_ms = made_ms + tolerance_ms
+        missing_until_ms = min(missing_from_ms + FULL_CHECK_PART_MS, expected_ms)
+
+        if source.check(missing_from_ms, missing_until_ms).is_empty:
+            return
+
+    raise MediaToolError("tool_failed", "The version for the browser came out incomplete.")
 
 
 # ---------------------------------------------------------------- saved frames

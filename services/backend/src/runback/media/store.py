@@ -28,7 +28,11 @@ def free_bytes(root: Path) -> int:
 
 def ensure_space(root: Path, needed_bytes: int) -> None:
     if needed_bytes > free_bytes(root):
-        raise MediaToolError("no_space", "There is not enough free space for the app's own files.")
+        raise no_space()
+
+
+def no_space() -> MediaToolError:
+    return MediaToolError("no_space", "There is not enough free space for the app's own files.")
 
 
 def promote(finished: Path, root: Path, folder: str, name: str) -> str:

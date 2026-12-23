@@ -42,6 +42,30 @@ def edge_library(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return library
 
 
+def make_recording(folder: Path, name: str, seconds: int, *, held: str = "", sound: bool = True) -> Path:
+    """A clip whose picture stands still while `held`, an FFmpeg expression of the time `t`, is true."""
+    clip = edge_cases.Clip(
+        name,
+        seconds,
+        hue=300,
+        tones=(440,) if sound else (),
+        picture_filter=f"select='not({held})'" if held else "",
+        video_options=(*edge_cases.H264, "-fps_mode", "vfr"),
+        audio_options=edge_cases.AAC if sound else (),
+    )
+
+    return edge_cases.make_clip(clip, folder)
+
+
+def overwrite(video: Path, start: float, length: int | float) -> None:
+    """Damages a file from `start`, a share of it, for a number of bytes or (as a float) a share."""
+    data = bytearray(video.read_bytes())
+    first = int(len(data) * start)
+    count = length if isinstance(length, int) else int(len(data) * length)
+    data[first : first + count] = bytes((index * 37 + 11) % 251 for index in range(count))
+    video.write_bytes(data)
+
+
 @pytest.fixture
 def tools(stores: Path) -> FFmpegTools:
     return FFmpegTools(stores / "scratch")

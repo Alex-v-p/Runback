@@ -104,16 +104,19 @@ def choose_version(
 
 
 def estimate_size(version: Version, *, original_bytes: int, duration_ms: int | None) -> int | None:
-    """None when the length is unknown and the picture has to be converted."""
-    if version.picture == "unchanged":
+    """None when the length is unknown and something has to be converted."""
+    if version.picture == "unchanged" and version.sound == "unchanged":
         return original_bytes
 
     if duration_ms is None:
         return None
 
-    bytes_per_second = CONVERTED_VIDEO_BYTES_PER_SECOND + CONVERTED_AUDIO_BYTES_PER_SECOND
+    sound_bytes = duration_ms * CONVERTED_AUDIO_BYTES_PER_SECOND // 1000
 
-    return duration_ms * bytes_per_second // 1000
+    if version.picture == "unchanged":
+        return original_bytes + sound_bytes
+
+    return duration_ms * CONVERTED_VIDEO_BYTES_PER_SECOND // 1000 + sound_bytes
 
 
 def _plays(stream: Stream | None, codecs: frozenset[str] | None) -> bool:

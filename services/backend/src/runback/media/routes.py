@@ -84,6 +84,11 @@ class FullCheck(BaseModel):
     job_id: UUID | None
 
 
+class PreviewGap(BaseModel):
+    start_ms: int
+    end_ms: int
+
+
 class PlaybackVersion(BaseModel):
     """How one sound track can be played. `original`: the recording itself, untouched."""
 
@@ -98,8 +103,11 @@ class PlaybackVersion(BaseModel):
     job_id: UUID | None
     size_bytes: int | None
     estimated_bytes: int | None
-    # Where a preview of a damaged recording stops.
+    # Where a preview stops because nothing after it can be read.
     covers_until_ms: int | None
+    # Where a preview has no picture of its own, because of damage. All other times are those of the
+    # recording.
+    gaps: list[PreviewGap]
 
 
 class Playback(BaseModel):
@@ -452,6 +460,9 @@ def _playback_version(
             version, original_bytes=original_bytes, duration_ms=probe.duration_ms
         ),
         covers_until_ms=(asset.detail or {}).get("covers_until_ms") if asset else None,
+        gaps=[
+            PreviewGap.model_validate(gap) for gap in ((asset.detail or {}).get("gaps", []) if asset else [])
+        ],
     )
 
 

@@ -2,6 +2,7 @@
 
 import json
 import re
+import signal
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from runback.media.contracts import (
     StopCheck,
     VideoFile,
 )
-from runback.media.process import ToolRun, run_tool
+from runback.media.process import KEPT_MESSAGE_BYTES, ToolRun, run_tool
 
 # Local files only, in containers that hold their own footage. Playlists and lists of files
 # (hls, dash, concat) are left out: they make FFmpeg open other files or addresses.
@@ -55,7 +56,15 @@ REORDERED_FRAMES = 16
 
 ENCODER_THREADS = "4"
 
-# From the operating system, not from the content of the file.
+# Complaints of these are about the content of one frame: the container around it was read in full.
+DECODER_MESSAGE = re.compile(
+    r"\[(h264|hevc|av1|libdav1d|libaom-av1|vp8|vp9|libvpx|libvpx-vp9|mpeg4|mpeg2video|mjpeg"
+    r"|aac|aac_latm|ac3|eac3|mp3|mp3float|opus|libopus|vorbis|flac) @ "
+    r"|\s*Last message repeated "
+)
+
+# From the operating system, not from the content of the file. FFmpeg does not always pass such an error
+# on, so silence here proves nothing: see `checking.py`.
 UNREADABLE_SOURCE = re.compile(
     r"Input/output error|No such file or directory|Permission denied|Stale file handle|Host is down"
     r"|Transport endpoint is not connected|No such device|Connection timed out|Cannot send after"
@@ -85,43 +94,22 @@ class FFmpegTools:
         first = _seconds(start_ms + video.start_offset_ms)
         reordering_ms = REORDERED_FRAMES * 1000 / video.frame_rate if video.frame_rate else 0
         last = _seconds(end_ms + INTERLEAVING_MS + reordering_ms + video.start_offset_ms)
-        fields = "frame=stream_index,media_type,pts_time,best_effort_timestamp_time,duration_time"
+        fields = (
+            "packet=stream_index,codec_type,pts_time,pos,flags"
+            ":frame=stream_index,media_type,pts_time,best_effort_timestamp_time,duration_time"
+        )
         run = self._ffprobe(
             [
                 *STRICT_DECODING,
                 *("-read_intervals", f"{first}%{last}"),
                 *("-show_entries", fields),
-                *("-of", "compact=p=0"),
+                *("-of", "compact"),
                 *_input(video.path),
             ],
             timeout=DECODE_BASE_TIMEOUT + DECODE_SLOWEST_FACTOR * (end_ms - start_ms) / 1000,
         )
 
-        frames: dict[str, list[DecodedFrame]] = {"video": [], "audio": []}
-        audio_stream: str | None = None
-
-        for line in run.output.splitlines():
-            values = dict(part.partition("=")[::2] for part in line.split("|"))
-            media_type = values.get("media_type")
-            stream = values.get("stream_index")
-            frame = _decoded_frame(values, video.start_offset_ms)
-
-            if frame is None or not start_ms <= frame.start_ms < end_ms:
-                continue
-
-            if media_type == "audio":
-                audio_stream = audio_stream or stream
-
-                if stream == audio_stream:
-                    frames["audio"].append(frame)
-            elif media_type == "video" and stream == str(video.video_stream):
-                frames["video"].append(frame)
-
-        return DecodedPart(
-            video=_in_order(frames["video"]),
-            audio=_in_order(frames["audio"]),
-            reported_errors=run.exit_code != 0 or bool(run.messages.strip()),
-        )
+        return _decoded_part(run, video, start_ms, end_ms)
 
     def extract_frame(
         self, video: VideoFile, at_ms: float, output: Path, *, max_width: int | None, keyframe: bool = False
@@ -158,7 +146,9 @@ class FFmpegTools:
 
         return FrameImage(output, width, height, max(round(shown_at_ms - video.start_offset_ms), 0))
 
-    def make_preview(self, video: VideoFile, output: Path, plan: PreviewPlan, *, timeout: float) -> None:
+    def make_preview(
+        self, video: VideoFile, output: Path, plan: PreviewPlan, *, timeout: float, max_output_bytes: int
+    ) -> None:
         run = self._ffmpeg(
             [
                 *("-threads", ENCODER_THREADS),
@@ -166,13 +156,18 @@ class FFmpegTools:
                 *_input(video.path),
                 *("-map", f"0:{video.video_stream}", *_picture_options(plan)),
                 *(() if plan.audio_stream is None else ("-map", f"0:{plan.audio_stream}")),
-                *(("-c:a", "aac", "-b:a", "160k") if plan.convert_audio else ("-c:a", "copy")),
+                *_sound_options(plan),
                 *("-map_metadata", "-1", "-map_chapters", "-1", "-dn", "-sn"),
                 *("-movflags", "+faststart", "-f", "mp4", str(output)),
             ],
             timeout=timeout,
-            max_output_bytes=2**62,
+            max_output_bytes=max_output_bytes,
         )
+
+        if run.exit_code == -signal.SIGXFSZ or "File too large" in run.messages:
+            raise MediaToolError(
+                "output_too_large", "The version for the browser became much larger than expected."
+            )
 
         if run.exit_code != 0 or not output.is_file():
             raise MediaToolError(
@@ -249,6 +244,7 @@ def _probe_result(document: Json, *, container: str | None) -> ProbeResult:
         container=container or CONTAINER_NAMES.get(format_name, format_name.partition(",")[0]),
         duration_ms=duration_ms,
         duration_source=duration_source,
+        file_duration_ms=_milliseconds(file_format.get("duration")),
         start_offset_ms=start_offset_ms,
         width=picture.get("width"),
         height=picture.get("height"),
@@ -359,6 +355,70 @@ def _texts(tags: Json) -> dict[str, str]:
     return {str(key).lower(): str(value).replace("\0", "") for key, value in tags.items()}
 
 
+def _decoded_part(run: ToolRun, video: VideoFile, start_ms: int, end_ms: int) -> DecodedPart:
+    pictures: list[DecodedFrame] = []
+    sound: list[DecodedFrame] = []
+    picture_times: list[float] = []
+    positions: list[int] = []
+    held: DecodedFrame | None = None
+    audio_stream = None if video.audio_stream is None else str(video.audio_stream)
+    # A long list of messages was cut off, and the rest could be about the container.
+    was_cut_off = len(run.messages.encode()) >= KEPT_MESSAGE_BYTES
+    knows_all_pictures = not was_cut_off and all(
+        DECODER_MESSAGE.match(message) for message in run.messages.splitlines() if message.strip()
+    )
+
+    for line in run.output.splitlines():
+        section, *fields = line.split("|")
+        values = dict(field.partition("=")[::2] for field in fields)
+        media_type = values.get("media_type") or values.get("codec_type")
+        stream = values.get("stream_index")
+        frame = _decoded_frame(values, video.start_offset_ms)
+        is_picture = media_type == "video" and stream == str(video.video_stream)
+
+        if section == "packet":
+            if values.get("pos", "").isdigit():
+                positions.append(int(values["pos"]))
+
+            # "D": not meant to be shown.
+            if not is_picture or "D" in values.get("flags", ""):
+                continue
+
+            if frame is None:
+                knows_all_pictures = False
+            elif start_ms <= frame.start_ms < end_ms:
+                picture_times.append(frame.start_ms)
+
+            continue
+
+        if frame is None:
+            continue
+
+        if is_picture and frame.start_ms < start_ms:
+            held = frame if held is None or frame.start_ms > held.start_ms else held
+
+        if not start_ms <= frame.start_ms < end_ms:
+            continue
+
+        if is_picture:
+            pictures.append(frame)
+        elif media_type == "audio":
+            audio_stream = audio_stream or stream
+
+            if stream == audio_stream:
+                sound.append(frame)
+
+    return DecodedPart(
+        video=_in_order(pictures),
+        audio=_in_order(sound),
+        reported_errors=run.exit_code != 0 or bool(run.messages.strip()),
+        held=held,
+        picture_times=tuple(sorted(picture_times)),
+        knows_all_pictures=knows_all_pictures and run.exit_code == 0,
+        byte_range=(min(positions), max(positions)) if positions else None,
+    )
+
+
 def _decoded_frame(values: dict[str, str], start_offset_ms: int) -> DecodedFrame | None:
     try:
         start = float(values.get("pts_time", ""))
@@ -402,13 +462,52 @@ def _picture_options(plan: PreviewPlan) -> tuple[str, ...]:
     first_from_zero = r"setts=pts=if(eq(N\,0)\,0\,PTS):dts=if(eq(N\,0)\,DTS-PTS\,DTS)"
 
     if plan.convert_to_height is None:
-        return ("-c:v", "copy", "-bsf:v", first_from_zero)
+        leave_out = f"{_drop_damaged_pictures(plan)}," if plan.left_out else ""
+
+        return ("-c:v", "copy", "-bsf:v", f"{leave_out}{first_from_zero}")
 
     height = plan.convert_to_height
+    leave_out = f"select='not({_is_left_out(plan, 't')})'," if plan.left_out else ""
 
     return (
-        *("-vf", f"scale=w=-2:h='trunc(min({height},ih)/2)*2'"),
+        *("-vf", f"{leave_out}scale=w=-2:h='trunc(min({height},ih)/2)*2'"),
         *("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"),
         *("-maxrate", "5M", "-bufsize", "10M", "-threads", ENCODER_THREADS, "-fps_mode", "vfr"),
         *("-bsf:v", first_from_zero),
+        # By default FFmpeg gives up when most of a video is damaged.
+        *("-max_error_rate:v", "1"),
     )
+
+
+def _sound_options(plan: PreviewPlan) -> tuple[str, ...]:
+    if not plan.convert_audio:
+        leave_out = f"noise=drop='{_is_left_out(plan, 'pts*tb')}'"
+
+        return ("-c:a", "copy", *(("-bsf:a", leave_out) if plan.left_out else ()))
+
+    # The encoder would close a gap and shift all later sound, so the gap is filled with silence.
+    silence = f"volume=volume=0:enable='{_is_left_out(plan, 't')}',aresample=async=1"
+
+    return (
+        *("-c:a", "aac", "-b:a", "160k", "-max_error_rate:a", "1"),
+        *(("-af", silence) if plan.left_out else ()),
+    )
+
+
+def _is_left_out(plan: PreviewPlan, time: str) -> str:
+    """An FFmpeg expression that is 1 inside the damaged ranges. `time` gives the time in seconds."""
+    return "+".join(
+        f"gte({time},{_seconds(start_ms)})*lt({time},{_seconds(end_ms)})"
+        for start_ms, end_ms in plan.left_out
+    )
+
+
+def _drop_damaged_pictures(plan: PreviewPlan) -> str:
+    """Drops the damaged ranges and what follows until the next picture that needs no other one.
+
+    Register 0 says whether pictures are being dropped, register 1 when they came back. A few pictures
+    stored after that one are shown before it, and need pictures that were dropped.
+    """
+    is_dropping = f"st(0,if({_is_left_out(plan, 'pts*tb')},1,if(key,0*if(ld(0),st(1,pts)),ld(0))))"
+
+    return f"noise=drop='{is_dropping};ld(0)+gt(ld(1),0)*lt(pts,ld(1))'"

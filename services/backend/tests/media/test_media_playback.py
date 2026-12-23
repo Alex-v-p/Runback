@@ -1,6 +1,6 @@
 import pytest
 
-from runback.media.playback import Stream, choose_version, default_audio_track
+from runback.media.playback import Stream, choose_version, default_audio_track, estimate_size
 
 
 def video(codec: str = "h264", pixel_format: str = "yuv420p") -> Stream:
@@ -48,3 +48,11 @@ def test_the_picture_is_converted_when_the_browser_failed_to_play_it():
 
     assert not version.is_original
     assert version.picture == "converted"
+
+
+def test_the_size_of_converted_sound_is_counted():
+    version = choose_version("mp4", [video(), audio(1, codec="ac3")], 1)
+
+    assert (version.picture, version.sound) == ("unchanged", "converted")
+    assert estimate_size(version, original_bytes=1000, duration_ms=10_000) == 1000 + 200_000
+    assert estimate_size(version, original_bytes=1000, duration_ms=None) is None
