@@ -1,0 +1,115 @@
+import { TestBed } from '@angular/core/testing';
+
+import { ApiError, NO_ANSWER } from '../api/api-error';
+import { Messages } from './messages';
+import { ProblemReport } from './report';
+
+describe('Messages', () => {
+  let messages: Messages;
+
+  const texts = () => messages.messages().map((message) => message.text);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    messages = TestBed.inject(Messages);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps a message 8 seconds, one with a button 20 and a failed one until it is closed', () => {
+    messages.worked('plain');
+    vi.advanceTimersByTime(7_999);
+    expect(texts()).toEqual(['plain']);
+
+    vi.advanceTimersByTime(1);
+    expect(texts()).toEqual([]);
+
+    messages.worked('undoable', { undo: () => undefined });
+    messages.failed('broken');
+    vi.advanceTimersByTime(19_999);
+    expect(texts()).toEqual(['broken', 'undoable']);
+
+    vi.advanceTimersByTime(60_000);
+    expect(texts()).toEqual(['broken']);
+  });
+
+  it('stands still under the mouse and the focus, and starts again after', () => {
+    const id = messages.worked('plain');
+
+    messages.hold(id, 'mouse');
+    messages.hold(id, 'focus');
+    messages.release(id, 'mouse');
+    vi.advanceTimersByTime(60_000);
+    expect(texts()).toEqual(['plain']);
+
+    messages.release(id, 'focus');
+    vi.advanceTimersByTime(8_000);
+    expect(texts()).toEqual([]);
+  });
+
+  it('keeps every message when the owner asks for that', () => {
+    messages.setKeepUntilClosed(true);
+    messages.worked('plain');
+    vi.advanceTimersByTime(60_000);
+
+    expect(texts()).toEqual(['plain']);
+  });
+
+  it('shows one that worked and two that failed, the newest first', () => {
+    messages.failed('first failure');
+    messages.worked('first');
+    messages.failed('second failure');
+    messages.worked('second');
+    messages.failed('third failure');
+
+    expect(texts()).toEqual(['third failure', 'second', 'second failure']);
+  });
+
+  it('undoes the newest message that has an Undo', () => {
+    const undone: string[] = [];
+
+    messages.worked('saved', { undo: () => undone.push('saved') });
+    messages.failed('broken');
+
+    expect(messages.undoNewest()).toBe(true);
+    expect(messages.undoNewest()).toBe(false);
+    expect(undone).toEqual(['saved']);
+    expect(texts()).toEqual(['broken']);
+  });
+
+  it('ticks Funny in place and starts the time again', () => {
+    const id = messages.worked('saved', {
+      actions: [{ label: 'Funny', run: () => undefined, pressed: false }],
+    });
+
+    vi.advanceTimersByTime(15_000);
+    messages.press(id, 'Funny');
+    vi.advanceTimersByTime(15_000);
+
+    expect(messages.messages()[0].actions[0].pressed).toBe(true);
+  });
+
+  it('offers Try again and See details after a refusal, with the reference', () => {
+    const error = new ApiError(500, 'internal', 'x', 'x', 'aaaaaaaa-bbbb-cccc-dddd-00007f3a19c2');
+
+    messages.saveFailed(error, { what: 'Your note', detail: 'detail', retry: () => undefined });
+
+    const [message] = messages.messages();
+
+    expect(message.actions.map((action) => action.label)).toEqual(['Try again', 'See details']);
+
+    messages.press(message.id, 'See details');
+
+    expect(TestBed.inject(ProblemReport).report()?.reference).toBe('7f3a-19c2');
+  });
+
+  // ASSUMPTION(D44): repeating could do it twice while the server ignores the request number.
+  it('offers nothing after no answer, and does not promise that nothing is done twice', () => {
+    const error = new ApiError(0, NO_ANSWER, 'x', 'x');
+
+    messages.saveFailed(error, { what: 'Your note', detail: 'detail', retry: () => undefined });
+
+    expect(texts()).toEqual(['Runback didn’t answer in time.']);
+    expect(messages.messages()[0].actions).toEqual([]);
+  });
+});

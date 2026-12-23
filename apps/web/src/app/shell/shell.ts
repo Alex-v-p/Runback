@@ -12,6 +12,7 @@ import { RouterOutlet } from '@angular/router';
 
 import { AppInfo } from '../core/app-info/app-info';
 import { ServerStatus } from '../core/server/server-status';
+import { Overlays } from '../shared/layers/overlays';
 
 const STATUS_TEXT = {
   checking: 'Checking the server…',
@@ -22,7 +23,7 @@ const STATUS_TEXT = {
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet],
+  imports: [Overlays, RouterOutlet],
   templateUrl: './shell.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

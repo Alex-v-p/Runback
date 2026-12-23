@@ -1,5 +1,7 @@
 /** The shared errors S-1 to S-19, word for word as on board S07. */
 
+import { SERVER_KEEPS_REQUEST_NUMBERS } from '../api/request-number';
+
 export type SignOutCause = 'thirty-days' | 'ninety-days' | 'other-device' | 'unknown';
 
 const SIGN_OUT_SENTENCES: Record<SignOutCause, string> = {
@@ -67,5 +69,9 @@ export const ERROR_TEXT = {
   folderGone: (folder: string, lastSeen: string) =>
     `This folder isn’t here any more. Runback last saw ${folder} on ${lastSeen}.`,
   /** S-19 */
-  noAnswer: 'Runback didn’t answer in time. Try again; nothing is done twice.',
+  // ASSUMPTION(D44): the board's second sentence is only true once the server keeps results by
+  // request number; until then a change that got no answer is not offered again.
+  noAnswer: SERVER_KEEPS_REQUEST_NUMBERS
+    ? 'Runback didn’t answer in time. Try again; nothing is done twice.'
+    : 'Runback didn’t answer in time.',
 } as const;
