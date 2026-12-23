@@ -202,6 +202,8 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
             else:
                 service.refresh_pictures(db, row, source_id)
 
+            service.announce_video_checked(db)
+
         return work.result(damaged=first_failure_ms(spans) is not None)
 
 

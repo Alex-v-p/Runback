@@ -9,10 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from sqlalchemy.orm import Session
+
 from runback.core.db import Json
 
 # Called between units of work; it raises to stop the tool, like `JobContext.check_stop`.
 StopCheck = Callable[[], None]
+
+# Queues follow-up work in the caller's transaction; must be safe to repeat.
+VideoCheckedListener = Callable[[Session], None]
 
 DurationSource = Literal["video_stream", "container"]
 

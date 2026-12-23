@@ -1,13 +1,14 @@
 """What other features may use of games: hooks, shared totals, and resolving recordings."""
 
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from runback.activity import undo
 from runback.activity.service import APP, record
+from runback.core import clock
 from runback.games.changes import EVENT_SOURCE
 from runback.games.companions import merged_recording_ids
 from runback.games.decisions import resolve_recording
@@ -28,6 +29,7 @@ __all__ = [
     "RecordedTime",
     "merged_recording_ids",
     "on_content_ready",
+    "on_video_checked",
     "playthrough_order",
     "recorded_time",
     "recorded_time_by_game",
@@ -37,8 +39,10 @@ __all__ = [
 ]
 
 REFRESH_JOB = "games.refresh"
-# Catches what announces no new content: empty game folders, renames, and lengths that became known.
+# Catches what announces no new content: empty game folders and renames.
 REFRESH_INTERVAL = timedelta(minutes=10)
+# A first scan is followed by many checks, and one refresh serves all that end within this time.
+VIDEO_CHECKED_DELAY = timedelta(seconds=15)
 
 UNDOABLE_ACTIONS = (
     "check_up.brought_back",
@@ -81,12 +85,24 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
     request_refresh(db)
 
 
-def request_refresh(db: Session) -> None:
+def on_video_checked(db: Session) -> None:
+    """Called when the length of a video became known: copies are only recognised with it."""
+    request_refresh(db, run_after=clock.now() + VIDEO_CHECKED_DELAY)
+
+
+def request_refresh(db: Session, run_after: datetime | None = None) -> None:
     """Works out games, copies, playthroughs and dates again. Call it last in the transaction.
 
     For any change to files or lengths that `on_content_ready` does not announce.
     """
-    enqueue(db, REFRESH_JOB, RefreshPayload(), dedupe_key="library", requested_by=APP)
+    enqueue(
+        db,
+        REFRESH_JOB,
+        RefreshPayload(),
+        dedupe_key="library",
+        requested_by=APP,
+        run_after=run_after,
+    )
 
 
 def run_refresh(context: JobContext, _payload: RefreshPayload) -> dict[str, object]:

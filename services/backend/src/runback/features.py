@@ -34,6 +34,7 @@ from runback.media import jobs as media_jobs
 from runback.media import models as media_models
 from runback.media import routes as media_routes
 from runback.media import service as media_service
+from runback.media.contracts import VideoCheckedListener
 from runback.moments import jobs as moments_jobs
 from runback.moments import models as moments_models
 from runback.moments import routes as moments_routes
@@ -104,4 +105,8 @@ CONTENT_LISTENERS: list[ContentListener] = [
     media_service.on_content_ready,
     documents_service.on_content_ready,
     games_service.on_content_ready,
+]
+
+VIDEO_CHECKED_LISTENERS: list[VideoCheckedListener] = [
+    games_service.on_video_checked,
 ]

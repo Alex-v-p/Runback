@@ -151,6 +151,15 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
         refresh_pictures(db, probe, entry.source_id, try_failed_again=True)
 
 
+def announce_video_checked(db: Session) -> None:
+    """Lets other features use the length of a video that was just checked, in the caller's transaction."""
+    # Imported here: features.py imports this package.
+    from runback.features import VIDEO_CHECKED_LISTENERS
+
+    for listener in VIDEO_CHECKED_LISTENERS:
+        listener(db)
+
+
 def list_stuck_checks(db: Session) -> list[UUID]:
     """Videos about which nothing is known, because their share was slow or away in every attempt.
 
