@@ -192,8 +192,8 @@ function canListen(port, host) {
 }
 
 function portsForSlot(slot) {
-  // Away from the 42xx/80xx ports of t-volv, so stacks of both projects can run side by side.
-  return { web: 4600 + slot * 10, api: 8600 + slot * 10 }
+  // Away from t-volv (42xx/80xx) and Filamentry (46xx/86xx), so the stacks can run side by side.
+  return { web: 5200 + slot * 10, api: 9200 + slot * 10 }
 }
 
 const SLOTS_DIR = join(WORKTREES_DIR, '.slots')
