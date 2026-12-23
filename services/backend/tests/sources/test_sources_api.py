@@ -18,11 +18,11 @@ from runback.core.db import session_scope
 from runback.demo.service import build_demo_library
 from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
-from runback.jobs.service import enqueue
+from runback.jobs.service import enqueue, find_jobs
 from runback.sources.jobs import REACHABILITY_KIND, ReachabilityRequest
 from runback.sources.models import Source
 from runback.sources.registration import register_demo_sources
-from runback.sources.scan import SCAN_KIND, ScanRequest, request_scan
+from runback.sources.scan import SCAN_KIND, ScanRequest, request_scan, request_scan_as_owner
 from tests.sources.conftest import (
     ARCHIVE,
     LOOKOUT,
@@ -233,15 +233,15 @@ def test_the_scan_interval_can_be_changed_and_switched_off(api: TestClient, libr
 def waiting_scans(library: Library) -> list[str]:
     jobs = library.db.scalars(select(Job).where(Job.kind == SCAN_KIND, Job.state == "queued"))
 
-    return [job.payload["trigger"] for job in jobs]
+    return [job.requested_by for job in jobs]
 
 
 def test_a_new_library_gets_no_regular_scan_next_to_its_first(shares: Library):
-    request_scan(shares.db, ScanRequest(trigger="added"))
+    request_scan(shares.db, ScanRequest(), trigger="added")
 
     enqueue_periodic_jobs()
 
-    assert waiting_scans(shares) == ["added"]
+    assert waiting_scans(shares) == ["app:added"]
 
 
 def test_regular_scans_start_one_interval_after_the_first_source(library: Library):
@@ -252,7 +252,7 @@ def test_regular_scans_start_one_interval_after_the_first_source(library: Librar
     library.db.flush()
 
     enqueue_periodic_jobs()
-    assert waiting_scans(library) == ["schedule"]
+    assert waiting_scans(library) == ["app"]
 
 
 def test_without_sources_there_is_no_regular_scan(library: Library):
@@ -265,6 +265,70 @@ def test_without_sources_there_is_no_regular_scan(library: Library):
     enqueue_periodic_jobs()
 
     assert waiting_scans(library) == []
+
+
+def test_a_scan_says_why_it_was_started(shares: Library):
+    request_scan(shares.db, ScanRequest(), trigger="added")
+    shares.work()
+    assert shares.run(RECORDINGS).trigger == "added"
+
+    request_scan_as_owner(shares.db, ScanRequest(), "everything")
+    shares.work()
+    assert shares.run(RECORDINGS).trigger == "owner"
+
+
+def fail_waiting_scan(library: Library) -> None:
+    job = library.db.scalars(select(Job).where(Job.kind == SCAN_KIND, Job.state == "queued")).one()
+    job.state = "failed"
+    job.error_code = "unexpected_error"
+    job.finished_at = clock.now()
+    library.db.flush()
+
+
+def test_a_scan_of_everything_settles_the_failed_scan_of_a_source(api: TestClient, library: Library):
+    source_id = library.source(RECORDINGS).id
+    url = f"/api/sources/{source_id}/work"
+    request_scan(library.db, ScanRequest(source_ids=[source_id]), trigger="added")
+    fail_waiting_scan(library)
+    assert [(work["kind"], work["failed"]) for work in api.get(url).json()] == [(SCAN_KIND, 1)]
+
+    # The regular scan, as the job queue starts it.
+    request_scan(library.db, ScanRequest())
+    library.work()
+
+    assert api.get(url).json() == []
+    assert api.post(f"{url}/retry", json={}).json() == {"queued": 0}
+
+    # A newer failure counts again.
+    request_scan(library.db, ScanRequest(source_ids=[source_id]))
+    fail_waiting_scan(library)
+    assert [work["failed"] for work in api.get(url).json()] == [1]
+    assert api.post(f"{url}/retry", json={}).json() == {"queued": 1}
+
+
+def test_a_regular_scan_settles_a_failed_scan_of_everything_by_the_owner(library: Library):
+    library.source(RECORDINGS).created_at = clock.now() - timedelta(hours=1)
+    request_scan_as_owner(library.db, ScanRequest(), "everything")
+    fail_waiting_scan(library)
+    assert len(find_jobs(library.db, limit=10, only_needing_attention=True)) == 1
+
+    enqueue_periodic_jobs()
+    library.work()
+
+    assert find_jobs(library.db, limit=10, only_needing_attention=True) == []
+
+
+def test_a_source_that_was_away_at_its_first_scan_is_scanned_when_it_is_back(shares: Library):
+    shares.move(RECORDINGS, "aside")
+    shares.scan(RECORDINGS)
+    assert shares.source(RECORDINGS).health == "offline"
+    shares.move("aside", RECORDINGS)
+
+    enqueue(shares.db, REACHABILITY_KIND, ReachabilityRequest(), dedupe_key="library", requested_by=APP)
+    shares.work()
+
+    assert shares.source(RECORDINGS).health == "healthy"
+    assert shares.run(RECORDINGS).trigger == "returned"
 
 
 def test_a_year_that_comes_back_is_scanned_without_asking(library: Library):

@@ -6,11 +6,24 @@ and output can end.
 
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 # Two of these run at once by default (RUNBACK_WORKER_CPU), in a worker that may use 2 GB in all.
 MEMORY_LIMIT_BYTES = 800 * 1024 * 1024
 OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
+# Of the error output. A damaged file can give a warning for every object in it.
+WARNING_LIMIT_BYTES = 1024 * 1024
+MESSAGE_CHARACTERS = 4000
+
+
+@dataclass(frozen=True)
+class Warnings:
+    """What a tool that ended well printed as errors, in whole lines."""
+
+    lines: tuple[str, ...]
+    # False when there was more than `WARNING_LIMIT_BYTES`. The rest is unknown.
+    is_complete: bool
 
 
 class ToolFailed(Exception):
@@ -39,13 +52,12 @@ def run_limited(
     *,
     workdir: Path,
     timeout_seconds: int,
-    accept_warning: Callable[[str], bool] | None = None,
+    accept_warnings: Callable[[Warnings], bool] | None = None,
 ) -> str:
     """Runs a command and returns what it printed. Files it writes belong in `workdir`.
 
     Poppler reports success after skipping what it could not read, and only prints a warning. With
-    `accept_warning`, every line it prints is shown to that function, and one it refuses counts as a
-    failure.
+    `accept_warnings`, that function gets to see them, and refusing them counts as a failure.
     """
     output_file = workdir / "tool-output.txt"
     error_file = workdir / "tool-errors.txt"
@@ -81,16 +93,26 @@ def run_limited(
     if result.returncode == 127:
         raise ToolMissing(arguments[0])
 
-    message = error_file.read_bytes()[:4000].decode("utf-8", "replace")
+    with error_file.open("rb") as errors:
+        printed = errors.read(WARNING_LIMIT_BYTES + 1)
+
+    is_complete = len(printed) <= WARNING_LIMIT_BYTES
+
+    if not is_complete:
+        # Half a line would look like a warning of another kind.
+        printed = printed[: printed.rfind(b"\n") + 1]
+
+    text = printed.decode("utf-8", "replace")
+    message = text[:MESSAGE_CHARACTERS]
 
     # Poppler ends in the normal way when it cannot get memory, but says so.
-    if result.returncode < 0 or (result.returncode != 0 and "Out of memory" in message):
+    if result.returncode < 0 or (result.returncode != 0 and "Out of memory" in text):
         raise ToolStopped
 
     if result.returncode != 0:
         raise ToolFailed(message)
 
-    if accept_warning is not None and not all(map(accept_warning, message.splitlines())):
+    if accept_warnings is not None and not accept_warnings(Warnings(tuple(text.splitlines()), is_complete)):
         raise ToolFailed(message)
 
     return output_file.read_bytes().decode("utf-8", "replace")

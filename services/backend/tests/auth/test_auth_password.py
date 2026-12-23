@@ -106,6 +106,8 @@ def test_wrong_codes_are_limited_and_a_new_code_lifts_the_block(client: TestClie
     assert blocked.status_code == 429
     # A code expires while the owner waits, so the answer must not ask for it.
     assert "minute" not in blocked.json()["detail"]
+    # It may be an old code, and only a new one helps then.
+    assert "create a new one" in blocked.json()["detail"]
 
     code = new_code()
 

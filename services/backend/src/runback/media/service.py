@@ -318,7 +318,16 @@ def extract_frame(
     if part.reported_errors and not _lasts_until(shown, at_ms):
         raise _no_frame()
 
-    image = tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
+    try:
+        image = tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
+    except MediaToolError as problem:
+        if problem.code != "no_frame" or part.reported_errors:
+            raise
+
+        # The decode just found this picture, so the tool may have stopped on a read error without a
+        # word. When the file can be read and the result is the same again, it is about the file.
+        checker.read_part_directly(part, max(at_ms - look_back_ms, 0), at_ms + ROUNDING_MS + 1)
+        image = tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
 
     if image.at_ms > at_ms + ROUNDING_MS:
         raise _no_frame()

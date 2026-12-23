@@ -36,8 +36,21 @@ TOTAL_LIMIT = 20
 WRONG_SECRET_DETAILS: dict[AttemptPurpose, str] = {
     "setup": "That setup token is not right. Check it and enter it again; the right one works at once.",
     "password_reset": (
-        "That code is not right or no longer valid. Check it and enter it again; a right code works at once."
+        "That code is not right or no longer valid. Check it and enter it again, or create a new one on the "
+        "server; a right code works at once."
     ),
+}
+
+# What the history says once a purpose used up its budget.
+SIGN_IN_BLOCKED = "Further sign-in tries were blocked for a while after too many wrong ones."
+BLOCKED_SUMMARIES: dict[AttemptPurpose, str] = {
+    "setup": "Many wrong setup tokens were refused.",
+    "sign_in": SIGN_IN_BLOCKED,
+    "known_device": SIGN_IN_BLOCKED,
+    "password_change": (
+        "Further tries to change the password were blocked for a while after too many wrong passwords."
+    ),
+    "password_reset": "Many wrong reset codes were refused.",
 }
 
 
@@ -65,7 +78,7 @@ def begin_attempt(purpose: AttemptPurpose, client_key: str) -> UUID:
 
             return attempt.id
 
-        _record_blocked(db, now)
+        _record_blocked(db, purpose, now)
 
     seconds = math.ceil(wait.total_seconds())
     minutes = math.ceil(seconds / 60)
@@ -120,8 +133,8 @@ def _wait_for(
     return None if blocking is None else blocking + window - now
 
 
-def _record_blocked(db: Session, now: datetime) -> None:
-    # One event per window: a flood of refused requests must not flood the history.
+def _record_blocked(db: Session, purpose: AttemptPurpose, now: datetime) -> None:
+    # One event per purpose and window: a flood of refused requests must not flood the history.
     window_number = int(now.timestamp() // TOTAL_WINDOW.total_seconds())
 
     activity.record(
@@ -130,7 +143,8 @@ def _record_blocked(db: Session, now: datetime) -> None:
         action="auth.attempts_blocked",
         target_type="account",
         outcome="rejected",
-        summary="Further sign-in tries were blocked for a while after too many wrong ones.",
+        summary=BLOCKED_SUMMARIES[purpose],
         source="api",
-        idempotency_key=f"auth.attempts_blocked:{window_number}",
+        # The purpose comes last: "password_reset:" and a value would look like a password in a key.
+        idempotency_key=f"auth.attempts_blocked:{window_number}:{purpose}",
     )

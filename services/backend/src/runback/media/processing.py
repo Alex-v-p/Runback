@@ -395,6 +395,8 @@ class PictureMaker:
         self._work = work
         self._video = video
         self._timeouts = 0
+        # Whether a try for the current place of a sheet took too long.
+        self._place_timed_out = False
         self._held: HeldPicture | None = None
 
     def make_thumbnail(self, content_id: UUID) -> None:
@@ -424,7 +426,7 @@ class PictureMaker:
     def make_sheet(self, content_id: UUID, plan: pictures.SheetPlan, index: int) -> None:
         # Its file was removed with those of the previous sheet.
         self._held = None
-        frames = [self._sheet_frame(position_ms, plan.interval_ms) for position_ms in plan.sheet(index)]
+        frames = [self._settled_frame(position_ms, plan.interval_ms) for position_ms in plan.sheet(index)]
         output = self._context.scratch_dir / "sheet.jpg"
         frame_size = pictures.compose_sheet([frame and frame[0] for frame in frames], output)
         detail: Json = {
@@ -446,6 +448,18 @@ class PictureMaker:
         size = (width * columns, height * rows)
         self._save(content_id, "seek_sheet", pictures.sheet_key(index), output, size, detail)
         self._remove([frame[0] for frame in frames if frame is not None])
+
+    def _settled_frame(self, at_ms: int, interval_ms: int) -> tuple[Path, int] | None:
+        """None only for damage. A sheet is made once, so a share that stalled must not end up in it."""
+        self._place_timed_out = False
+        frame = self._sheet_frame(at_ms, interval_ms)
+
+        if frame is None and self._place_timed_out:
+            raise RetryableJobError(
+                "tool_timeout", "Making the preview pictures took too long.", RETRY_WHEN_SLOW
+            )
+
+        return frame
 
     def _sheet_frame(self, at_ms: int, interval_ms: int) -> tuple[Path, int] | None:
         """In a long video a frame that is cheap to read will do, unless it is from another moment."""
@@ -518,7 +532,7 @@ class PictureMaker:
         )
 
     def _try(self, extract: Callable[[], FrameImage]) -> tuple[Path, int] | None:
-        """None when there is no picture because of damage, never a guess."""
+        """None when there is no picture because of damage or because it took too long, never a guess."""
         self._context.check_stop()
 
         try:
@@ -526,6 +540,7 @@ class PictureMaker:
         except MediaToolError as problem:
             if problem.code == "tool_timeout":
                 self._timeouts += 1
+                self._place_timed_out = True
 
             if problem.code in ("no_frame", "tool_timeout") and self._timeouts < MAX_TIMEOUTS_IN_A_ROW:
                 return None
@@ -739,23 +754,26 @@ def _ensure_complete(
     # Compare like with like: the length of a whole file is that of its longest track.
     is_whole_file = probe.duration_source == "container"
     made_ms = (made.file_duration_ms if is_whole_file else made.duration_ms) or 0
-    tolerance_ms = max(LENGTH_TOLERANCE_MS, expected_ms // 100)
 
-    if abs(made_ms - expected_ms) <= tolerance_ms:
+    if made_ms > expected_ms + max(LENGTH_TOLERANCE_MS, expected_ms // 100):
+        raise MediaToolError("tool_failed", "The version for the browser came out too long.")
+
+    # A share of the length would be minutes of a long recording, so less than expected is looked into.
+    if made_ms >= expected_ms - LENGTH_TOLERANCE_MS:
         return
 
-    if made_ms < expected_ms:
-        if gaps and gaps[-1]["end_ms"] >= expected_ms:
-            return
+    if gaps and gaps[-1]["end_ms"] >= expected_ms:
+        return
 
-        # The longest track may be one that this version leaves out, such as other sound.
-        missing_from_ms = made_ms + tolerance_ms
-        missing_until_ms = min(missing_from_ms + FULL_CHECK_PART_MS, expected_ms)
+    # The longest track may be one that this version leaves out, such as other sound.
+    missing_from_ms = made_ms + LENGTH_TOLERANCE_MS
+    missing_until_ms = min(missing_from_ms + FULL_CHECK_PART_MS, expected_ms)
 
-        if source.check(missing_from_ms, missing_until_ms).is_empty:
-            return
+    if source.check(missing_from_ms, missing_until_ms).is_empty:
+        return
 
-    raise MediaToolError("tool_failed", "The version for the browser came out incomplete.")
+    # The tool stopped early and reported success, which it does when a read fails.
+    raise MediaToolError("source_unreadable", "The recording was not read to its end.")
 
 
 # ---------------------------------------------------------------- saved frames

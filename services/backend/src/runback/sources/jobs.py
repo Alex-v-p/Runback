@@ -2,9 +2,10 @@
 
 from collections.abc import Mapping
 from datetime import timedelta
+from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from runback.core import clock
@@ -31,15 +32,30 @@ def check_reachability(context: JobContext, _request: ReachabilityRequest) -> Js
     with context.db() as db:
         rows = db.execute(
             select(Source, Dataset)
-            .join(Dataset, Dataset.source_id == Source.id)
-            .where(Source.removed_at.is_(None), Source.enabled, Dataset.health != "unknown")
-            .order_by(Dataset.id)
+            .outerjoin(Dataset, Dataset.source_id == Source.id)
+            .where(
+                Source.removed_at.is_(None),
+                Source.enabled,
+                # A source that was away at its first scan has no datasets yet.
+                func.coalesce(Dataset.health, Source.health) != "unknown",
+            )
+            .order_by(Source.id, Dataset.id)
         ).all()
 
-    changed = []
+    changed: list[UUID] = []
+    changed_sources: list[UUID] = []
 
     for source, dataset in rows:
         context.check_stop()
+
+        if dataset is None:
+            is_away = file_source(source).check("").state in OUT_OF_REACH
+
+            if is_away != (source.health in OUT_OF_REACH):
+                changed_sources.append(source.id)
+
+            continue
+
         is_away = file_source(source).check(dataset.relative_path).state in OUT_OF_REACH
 
         if is_away != (dataset.health in OUT_OF_REACH):
@@ -47,9 +63,13 @@ def check_reachability(context: JobContext, _request: ReachabilityRequest) -> Js
 
     if changed:
         with context.db() as db:
-            request_scan(db, ScanRequest(dataset_ids=sorted(changed), trigger="returned"))
+            request_scan(db, ScanRequest(dataset_ids=sorted(changed)), trigger="returned")
 
-    return {"changed": len(changed)}
+    for source_id in changed_sources:
+        with context.db() as db:
+            request_scan(db, ScanRequest(source_ids=[source_id]), trigger="returned")
+
+    return {"changed": len(changed) + len(changed_sources)}
 
 
 def _reachability_interval(db: Session) -> timedelta | None:
@@ -74,7 +94,7 @@ def _whole_library(db: Session) -> Mapping[str, BaseModel]:
         Source.removed_at.is_(None), Source.enabled, Source.created_at <= clock.now() - interval
     )
 
-    return {"library": ScanRequest(trigger="schedule")} if db.scalar(select(is_due)) else {}
+    return {"library": ScanRequest()} if db.scalar(select(is_due)) else {}
 
 
 def _all_folders(_db: Session) -> Mapping[str, BaseModel]:

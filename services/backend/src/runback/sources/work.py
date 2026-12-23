@@ -1,6 +1,7 @@
 """The background work per source: what waits, what runs, what failed and why, and trying it again.
 
-The jobs service counts and retries. This module adds which file each failure is about.
+The jobs service counts and retries. This module adds which file each failure is about, and leaves out
+a failed scan of one source when a scan of the whole library succeeded since: that did the same work.
 """
 
 from collections.abc import Sequence
@@ -8,13 +9,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, exists, func, select, tuple_
+from sqlalchemy.orm import Session, aliased
 
 from runback.core.errors import Conflict, NotFound
 from runback.jobs import service as jobs_service
 from runback.jobs.models import Job
 from runback.sources.models import Entry, Source
+from runback.sources.scan import SCAN_KIND
 
 FAILURES_SHOWN_PER_KIND = 50
 
@@ -42,19 +44,24 @@ class WorkOfKind:
 
 def work_by_source(db: Session, source_ids: Sequence[UUID]) -> dict[UUID, list[WorkOfKind]]:
     """Counts only; `failures` stays empty."""
-    return {
-        source_id: [
-            WorkOfKind(
+    settled_scans = _count_settled_scans(db, source_ids)
+    work: dict[UUID, list[WorkOfKind]] = {}
+
+    for source_id, kinds in jobs_service.work_by_source(db, source_ids).items():
+        for of_kind in kinds:
+            settled = settled_scans.get(source_id, 0) if of_kind.kind == SCAN_KIND else 0
+            counted = WorkOfKind(
                 kind=of_kind.kind,
                 waiting=of_kind.waiting,
                 running=of_kind.running,
                 paused=of_kind.paused,
-                failed=of_kind.failed,
+                failed=of_kind.failed - settled,
             )
-            for of_kind in kinds
-        ]
-        for source_id, kinds in jobs_service.work_by_source(db, source_ids).items()
-    }
+
+            if counted.waiting or counted.running or counted.paused or counted.failed:
+                work.setdefault(source_id, []).append(counted)
+
+    return work
 
 
 def work_of_source(db: Session, source_id: UUID) -> list[WorkOfKind]:
@@ -65,7 +72,7 @@ def work_of_source(db: Session, source_id: UUID) -> list[WorkOfKind]:
         if of_kind.failed:
             jobs = db.scalars(
                 select(Job)
-                .where(Job.source_id == source_id, Job.kind == of_kind.kind, jobs_service.needs_attention())
+                .where(Job.source_id == source_id, Job.kind == of_kind.kind, _needs_attention())
                 .order_by(Job.finished_at.desc(), Job.id.desc())
                 .limit(FAILURES_SHOWN_PER_KIND)
             ).all()
@@ -80,11 +87,21 @@ def retry_failed(db: Session, source_id: UUID, *, job_id: UUID | None = None, ki
         raise NotFound("This source does not exist.", code="source_not_found")
 
     if job_id is None:
-        return jobs_service.retry_failed(db, source_id, kind=kind)
+        if not _count_settled_scans(db, [source_id]):
+            return jobs_service.retry_failed(db, source_id, kind=kind)
 
-    failed = select(Job.id).where(
-        Job.id == job_id, Job.source_id == source_id, jobs_service.needs_attention()
-    )
+        # The jobs service would also start the settled scan again, so it only gets the other kinds.
+        failed_kinds = [
+            of_kind.kind for of_kind in work_by_source(db, [source_id]).get(source_id, []) if of_kind.failed
+        ]
+
+        return sum(
+            jobs_service.retry_failed(db, source_id, kind=failed_kind)
+            for failed_kind in failed_kinds
+            if kind in (None, failed_kind)
+        )
+
+    failed = select(Job.id).where(Job.id == job_id, Job.source_id == source_id, _needs_attention())
 
     if kind is not None:
         failed = failed.where(Job.kind == kind)
@@ -95,6 +112,40 @@ def retry_failed(db: Session, source_id: UUID, *, job_id: UUID | None = None, ki
     jobs_service.retry(db, job_id)
 
     return 1
+
+
+def _needs_attention() -> ColumnElement[bool]:
+    return and_(jobs_service.needs_attention(), ~_is_settled_scan())
+
+
+def _is_settled_scan() -> ColumnElement[bool]:
+    """A scan of one source, when a later scan of the whole library succeeded.
+
+    The scans of one source share a dedupe key, so at most one of them needs attention at a time.
+    """
+    later = aliased(Job)
+
+    return and_(
+        Job.kind == SCAN_KIND,
+        Job.source_id.is_not(None),
+        exists().where(
+            later.kind == SCAN_KIND,
+            later.state == "succeeded",
+            func.jsonb_array_length(later.payload["source_ids"]) == 0,
+            func.jsonb_array_length(later.payload["dataset_ids"]) == 0,
+            tuple_(later.finished_at, later.id) > tuple_(Job.finished_at, Job.id),
+        ),
+    )
+
+
+def _count_settled_scans(db: Session, source_ids: Sequence[UUID]) -> dict[UUID, int]:
+    rows = db.execute(
+        select(Job.source_id, func.count())
+        .where(Job.source_id.in_(source_ids), jobs_service.needs_attention(), _is_settled_scan())
+        .group_by(Job.source_id)
+    )
+
+    return {source_id: number for source_id, number in rows if source_id is not None}
 
 
 def _with_files(db: Session, source_id: UUID, jobs: Sequence[Job]) -> list[FailedJob]:
