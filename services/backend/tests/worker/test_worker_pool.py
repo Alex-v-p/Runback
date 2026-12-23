@@ -1,6 +1,8 @@
 """A whole worker: several slots, upkeep, stopping. Needs real commits, because each slot is a thread."""
 
 import multiprocessing
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -228,6 +230,21 @@ def test_a_worker_without_a_database_is_not_reported_as_alive(
     assert tried.wait(PATIENCE_SECONDS)
     stop.set()
     assert not is_alive(tmp_path / "heartbeat-0")
+
+
+def test_the_tables_a_job_refers_to_are_known_before_the_first_claim():
+    # In a process of its own: here, other tests have loaded every feature already.
+    script = """
+import runback.worker.loop
+from runback.jobs.models import Job
+
+for key in Job.__table__.foreign_keys:
+    key.column
+"""
+
+    fresh_process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+
+    assert fresh_process.returncode == 0, fresh_process.stderr
 
 
 def test_a_worker_waits_for_a_database_that_is_down_at_the_start(monkeypatch: pytest.MonkeyPatch):
