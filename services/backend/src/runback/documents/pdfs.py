@@ -1,6 +1,7 @@
 """Reading PDFs with Poppler: page count, title, text per page and page pictures."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,7 +88,12 @@ def read_page_texts(path: Path, page_count: int, workdir: Path) -> dict[int, str
 
 
 def render_page(
-    path: Path, page_number: int, *, longest_side: int, workdir: Path, accept_warnings: bool = True
+    path: Path,
+    page_number: int,
+    *,
+    longest_side: int,
+    workdir: Path,
+    accept_warning: Callable[[str], bool] | None = None,
 ) -> Path:
     """A PNG of one page. `longest_side` bounds the pixels, however large the page claims to be."""
     target = workdir / f"page-{page_number}"
@@ -107,7 +113,7 @@ def render_page(
         ],
         workdir=workdir,
         timeout_seconds=RENDER_TIMEOUT_SECONDS,
-        accept_warnings=accept_warnings,
+        accept_warning=accept_warning,
     )
     picture = target.with_suffix(".png")
 
@@ -115,6 +121,11 @@ def render_page(
         raise ToolFailed("no picture was written")
 
     return picture
+
+
+def warning_kind(line: str) -> str:
+    """A warning without its numbers, so that the same complaint about another page is equal."""
+    return re.sub(r"\d+", "#", _clean(line))
 
 
 def tidy_text(text: str) -> str:

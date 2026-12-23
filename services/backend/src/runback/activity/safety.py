@@ -30,16 +30,32 @@ REMOVED = "[removed]"
 
 # Secrets that can hide inside an ordinary value, such as an error message, and what replaces them.
 # The patterns also catch some innocent text ("Token: 5 gold"). That is the safer mistake, because an
-# entry cannot be cleaned afterwards. Repeats are bounded, so a long text cannot make them slow.
+# entry cannot be cleaned afterwards; only the copy in history changes, never the owner's own text.
+# Repeats are bounded, so a long text cannot make them slow.
+
+# Between a name and its value: `=` or `:`, and after a quoted name also the comma of a Python tuple.
+# JSON inside a text has backslashes before its quotes.
+_SEPARATOR = r"(?:\\{0,8}[\"']\s{0,20}[:=,]|\s{0,20}[:=])\s{0,20}"
+
+# A quoted value ends at its closing quote; when that was cut off, at the end of the line.
+_VALUE = (
+    r"(?:\[removed\]"
+    r"|[bru]{0,2}(?P<quote>\\{1,8}[\"']).*?(?<!\\)(?P=quote)"
+    r"|[bru]{0,2}\"(?:\\.|[^\"\\])*\"|[bru]{0,2}'(?:\\.|[^'\\])*'"
+    r"|[bru]{0,2}\\{0,8}[\"'][^\r\n]*"
+    r"|\S+)"
+)
+
+_SECRET_NAMES = (
+    # The last ones are the app's own cookies, which can also appear without their header.
+    r"(?:password|passwd|passphrase|pwd|token|secret|api[\s_-]?key|runback_(?:session|csrf|device))"
+)
+
 _SECRET_PATTERNS = (
     # Header values run to the end of the line.
-    (r"((?:cookies?|authorization)[\"']?\s{0,5}[:=]\s{0,5})[^\r\n]+", rf"\1{REMOVED}"),
+    (rf"((?:cookies?|authorization){_SEPARATOR})[^\r\n]+", rf"\1{REMOVED}"),
     # `password=x`, `"api_key": "x"`, `RUNBACK_SETUP_TOKEN=x`
-    (
-        r"((?:password|passwd|passphrase|pwd|token|secret|api[_-]?key)[\w-]{0,40}[\"']?\s{0,5}[:=]\s{0,5})"
-        r"(?:\[removed\]|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\S+)",
-        rf"\1{REMOVED}",
-    ),
+    (rf"({_SECRET_NAMES}[\w-]{{0,40}}{_SEPARATOR}){_VALUE}", rf"\1{REMOVED}"),
     (r"\bBearer\s{1,5}[A-Za-z0-9._~+/=-]{16,}", REMOVED),
     # The name and password in a URL. The password may hold a slash or an at sign.
     (r"(?<=://)[^/\s:@]{0,200}:\S{1,500}(?=@)", REMOVED),

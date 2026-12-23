@@ -9,7 +9,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, exists, func, select, tuple_, update
+from sqlalchemy import ColumnElement, case, exists, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session, aliased
 
@@ -23,7 +23,7 @@ from runback.library.inputs import Milliseconds, PageNumber
 from runback.library.items import LibraryItem, load_items
 from runback.library.locations import find_entries_of_contents
 from runback.library.models import OpenedItem, PlaybackPosition
-from runback.library.paging import make_cursor, read_cursor_values
+from runback.library.paging import make_cursor, read_cursor_values, read_instant
 from runback.library.timeline import (
     Length,
     Timeline,
@@ -203,6 +203,91 @@ def _end_together(
     return watched_end_ms is not None and abs(watched_end_ms - shown_length_ms) <= SAME_END_MS
 
 
+# ---------------------------------------------------------------- the end of an excerpt
+
+
+@dataclass(frozen=True)
+class CopyToOpen:
+    entry_id: UUID
+    position_ms: int
+
+
+def _find_unfinished_excerpts(db: Session) -> dict[UUID, CopyToOpen]:
+    """Excerpts that were watched to their end, with the copy in which the recording goes on.
+
+    `PlaybackPosition.finished` is about one copy. An excerpt that ends well before the original does
+    not finish the recording, as long as there is a file that shows what comes after it.
+    """
+    original = aliased(Rendition)
+    original_probe = aliased(MediaProbe)
+    excerpt_length_ms = func.coalesce(
+        MediaProbe.duration_ms, PlaybackPosition.duration_ms, PlaybackPosition.position_ms
+    )
+    excerpt_end_ms = excerpt_length_ms + func.coalesce(Rendition.offset_ms, 0)
+    original_end_ms = original_probe.duration_ms + func.coalesce(original.offset_ms, 0)
+    positions = db.scalars(
+        select(PlaybackPosition)
+        .join(Rendition, Rendition.content_id == PlaybackPosition.content_id)
+        .join(original, original.recording_id == Rendition.recording_id)
+        .join(original_probe, original_probe.content_id == original.content_id)
+        .outerjoin(MediaProbe, MediaProbe.content_id == PlaybackPosition.content_id)
+        .where(
+            PlaybackPosition.finished,
+            original.role == "original",
+            original.part_index == 0,
+            original.content_id != Rendition.content_id,
+            is_aligned(original),
+            is_aligned(Rendition),
+            excerpt_end_ms + SAME_END_MS < original_end_ms,
+        )
+    ).all()
+
+    if not positions:
+        return {}
+
+    timelines = load_timelines(db, {position.content_id for position in positions})
+    content_ids = {content_id for timeline in timelines.values() for content_id in timeline.offsets}
+    entries = find_entries_of_contents(db, content_ids)
+    lengths = load_lengths(db, content_ids)
+    unfinished: dict[UUID, CopyToOpen] = {}
+
+    for position in positions:
+        timeline = timelines[position.content_id]
+        places = _places_after_an_excerpt(timeline, position, lengths)
+
+        for content_id, position_ms in places.items():
+            entry = next((found for found in entries[content_id] if found.shown and found.present), None)
+
+            if entry is not None:
+                unfinished[position.content_id] = CopyToOpen(entry.id, position_ms)
+                break
+
+    return unfinished
+
+
+def _places_after_an_excerpt(
+    timeline: Timeline, position: PlaybackPosition, lengths: dict[UUID, Length]
+) -> dict[UUID, int]:
+    """The place in every copy that goes on after it, the original first. Empty at the real end."""
+    excerpt_id = position.content_id
+    excerpt_length_ms = lengths[excerpt_id].duration_ms or position.duration_ms or position.position_ms
+    places = {
+        content_id: position_ms
+        for content_id, position_ms in timeline.places(position.position_ms, excerpt_id).items()
+        if lengths[content_id].duration_ms is not None
+        and not lengths[content_id].is_finished(position_ms)
+        and not _end_together(
+            timeline, excerpt_id, excerpt_length_ms, content_id, lengths[content_id].duration_ms
+        )
+    }
+    original_id = timeline.original_id
+
+    if original_id is None or original_id not in places:
+        return {}
+
+    return {original_id: places[original_id], **places}
+
+
 # ---------------------------------------------------------------- continue watching
 
 
@@ -210,7 +295,14 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
     """Started and unfinished recordings, last watched first. Copies on one timeline are one item.
 
     When the copy that was watched is hidden or gone, the item is another copy that shows the place.
+    After the end of an excerpt, it is the copy in which the recording goes on.
     """
+    after_excerpts = {
+        content_id: copy
+        for content_id, copy in _find_unfinished_excerpts(db).items()
+        if copy.position_ms >= STARTED_MS
+    }
+    is_started = ~PlaybackPosition.finished & (PlaybackPosition.position_ms >= STARTED_MS)
     newer = aliased(PlaybackPosition)
     other = aliased(Rendition)
     watched_later_in_a_copy = exists(
@@ -258,9 +350,8 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
         .join(Rendition, Rendition.content_id == PlaybackPosition.content_id)
         .join(Recording, Recording.id == Rendition.recording_id)
         .where(
-            ~PlaybackPosition.finished,
+            is_started | PlaybackPosition.content_id.in_(after_excerpts),
             PlaybackPosition.dismissed_at.is_(None),
-            PlaybackPosition.position_ms >= STARTED_MS,
             has_a_file | has_a_file_of_a_copy,
             ~watched_later_in_a_copy,
         )
@@ -269,15 +360,20 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
     )
 
     if cursor is not None:
-        last_time, last_id = read_cursor_values("continue", [datetime.fromisoformat, UUID], cursor)
+        last_time, last_id = read_cursor_values("continue", [read_instant, UUID], cursor)
         statement = statement.where(
             tuple_(PlaybackPosition.updated_at, PlaybackPosition.content_id) < tuple_(last_time, last_id)
         )
 
     rows = db.execute(statement).all()
     page = rows[:limit]
-    copies = _choose_copies(db, [position for position, _, _ in page])
-    items = {item.id: item for item in load_items(db, [copy.entry_id for copy in copies.values()])}
+    copies = after_excerpts | _choose_copies(
+        db, [position for position, _, _ in page if position.content_id not in after_excerpts]
+    )
+    items = {
+        item.id: item
+        for item in load_items(db, [copies[position.content_id].entry_id for position, _, _ in page])
+    }
     last = page[-1][0] if len(rows) > limit else None
 
     return Page[ContinueItem](
@@ -294,12 +390,6 @@ def list_continue_watching(db: Session, *, limit: int, cursor: str | None) -> Pa
         ],
         next_cursor=make_cursor("continue", [last.updated_at, last.content_id]) if last else None,
     )
-
-
-@dataclass(frozen=True)
-class CopyToOpen:
-    entry_id: UUID
-    position_ms: int
 
 
 def _choose_copies(db: Session, positions: Sequence[PlaybackPosition]) -> dict[UUID, CopyToOpen]:
@@ -438,11 +528,12 @@ def _card(step: PlaythroughStep | None, items: dict[UUID, LibraryItem]) -> Recor
 
 def list_next_sessions(db: Session, *, limit: int) -> list[NextSession]:
     """For each playthrough whose last watched recording is finished: the one that follows it."""
+    unfinished_excerpts = _find_unfinished_excerpts(db).keys()
     latest = (
         select(
             Recording.playthrough_id,
             Recording.id.label("recording_id"),
-            PlaybackPosition.finished,
+            _finishes_the_recording(unfinished_excerpts).label("finished"),
             PlaybackPosition.updated_at,
         )
         .join(Rendition, Rendition.recording_id == Recording.id)
@@ -467,7 +558,8 @@ def list_next_sessions(db: Session, *, limit: int) -> list[NextSession]:
     titles = dict(
         db.execute(select(Playthrough.id, Playthrough.title).where(Playthrough.id.in_(ordered.keys()))).all()
     )
-    watched = _watched_recordings(db, [step[0].id for steps in ordered.values() for step in steps])
+    recording_ids = [step[0].id for steps in ordered.values() for step in steps]
+    watched = _watched_recordings(db, recording_ids, unfinished_excerpts)
     found = []
 
     for row in finished:
@@ -503,12 +595,18 @@ def list_next_sessions(db: Session, *, limit: int) -> list[NextSession]:
     return result
 
 
-def _watched_recordings(db: Session, recording_ids: Collection[UUID]) -> set[UUID]:
+def _finishes_the_recording(unfinished_excerpts: Collection[UUID]) -> ColumnElement[bool]:
+    return PlaybackPosition.finished & PlaybackPosition.content_id.not_in(unfinished_excerpts)
+
+
+def _watched_recordings(
+    db: Session, recording_ids: Collection[UUID], unfinished_excerpts: Collection[UUID]
+) -> set[UUID]:
     return set(
         db.scalars(
             select(Rendition.recording_id)
             .join(PlaybackPosition, PlaybackPosition.content_id == Rendition.content_id)
-            .where(Rendition.recording_id.in_(recording_ids), PlaybackPosition.finished)
+            .where(Rendition.recording_id.in_(recording_ids), _finishes_the_recording(unfinished_excerpts))
         )
     )
 
@@ -561,7 +659,7 @@ def list_recent(db: Session, *, limit: int, cursor: str | None) -> Page[RecentIt
     )
 
     if cursor is not None:
-        last_time, last_id = read_cursor_values("recent", [datetime.fromisoformat, UUID], cursor)
+        last_time, last_id = read_cursor_values("recent", [read_instant, UUID], cursor)
         statement = statement.where(
             tuple_(OpenedItem.opened_at, OpenedItem.entry_id) < tuple_(last_time, last_id)
         )

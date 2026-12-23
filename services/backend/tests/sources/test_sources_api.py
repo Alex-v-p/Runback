@@ -17,10 +17,12 @@ from runback.core.config import get_settings
 from runback.core.db import session_scope
 from runback.demo.service import build_demo_library
 from runback.jobs.models import Job
+from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
 from runback.sources.jobs import REACHABILITY_KIND, ReachabilityRequest
 from runback.sources.models import Source
 from runback.sources.registration import register_demo_sources
+from runback.sources.scan import SCAN_KIND, ScanRequest, request_scan
 from tests.sources.conftest import (
     ARCHIVE,
     LOOKOUT,
@@ -226,6 +228,43 @@ def test_the_scan_interval_can_be_changed_and_switched_off(api: TestClient, libr
     api.put("/api/sources/settings", json={**settings, "rescan_minutes": None})
     assert scan.interval(library.db) is None
     assert api.put("/api/sources/settings", json={"rescan_minutes": 0}).status_code == 422
+
+
+def waiting_scans(library: Library) -> list[str]:
+    jobs = library.db.scalars(select(Job).where(Job.kind == SCAN_KIND, Job.state == "queued"))
+
+    return [job.payload["trigger"] for job in jobs]
+
+
+def test_a_new_library_gets_no_regular_scan_next_to_its_first(shares: Library):
+    request_scan(shares.db, ScanRequest(trigger="added"))
+
+    enqueue_periodic_jobs()
+
+    assert waiting_scans(shares) == ["added"]
+
+
+def test_regular_scans_start_one_interval_after_the_first_source(library: Library):
+    enqueue_periodic_jobs()
+    assert waiting_scans(library) == []
+
+    library.source(RECORDINGS).created_at = clock.now() - timedelta(hours=1)
+    library.db.flush()
+
+    enqueue_periodic_jobs()
+    assert waiting_scans(library) == ["schedule"]
+
+
+def test_without_sources_there_is_no_regular_scan(library: Library):
+    for name in (RECORDINGS, ARCHIVE):
+        source = library.source(name)
+        source.created_at = clock.now() - timedelta(days=1)
+        source.removed_at = clock.now()
+
+    library.db.flush()
+    enqueue_periodic_jobs()
+
+    assert waiting_scans(library) == []
 
 
 def test_a_year_that_comes_back_is_scanned_without_asking(library: Library):

@@ -28,6 +28,9 @@ SEEN_INTERVAL = timedelta(minutes=5)
 # The value in `.env.example`, which anyone can read.
 PLACEHOLDER_SETUP_TOKEN = "demo-placeholder-setup-token"
 
+# Outside demo mode. A right token works whatever the limits say, so its length has to stop guessing.
+MIN_SETUP_TOKEN_LENGTH = 20
+
 RESET_CODE_KEY = "password_reset_code"
 RESET_CODE_LIFETIME = timedelta(minutes=15)
 # No 0, 1, I or O: the owner copies the code by hand.
@@ -180,15 +183,25 @@ def is_set_up(db: Session) -> bool:
 def setup_problem() -> str | None:
     """Why the deployment's settings do not allow a first setup, in words for the owner."""
     settings = get_settings()
-    token = settings.setup_token.get_secret_value() if settings.setup_token else None
+    # Spaces alone are no secret, and spaces around the example value do not make it one.
+    token = settings.setup_token.get_secret_value().strip() if settings.setup_token else ""
 
-    if token is None:
+    if token == "":
         return "Set RUNBACK_SETUP_TOKEN to a long random value on the server, then restart Runback."
 
-    if settings.mode != "demo" and token == PLACEHOLDER_SETUP_TOKEN:
+    if settings.mode == "demo":
+        return None
+
+    if token == PLACEHOLDER_SETUP_TOKEN:
         return (
             "RUNBACK_SETUP_TOKEN still holds the example value. Set a long random value on the server, "
             "then restart Runback."
+        )
+
+    if len(token) < MIN_SETUP_TOKEN_LENGTH:
+        return (
+            f"RUNBACK_SETUP_TOKEN is too short. Set a random value of at least {MIN_SETUP_TOKEN_LENGTH} "
+            "characters on the server, then restart Runback."
         )
 
     return None
@@ -213,10 +226,12 @@ def set_up(
         raise Forbidden(problem, code="setup_unavailable")
 
     passwords.require_acceptable(password)
-    attempt_id = limits.begin_attempt("setup", client_key)
     expected = get_settings().setup_token
 
+    # Only wrong tokens count. Before setup there is no known browser and no reset code, so somebody
+    # else's guessing could otherwise keep the owner out.
     if expected is None or not _same_secret(setup_token, expected.get_secret_value()):
+        limits.begin_attempt("setup", client_key)
         _record_refusal("auth.setup", "A first setup with a wrong setup token was refused.")
 
         raise Forbidden("That setup token is not right.", code="wrong_setup_token")
@@ -235,7 +250,6 @@ def set_up(
         if created is None:
             raise _already_set_up()
 
-        limits.attempt_succeeded(db, attempt_id)
         _record(db, "auth.setup", "Set up Runback and chose a password.")
 
         return _sign_in_browser(db, client_label, device_token)

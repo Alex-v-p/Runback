@@ -255,6 +255,28 @@ def test_a_recording_is_found_by_the_title_the_owner_gave_it(api, share, build):
     assert api.get("/search/names", q="red harbour")["total"] == 2
 
 
+def test_a_title_matches_the_way_a_name_does(api, share, build):
+    entry = share[f"{RUN_A}/Session 10.mp4"]
+    build.recording(entry).title = "Harbour, session 12"
+    build.db.flush()
+
+    def found(text: str) -> list[bool]:
+        """In the full search and in quick open."""
+        names = api.get("/search/names", q=text)["items"]
+        quick = api.get("/quick-open", q=text)
+
+        return [
+            str(entry.id) in [hit["item"]["id"] for hit in names],
+            str(build.recording(entry).id) in [hit["id"] for hit in quick],
+        ]
+
+    assert found("session 2") == [False, False]
+    assert found("2 harbour") == [False, False]
+    assert found("12 harbour") == [True, True]
+    assert found('"session 12" harbour') == [True, True]
+    assert found('"harbour, session"') == [True, True]
+
+
 def test_an_offline_source_stays_searchable(api, find, share, build):
     share.sources["Recordings-Archive"].health = "offline"
     build.db.flush()

@@ -5,7 +5,6 @@ answers. Search words are never stored or logged here; see docs/architecture/dat
 """
 
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -47,6 +46,7 @@ from runback.library.paging import (
     ordering,
     read_cursor,
     read_cursor_values,
+    read_instant,
     read_integer,
     read_text,
 )
@@ -202,6 +202,8 @@ def _find_titled_contents(db: Session, words: SearchWords) -> dict[UUID, str]:
     """The videos whose recording has a matching title, with that title.
 
     Read first: a condition over both tables at once could not use the index on names.
+    The database only makes a first selection; a title then has to match the way a name does, so
+    "session 2" does not find "Session 12".
     """
     rows = db.execute(
         select(Rendition.content_id, Recording.title)
@@ -211,12 +213,11 @@ def _find_titled_contents(db: Session, words: SearchWords) -> dict[UUID, str]:
         .limit(MAX_OWN_WORDS)
     )
 
-    return {content_id: title for content_id, title in rows if title is not None}
-
-
-def _title_rank(title: str, words: SearchWords) -> int:
-    # The words can also be spread in a way that is no match for a name.
-    return min(rank_of(name_key(title), words), NO_MATCH - 1)
+    return {
+        content_id: title
+        for content_id, title in rows
+        if title is not None and rank_of(name_key(title), words) < NO_MATCH
+    }
 
 
 def _best_rank(words: SearchWords, titled: dict[UUID, str]) -> ColumnElement[int]:
@@ -225,7 +226,7 @@ def _best_rank(words: SearchWords, titled: dict[UUID, str]) -> ColumnElement[int
     contents_by_rank: dict[int, list[UUID]] = {}
 
     for content_id, title in titled.items():
-        contents_by_rank.setdefault(_title_rank(title, words), []).append(content_id)
+        contents_by_rank.setdefault(rank_of(name_key(title), words), []).append(content_id)
 
     if not contents_by_rank:
         return by_name
@@ -417,7 +418,7 @@ def _page_of_own_words[Found: (LibraryBookmark, LibraryNote)](
     total = len(shown)
 
     if cursor is not None:
-        last = tuple(read_cursor_values(list_name, [datetime.fromisoformat, UUID], cursor))
+        last = tuple(read_cursor_values(list_name, [read_instant, UUID], cursor))
         shown = [row for row in shown if (row.created_at, row.id) < last]
 
     page = shown[:limit]
@@ -537,13 +538,17 @@ def _quick_titled_recordings(db: Session, words: SearchWords, limit: int) -> lis
         )
         .ext(distinct_on(Recording.id))
         .order_by(Recording.id, Entry.id)
-        .limit(limit)
+        .limit(MAX_OWN_WORDS)
     ).all()
-    items = {item.id: item for item in load_items(db, [row.entry_id for row in rows])}
+    ranked = [(rank_of(name_key(row.title), words), row) for row in rows]
+    matching = [(rank, row) for rank, row in ranked if rank < NO_MATCH]
+    matching.sort(key=lambda match: (match[0], natural_sort_key(match[1].title), str(match[1].id)))
+    best = matching[:limit]
+    items = {item.id: item for item in load_items(db, [row.entry_id for _, row in best])}
 
     return [
         (
-            _title_rank(row.title, words),
+            rank,
             QuickOpenHit(
                 kind="recording",
                 id=row.id,
@@ -552,7 +557,7 @@ def _quick_titled_recordings(db: Session, words: SearchWords, limit: int) -> lis
                 source_name=items[row.entry_id].source.display_name,
             ),
         )
-        for row in rows
+        for rank, row in best
     ]
 
 

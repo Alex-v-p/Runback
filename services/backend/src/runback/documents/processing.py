@@ -26,7 +26,14 @@ from runback.documents.models import (
 )
 from runback.documents.picture_process import read_picture
 from runback.documents.tools import ToolFailed, ToolMissing, ToolStopped, ToolTimedOut
-from runback.documents.work import ReadPayload, RecognisePayload, queue_recognition
+from runback.documents.work import (
+    CANCELLED_CODE,
+    READING_CANCELLED,
+    RECOGNITION_CANCELLED,
+    ReadPayload,
+    RecognisePayload,
+    queue_recognition,
+)
 from runback.jobs.contracts import (
     JobCancelled,
     JobContext,
@@ -41,12 +48,14 @@ from runback.sources.contracts import ContentHandle
 
 # Pages beyond it get no picture and are not sent to recognition.
 MAX_RENDERED_PAGES = 500
+MAX_REMEMBERED_WARNINGS = 50
 # Longest side in pixels of a stored page picture, and of the sharper one made for recognition.
 PAGE_PICTURE_SIDE = 1600
 RECOGNITION_SIDE = 2400
 
 READER_ERRORS = (ToolFailed, ToolStopped, ToolTimedOut)
-STOPPED_BY_REQUEST = (JobCancelled, JobPaused, JobInterrupted)
+# Cancelling is handled apart: that work does not come back by itself.
+STOPPED_BY_REQUEST = (JobPaused, JobInterrupted)
 
 # A busy computer can cause these too, so they never replace a result that was good.
 MAY_PASS_CODES = ("stopped", "too_slow", "text_failed")
@@ -70,6 +79,9 @@ def recognise(context: JobContext, payload: RecognisePayload) -> Json:
     try:
         text = _recognise_page(context, payload)
     except LeaseLost:
+        raise
+    except JobCancelled:
+        _fail_recognition(context, payload, CANCELLED_CODE, RECOGNITION_CANCELLED)
         raise
     except STOPPED_BY_REQUEST:
         with context.db() as db:
@@ -95,7 +107,7 @@ def _recognise_page(context: JobContext, payload: RecognisePayload) -> str:
         if payload.kind == "image":
             picture = copy_to_scratch(context, handle)
         else:
-            picture = _draw_page_for_recognition(context, handle, payload.page_number)
+            picture = _draw_page_for_recognition(context, handle, payload.content_id, payload.page_number)
 
         return recognition.recognise_text(picture, workdir=context.scratch_dir)
     except ToolMissing as error:
@@ -105,7 +117,13 @@ def _recognise_page(context: JobContext, payload: RecognisePayload) -> str:
         raise PermanentJobError("recognition_failed", detail) from error
 
 
-def _draw_page_for_recognition(context: JobContext, handle: ContentHandle, page_number: int) -> Path:
+def _draw_page_for_recognition(
+    context: JobContext, handle: ContentHandle, content_id: UUID, page_number: int
+) -> Path:
+    with context.db() as db:
+        document = db.get(DocumentInfo, content_id)
+        known = set(document.reader_warnings or []) if document else set()
+
     # Straight from the source first: copying a large scan once per page would flood the network.
     with suppress(*READER_ERRORS):
         picture = pdfs.render_page(
@@ -113,19 +131,43 @@ def _draw_page_for_recognition(context: JobContext, handle: ContentHandle, page_
             page_number,
             longest_side=RECOGNITION_SIDE,
             workdir=context.scratch_dir,
-            accept_warnings=False,
+            accept_warning=lambda line: pdfs.warning_kind(line) in known,
         )
         require_unchanged(handle)
 
         return picture
 
-    # Any complaint may come from the connection. A complete copy tells the two apart.
-    return pdfs.render_page(
+    # A new complaint may come from the connection. A complete copy tells the two apart.
+    printed: set[str] = set()
+
+    def note(line: str) -> bool:
+        printed.add(pdfs.warning_kind(line))
+        return True
+
+    picture = pdfs.render_page(
         copy_to_scratch(context, handle),
         page_number,
         longest_side=RECOGNITION_SIDE,
         workdir=context.scratch_dir,
+        accept_warning=note,
     )
+    _remember_warnings(context, content_id, printed)
+
+    return picture
+
+
+def _remember_warnings(context: JobContext, content_id: UUID, printed: set[str]) -> None:
+    """Warnings the complete copy gave are about the file, so other pages need no copy for them."""
+    if not printed:
+        return
+
+    with context.db() as db:
+        # Locked: two pages of one file can be recognised at the same time.
+        document = db.get(DocumentInfo, content_id, with_for_update=True)
+
+        if document:
+            merged = printed.union(document.reader_warnings or [])
+            document.reader_warnings = sorted(merged)[:MAX_REMEMBERED_WARNINGS]
 
 
 # ---------------------------------------------------------------- images
@@ -325,6 +367,9 @@ def _recorded_reading(context: JobContext, payload: ReadPayload) -> Iterator[Non
         yield
     except LeaseLost:
         raise
+    except JobCancelled:
+        _record_cancelled_reading(context, payload)
+        raise
     except STOPPED_BY_REQUEST:
         with context.db() as db:
             _forget_reading(db, payload)
@@ -359,6 +404,18 @@ def _record_reading(
                 index_elements=[DocumentReading.content_id, DocumentReading.kind], set_=values
             )
         )
+
+
+def _record_cancelled_reading(context: JobContext, payload: ReadPayload) -> None:
+    info_table = ImageInfo if payload.kind == "image" else DocumentInfo
+
+    with context.db() as db:
+        # Cancelled while drawing page pictures, or on a second look: the earlier result stands.
+        if db.get(info_table, payload.content_id) is not None:
+            _forget_reading(db, payload)
+            return
+
+    _record_reading(context, payload, "failed", CANCELLED_CODE, READING_CANCELLED)
 
 
 def _forget_reading(db: Session, payload: ReadPayload) -> None:

@@ -7,8 +7,9 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
+from runback.auth import limits
 from runback.auth.models import Owner
-from runback.auth.service import PLACEHOLDER_SETUP_TOKEN, setup_problem
+from runback.auth.service import MIN_SETUP_TOKEN_LENGTH, PLACEHOLDER_SETUP_TOKEN, setup_problem
 from runback.core.config import get_settings
 from runback.core.db import session_scope
 from tests.auth.conftest import PASSWORD, SETUP_TOKEN
@@ -41,7 +42,12 @@ def test_setup_needs_the_setup_token(client: TestClient, db: Session, token: str
         ("demo", "", False),
         ("demo", PLACEHOLDER_SETUP_TOKEN, True),
         ("real", "", False),
+        ("demo", "short", True),
+        ("real", " " * MIN_SETUP_TOKEN_LENGTH, False),
         ("real", PLACEHOLDER_SETUP_TOKEN, False),
+        ("real", f" {PLACEHOLDER_SETUP_TOKEN} ", False),
+        ("real", "x" * (MIN_SETUP_TOKEN_LENGTH - 1), False),
+        ("real", "x" * MIN_SETUP_TOKEN_LENGTH, True),
         ("real", SETUP_TOKEN, True),
     ],
 )
@@ -53,6 +59,30 @@ def test_which_configured_tokens_open_setup(
     get_settings.cache_clear()
 
     assert (setup_problem() is None) == open_for_setup
+
+
+def test_a_real_library_refuses_setup_with_the_example_token(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("RUNBACK_MODE", "real")
+    monkeypatch.setenv("RUNBACK_SETUP_TOKEN", PLACEHOLDER_SETUP_TOKEN)
+    get_settings.cache_clear()
+
+    assert client.get("/api/auth/status").json()["setup_problem"]
+    assert set_up(client, token=PLACEHOLDER_SETUP_TOKEN).json()["code"] == "setup_unavailable"
+    assert db.scalar(select(func.count()).select_from(Owner)) == 0
+
+
+def test_guessing_the_setup_token_does_not_keep_the_owner_out(client: TestClient, db: Session):
+    for _attempt in range(limits.CLIENT_LIMIT):
+        assert set_up(client, token="wrong-token").status_code == 403
+
+    blocked = set_up(client, token="wrong-token")
+
+    assert blocked.status_code == 429
+    # Waiting would not help, so the answer must not ask for it.
+    assert "minute" not in blocked.json()["detail"]
+    assert set_up(client).status_code == 204
 
 
 def test_the_password_needs_twelve_characters(client: TestClient, db: Session):
