@@ -256,9 +256,8 @@ def test_the_only_file_of_a_year_asks_before_it_is_replaced(library: Library):
 # ---------------------------------------------------------------- the wrong disk
 
 
-@pytest.mark.parametrize("fixture", ["library", "big_library"])
-def test_swapped_years_ask_and_change_nothing(fixture: str, request: pytest.FixtureRequest):
-    library: Library = request.getfixturevalue(fixture)
+def test_swapped_years_ask_and_change_nothing(either_library: Library):
+    library = either_library
     before = library.snapshot()
     library.swap(YEAR, OTHER_YEAR)
 

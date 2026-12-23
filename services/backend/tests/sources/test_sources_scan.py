@@ -171,9 +171,8 @@ def test_an_empty_folder_that_was_renamed_is_a_new_folder(library: Library):
     assert library.db.get_one(Entry, folder_id).presence == "missing"
 
 
-@pytest.mark.parametrize("fixture", ["library", "big_library"])
-def test_swapped_files_keep_their_own_identity(fixture: str, request: pytest.FixtureRequest):
-    library: Library = request.getfixturevalue(fixture)
+def test_swapped_files_keep_their_own_identity(either_library: Library):
+    library = either_library
     first, second = library.entry_id(SESSION_2), library.entry_id(SESSION_10)
     contents = library.content_of(SESSION_2).id, library.content_of(SESSION_10).id
     library.swap(SESSION_2, SESSION_10)

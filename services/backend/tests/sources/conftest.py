@@ -249,15 +249,29 @@ def library(shares: Library) -> Library:
     return shares
 
 
-@pytest.fixture
-def small_full_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every demo video then counts as too large to read completely."""
+def count_as_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every demo video is then too large to read completely."""
     monkeypatch.setattr(fingerprints, "FULL_LIMIT_BYTES", 1000)
     monkeypatch.setattr(fingerprints, "SAMPLE_BYTES", 64)
 
 
 @pytest.fixture
-def big_library(small_full_limit: None, shares: Library) -> Library:
+def big_library(shares: Library, monkeypatch: pytest.MonkeyPatch) -> Library:
+    count_as_large(monkeypatch)
+    shares.scan()
+    shares.ready.clear()
+
+    return shares
+
+
+@pytest.fixture(params=["read completely", "sampled"])
+def either_library(
+    request: pytest.FixtureRequest, shares: Library, monkeypatch: pytest.MonkeyPatch
+) -> Library:
+    """The test runs twice: with files that are compared in full, and with large ones."""
+    if request.param == "sampled":
+        count_as_large(monkeypatch)
+
     shares.scan()
     shares.ready.clear()
 

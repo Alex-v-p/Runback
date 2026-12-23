@@ -33,9 +33,8 @@ def add_recording(library: Library, content_id: UUID) -> Recording:
     return recording
 
 
-@pytest.mark.parametrize("fixture", ["library", "big_library"])
-def test_a_renamed_year_can_be_joined_as_one_folder(fixture: str, request: pytest.FixtureRequest):
-    library: Library = request.getfixturevalue(fixture)
+def test_a_renamed_year_can_be_joined_as_one_folder(either_library: Library):
+    library = either_library
     ids = {path: library.entry_id(path) for path in (*FILES, YEAR, RUN_A, f"{YEAR}/Hades")}
     contents = {path: library.content_of(path).id for path in FILES}
     folders = library.count("directory")
