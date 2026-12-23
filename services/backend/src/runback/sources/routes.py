@@ -59,7 +59,7 @@ async def prepare_sources(_app: FastAPI) -> AsyncIterator[None]:
         added = registration.register_demo_sources(db, settings)
 
         if added:
-            request_scan(db, ScanRequest(trigger="added"))
+            request_scan(db, ScanRequest(), trigger="added")
 
     yield
 
@@ -81,7 +81,7 @@ def list_sources(db: DbSession, include_removed: bool = False) -> SourceListOut:
 def add_source(body: SourceAdd, db: DbSession) -> SourceOut:
     """Also adds a removed source again, with its files and everything the owner made for them."""
     source = registration.add_source(db, body.root_path, body.display_name)
-    request_scan(db, ScanRequest(source_ids=[source.id], trigger="added"))
+    request_scan(db, ScanRequest(source_ids=[source.id]), trigger="added")
 
     return _source(db, source.id)
 
@@ -281,7 +281,7 @@ def remove_source(source_id: UUID, db: DbSession) -> SourceOut:
 @router.post("/sources/{source_id}/restore")
 def restore_source(source_id: UUID, db: DbSession) -> SourceOut:
     registration.restore_source(db, source_id)
-    request_scan(db, ScanRequest(source_ids=[source_id], trigger="added"))
+    request_scan(db, ScanRequest(source_ids=[source_id]), trigger="added")
 
     return _source(db, source_id)
 

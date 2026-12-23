@@ -3,6 +3,7 @@
 import os
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 from typing import BinaryIO
 
 import pytest
@@ -12,7 +13,7 @@ from runback.activity.service import Actor
 from runback.core import clock
 from runback.documents import local_copy, pdfs, processing, recognition, service, tools
 from runback.documents.models import DocumentInfo, DocumentReading, ImageInfo, TextRecognition
-from runback.documents.tools import ToolFailed, ToolStopped
+from runback.documents.tools import ToolFailed, ToolStopped, Warnings
 from runback.documents.work import CATCH_UP_KIND, CatchUpPayload
 from runback.jobs.models import Job
 from runback.jobs.service import enqueue, request_cancel, work_by_source
@@ -281,6 +282,87 @@ def test_recognition_cancelled_in_the_queue_is_not_left_waiting(
     assert [(row.state, row.error_code) for row in rows] == [("failed", "cancelled")] * 2
 
 
+def _run_first_try(share: Share, run_jobs: Callable[[], int]) -> None:
+    """The next try waits for its time."""
+    run_jobs()
+    assert set(share.db.scalars(select(Job.state).where(Job.error_code == "file_offline"))) == {"queued"}
+
+
+def test_a_reading_cancelled_between_two_tries_is_not_started_again(share, run_jobs, run_until_settled):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    share.source.health = "offline"
+    share.db.commit()
+    _run_first_try(share, run_jobs)
+    _cancel(share, "documents.read")
+
+    share.source.health = "healthy"
+    _catch_up(share, run_until_settled)
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    failed = service.get_failed_reading(share.db, entry.content_id, "pdf")
+    assert failed is not None and failed.error_code == "cancelled"
+    assert share.db.get(DocumentInfo, entry.content_id) is None
+
+
+def test_a_cancelled_second_look_leaves_the_first_result(share, run_jobs, run_until_settled):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_until_settled()
+    share.source.health = "offline"
+    service.retry_reading(share.db, entry)
+    share.db.commit()
+    _run_first_try(share, run_jobs)
+    _cancel(share, "documents.read")
+
+    share.source.health = "healthy"
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    assert service.get_failed_reading(share.db, entry.content_id, "pdf") is None
+    assert share.db.get_one(DocumentInfo, entry.content_id).state == "ok"
+    assert share.db.scalars(select(Job.state).where(Job.kind == "documents.read")).all().count("queued") == 0
+
+
+def test_recognition_cancelled_between_two_tries_is_not_started_again(
+    share, run_jobs, run_until_settled, edge_case_files, monkeypatch
+):
+    draw_page = pdfs.render_page
+
+    def draw_and_disconnect(*arguments, **options):
+        share.source.health = "offline"
+        share.db.flush()
+
+        return draw_page(*arguments, **options)
+
+    monkeypatch.setattr(pdfs, "render_page", draw_and_disconnect)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+    _run_first_try(share, run_jobs)
+    _cancel(share, "documents.recognise_text")
+
+    monkeypatch.setattr(pdfs, "render_page", draw_page)
+    share.source.health = "healthy"
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    rows = service.get_recognitions(share.db, entry.content_id).values()
+    assert [(row.state, row.error_code) for row in rows] == [("failed", "cancelled")] * 2
+
+
+def test_a_reading_that_failed_again_after_a_cancelled_one_is_picked_up(share, run_until_settled):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    _cancel(share, "documents.read")
+    share.source.health = "offline"
+    service.retry_reading(share.db, entry)
+    share.db.commit()
+    run_until_settled()
+
+    share.source.health = "healthy"
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    assert share.db.get_one(DocumentInfo, entry.content_id).state == "ok"
+
+
 def _cancel_running(share: Share, kind: str) -> None:
     job = share.db.scalars(select(Job).where(Job.kind == kind, Job.state == "running")).first()
     assert job is not None
@@ -317,30 +399,46 @@ def test_a_cancelled_running_recognition_says_so(share, run_until_settled, edge_
     assert [(row.state, row.error_code) for row in rows] == [("failed", "cancelled")] * 2
 
 
+@pytest.fixture
+def print_warnings(monkeypatch):
+    """Drawing a page for recognition then prints these, and the copies of the file are counted."""
+
+    def start(make_warnings: Callable[[str], Warnings]) -> list[object]:
+        run_limited = tools.run_limited
+        copy_to_scratch = local_copy.copy_to_scratch
+        copies: list[object] = []
+
+        def warn(arguments, **options):
+            accept = options.pop("accept_warnings", None)
+            output = run_limited(arguments, **options)
+
+            if accept is not None and not accept(make_warnings(arguments[-2])):
+                raise ToolFailed("warned")
+
+            return output
+
+        def count_copy(context, handle):
+            copies.append(handle)
+
+            return copy_to_scratch(context, handle)
+
+        monkeypatch.setattr(pdfs, "run_limited", warn)
+        monkeypatch.setattr(processing, "copy_to_scratch", count_copy)
+
+        return copies
+
+    return start
+
+
+def _odd_font(path: str) -> Warnings:
+    return Warnings((f"Syntax Warning ({len(path)}): odd font",), is_complete=True)
+
+
 def test_a_warning_the_whole_file_gives_too_does_not_copy_it_for_every_page(
-    share, run_until_settled, edge_case_files, monkeypatch
+    share, run_until_settled, edge_case_files, monkeypatch, print_warnings
 ):
-    run_limited = tools.run_limited
-
-    def warn(arguments, **options):
-        accept = options.pop("accept_warning", None)
-        output = run_limited(arguments, **options)
-
-        if accept is not None and not accept(f"Syntax Warning ({len(arguments[-2])}): odd font"):
-            raise ToolFailed("warned")
-
-        return output
-
-    copies = []
-    copy_to_scratch = local_copy.copy_to_scratch
-
-    def count_copy(context, handle):
-        copies.append(handle)
-
-        return copy_to_scratch(context, handle)
-
-    monkeypatch.setattr(pdfs, "run_limited", warn)
-    monkeypatch.setattr(processing, "copy_to_scratch", count_copy)
+    monkeypatch.setattr(recognition, "recognise_text", lambda path, *, workdir: "silver key")
+    copies = print_warnings(_odd_font)
     entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
 
     run_until_settled()
@@ -349,3 +447,60 @@ def test_a_warning_the_whole_file_gives_too_does_not_copy_it_for_every_page(
     assert len(copies) == 2
     info = share.db.get_one(DocumentInfo, entry.content_id)
     assert info.reader_warnings == ["Syntax Warning (#): odd font"]
+
+
+def test_a_page_without_text_is_only_believed_from_a_complete_copy(
+    share, run_until_settled, edge_case_files, print_warnings
+):
+    copies = print_warnings(_odd_font)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_until_settled()
+
+    # The second page too, although its warning is known by then.
+    assert len(copies) == 3
+    rows = service.get_recognitions(share.db, entry.content_id).values()
+    assert [row.state for row in rows] == ["nothing", "nothing"]
+
+
+def test_a_picture_with_more_warnings_than_were_read_is_drawn_from_a_copy(
+    share, run_until_settled, edge_case_files, monkeypatch, print_warnings
+):
+    monkeypatch.setattr(recognition, "recognise_text", lambda path, *, workdir: "silver key")
+    copies = print_warnings(lambda _path: Warnings(("Syntax Warning: odd font",), is_complete=False))
+    share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_until_settled()
+
+    assert len(copies) == 3
+
+
+def _warnings_of(script: str, workdir: Path) -> Warnings:
+    seen: list[Warnings] = []
+
+    def accept(warnings: Warnings) -> bool:
+        seen.append(warnings)
+
+        return True
+
+    tools.run_limited(["sh", "-c", script], workdir=workdir, timeout_seconds=10, accept_warnings=accept)
+
+    return seen[0]
+
+
+def test_a_new_warning_after_many_known_ones_is_seen(tmp_path):
+    script = "yes 'odd font' | head -n 1000 >&2; echo 'read error' >&2"
+
+    warnings = _warnings_of(script, tmp_path)
+
+    assert warnings.is_complete
+    assert (len(warnings.lines), warnings.lines[-1]) == (1001, "read error")
+
+
+def test_half_a_warning_is_not_a_warning_of_its_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "WARNING_LIMIT_BYTES", 5000)
+
+    warnings = _warnings_of("yes 'odd font' | head -n 1000 >&2", tmp_path)
+
+    assert not warnings.is_complete
+    assert set(warnings.lines) == {"odd font"}

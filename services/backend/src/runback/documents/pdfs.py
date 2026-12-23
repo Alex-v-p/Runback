@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from runback.documents.tools import ToolFailed, ToolStopped, ToolTimedOut, run_limited
+from runback.documents.tools import ToolFailed, ToolStopped, ToolTimedOut, Warnings, run_limited
 
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_TEXT_PAGES = 2000
@@ -93,7 +93,7 @@ def render_page(
     *,
     longest_side: int,
     workdir: Path,
-    accept_warning: Callable[[str], bool] | None = None,
+    accept_warnings: Callable[[Warnings], bool] | None = None,
 ) -> Path:
     """A PNG of one page. `longest_side` bounds the pixels, however large the page claims to be."""
     target = workdir / f"page-{page_number}"
@@ -113,7 +113,7 @@ def render_page(
         ],
         workdir=workdir,
         timeout_seconds=RENDER_TIMEOUT_SECONDS,
-        accept_warning=accept_warning,
+        accept_warnings=accept_warnings,
     )
     picture = target.with_suffix(".png")
 

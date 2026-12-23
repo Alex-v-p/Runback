@@ -18,7 +18,7 @@ from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
 from runback.media import service
-from runback.media.contracts import MediaToolError, PreviewPlan
+from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.jobs import RETRY_JOB, RetryPayload
 from runback.media.ranges import Span
@@ -115,6 +115,31 @@ def test_a_seek_sheet_hides_a_held_picture_where_damage_is_found_later(
     assert [index for index, at_ms in enumerate(sheet["frames"]) if at_ms is None] == [8]
 
 
+def test_a_place_that_took_too_long_is_not_called_damaged(
+    db: Session, add_video, run_jobs, tmp_path: Path, monkeypatch
+):
+    find_held_picture = service.extract_frame
+
+    def hang(*_arguments: object, **_options: object) -> None:
+        raise MediaToolError("tool_timeout", "Too slow.")
+
+    content_id = add_video(make_recording(tmp_path, "still.mkv", 20, held="between(t,5.01,12)"))
+    monkeypatch.setattr(service, "extract_frame", hang)
+    run_jobs()
+
+    job = job_of(db, content_id, service.PICTURES_JOB)
+    assert (job.state, job.error_code) == ("queued", "tool_timeout")
+    assert [sheet.state for sheet in service.get_assets(db, content_id, "seek_sheet")] == ["pending"]
+
+    monkeypatch.setattr(service, "extract_frame", find_held_picture)
+    job.run_after = None
+    db.commit()
+    run_jobs()
+
+    [sheet] = service.get_assets(db, content_id, "seek_sheet")
+    assert None not in (sheet.detail or {})["frames"]
+
+
 # ---------------------------------------------------------------- a share with trouble
 
 
@@ -159,6 +184,45 @@ def test_a_picture_is_not_saved_while_reads_keep_failing(
     job = job_of(db, content_id, service.SAVE_FRAME_JOB)
     assert (job.state, job.error_code) == ("queued", "source_unreadable")
     assert signed_in_client.get(f"/api/media/frames/{frame['id']}").json()["state"] == "waiting"
+
+
+@pytest.mark.parametrize(("failures", "is_found"), [(1, True), (2, False)])
+def test_a_picture_that_was_found_is_extracted_once_more(
+    db: Session, add_video, run_jobs, stores: Path, tmp_path: Path, monkeypatch, failures: int, is_found: bool
+):
+    """The same empty result twice, from a file that can be read, is about the file."""
+    extract = FFmpegTools.extract_frame
+    left = [None] * failures
+    direct_reads: list[tuple[int, int]] = []
+
+    def stop_early(tools: FFmpegTools, *arguments, **options):
+        if left:
+            left.pop()
+            raise MediaToolError("no_frame", "Nothing.")
+
+        return extract(tools, *arguments, **options)
+
+    content_id = add_video(make_recording(tmp_path, "clip.mkv", 40))
+    run_jobs()
+    video = service.open_video(db, content_id)
+    monkeypatch.setattr(FFmpegTools, "extract_frame", stop_early)
+
+    def extract_at_30_s() -> FrameImage:
+        return service.extract_frame(
+            video,
+            30_000,
+            tmp_path / "frame.png",
+            scratch_dir=stores / "scratch",
+            read_bytes=lambda start, end: direct_reads.append((start, end)),
+        )
+
+    if is_found:
+        assert extract_at_30_s().at_ms == pytest.approx(30_000, abs=2)
+    else:
+        with pytest.raises(MediaToolError, match="Nothing"):
+            extract_at_30_s()
+
+    assert len(direct_reads) == 1
 
 
 def test_a_read_error_that_the_tools_keep_quiet_about_is_no_damage(
@@ -291,19 +355,37 @@ def test_a_recording_whose_sound_goes_on_after_the_picture_can_be_played(
     assert (version["state"], version["gaps"]) == ("ready", [])
 
 
-def test_a_version_that_misses_footage_is_not_offered(
-    signed_in_client: TestClient, add_video, run_jobs, tmp_path: Path, monkeypatch
+@pytest.mark.parametrize(("seconds", "made_ms"), [(15, 6000), (15 * 60, 15 * 60_000 - 8000)])
+def test_a_version_that_misses_footage_is_tried_again(
+    db: Session,
+    signed_in_client: TestClient,
+    add_video,
+    run_jobs,
+    tmp_path: Path,
+    monkeypatch,
+    seconds: int,
+    made_ms: int,
 ):
+    """A failed read can end the tool early without a word. Of a long recording, that is less than 1%."""
     make_preview = FFmpegTools.make_preview
 
     def stop_early(tools: FFmpegTools, video, output, plan: PreviewPlan, **limits) -> None:
-        make_preview(tools, video, output, PreviewPlan(None, 1, False, end_ms=6000), **limits)
+        make_preview(tools, video, output, PreviewPlan(None, 1, False, end_ms=made_ms), **limits)
 
-    content_id = add_video(make_recording(tmp_path, "clip.mkv", 15))
+    content_id = add_video(make_recording(tmp_path, "clip.mkv", seconds))
     run_jobs()
-    monkeypatch.setattr(FFmpegTools, "make_preview", stop_early)
 
-    assert make_version(signed_in_client, content_id, run_jobs)["state"] == "failed"
+    with monkeypatch.context() as patch:
+        patch.setattr(FFmpegTools, "make_preview", stop_early)
+        assert make_version(signed_in_client, content_id, run_jobs)["state"] != "ready"
+
+    job = job_of(db, content_id, service.PREVIEW_JOB)
+    assert (job.state, job.error_code) == ("queued", "source_unreadable")
+
+    job.run_after = None
+    db.commit()
+    run_jobs()
+    assert default_version(signed_in_client, content_id)["state"] == "ready"
 
 
 @pytest.mark.parametrize(

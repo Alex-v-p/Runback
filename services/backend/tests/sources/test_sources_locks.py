@@ -10,13 +10,14 @@ from runback.core.config import get_settings
 from runback.core.db import session_scope
 from runback.core.errors import Conflict
 from runback.demo.service import build_demo_library
+from runback.jobs.leases import ClaimedJob, claim_next
 from runback.jobs.models import Job
 from runback.sources import scan
 from runback.sources.locks import require_no_scan, scan_lock
 from runback.sources.models import Dataset, ScanRun
 from runback.sources.registration import register_demo_sources
 from runback.sources.scan import ScanRequest, request_scan
-from runback.worker.loop import WorkerLoop
+from runback.worker.loop import LEASE, WorkerLoop
 
 
 class Waited(Exception):
@@ -76,18 +77,22 @@ def test_two_scans_of_one_dataset_never_run_together(
         request_scan(db, ScanRequest())
 
     real_run = scan._Scan.run
-    found_by_second_worker: list[bool] = []
+    found_by_second_worker: list[ClaimedJob | None] = []
 
     def run_while_another_worker_looks(running: scan._Scan):
         if not found_by_second_worker:
-            found_by_second_worker.append(second.run_once())
+            # Only claims: running the job would wait for ever for the lock that this thread holds.
+            with session_scope() as db:
+                claimed = claim_next(db, worker="second", resources=["scan"], lease=LEASE)
+
+            found_by_second_worker.append(claimed)
 
         return real_run(running)
 
     monkeypatch.setattr(scan._Scan, "run", run_while_another_worker_looks)
 
     assert first.run_once()
-    assert found_by_second_worker == [False]
+    assert found_by_second_worker == [None]
     assert second.run_once()
 
     with session_scope() as db:

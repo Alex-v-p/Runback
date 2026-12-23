@@ -123,7 +123,7 @@ class PartChecker:
             return first
 
         if reads_directly:
-            self.read_bytes(*self._bytes_of(first, start_ms, end_ms))
+            self.read_part_directly(first, start_ms, end_ms)
 
         second = self.tools.decode(self.video, start_ms, end_ms)
 
@@ -131,6 +131,10 @@ class PartChecker:
             return second
 
         raise _source_unreadable()
+
+    def read_part_directly(self, part: DecodedPart, start_ms: int, end_ms: int) -> None:
+        """Raises `source_unreadable` when the file system cannot read the bytes of a decoded part."""
+        self.read_bytes(*self._bytes_of(part, start_ms, end_ms))
 
     def _bytes_of(self, part: DecodedPart, start_ms: int, end_ms: int) -> tuple[int, int]:
         """Roughly where the part lies in the file, with what should have come after it."""

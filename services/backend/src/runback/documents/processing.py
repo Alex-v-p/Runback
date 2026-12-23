@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -25,7 +26,7 @@ from runback.documents.models import (
     TextSource,
 )
 from runback.documents.picture_process import read_picture
-from runback.documents.tools import ToolFailed, ToolMissing, ToolStopped, ToolTimedOut
+from runback.documents.tools import ToolFailed, ToolMissing, ToolStopped, ToolTimedOut, Warnings
 from runback.documents.work import (
     CANCELLED_CODE,
     READING_CANCELLED,
@@ -107,7 +108,17 @@ def _recognise_page(context: JobContext, payload: RecognisePayload) -> str:
         if payload.kind == "image":
             picture = copy_to_scratch(context, handle)
         else:
-            picture = _draw_page_for_recognition(context, handle, payload.content_id, payload.page_number)
+            drawn = _draw_page_from_source(context, handle, payload.content_id, payload.page_number)
+
+            if drawn is not None:
+                text = recognition.recognise_text(drawn.picture, workdir=context.scratch_dir)
+
+                # A failed read can sound like a known complaint. An empty page is never looked at
+                # again, so with warnings only a complete copy may say so.
+                if text or not drawn.had_warnings:
+                    return text
+
+            picture = _draw_page_from_copy(context, handle, payload.content_id, payload.page_number)
 
         return recognition.recognise_text(picture, workdir=context.scratch_dir)
     except ToolMissing as error:
@@ -117,31 +128,54 @@ def _recognise_page(context: JobContext, payload: RecognisePayload) -> str:
         raise PermanentJobError("recognition_failed", detail) from error
 
 
-def _draw_page_for_recognition(
+@dataclass(frozen=True)
+class DrawnPage:
+    picture: Path
+    had_warnings: bool
+
+
+def _draw_page_from_source(
     context: JobContext, handle: ContentHandle, content_id: UUID, page_number: int
-) -> Path:
+) -> DrawnPage | None:
+    """Copying a large scan once per page would flood the network, so this is tried first.
+
+    None when it may be incomplete: a new complaint may come from the connection.
+    """
     with context.db() as db:
         document = db.get(DocumentInfo, content_id)
         known = set(document.reader_warnings or []) if document else set()
 
-    # Straight from the source first: copying a large scan once per page would flood the network.
+    had_warnings = False
+
+    def are_known(warnings: Warnings) -> bool:
+        nonlocal had_warnings
+        had_warnings = bool(warnings.lines)
+
+        return warnings.is_complete and all(pdfs.warning_kind(line) in known for line in warnings.lines)
+
     with suppress(*READER_ERRORS):
         picture = pdfs.render_page(
             handle.local_path(),
             page_number,
             longest_side=RECOGNITION_SIDE,
             workdir=context.scratch_dir,
-            accept_warning=lambda line: pdfs.warning_kind(line) in known,
+            accept_warnings=are_known,
         )
         require_unchanged(handle)
 
-        return picture
+        return DrawnPage(picture, had_warnings)
 
-    # A new complaint may come from the connection. A complete copy tells the two apart.
+    return None
+
+
+def _draw_page_from_copy(
+    context: JobContext, handle: ContentHandle, content_id: UUID, page_number: int
+) -> Path:
     printed: set[str] = set()
 
-    def note(line: str) -> bool:
-        printed.add(pdfs.warning_kind(line))
+    def note(warnings: Warnings) -> bool:
+        printed.update(pdfs.warning_kind(line) for line in warnings.lines)
+
         return True
 
     picture = pdfs.render_page(
@@ -149,7 +183,7 @@ def _draw_page_for_recognition(
         page_number,
         longest_side=RECOGNITION_SIDE,
         workdir=context.scratch_dir,
-        accept_warning=note,
+        accept_warnings=note,
     )
     _remember_warnings(context, content_id, printed)
 
