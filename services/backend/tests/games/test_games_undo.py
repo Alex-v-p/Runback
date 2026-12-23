@@ -1,5 +1,6 @@
 """Taking decisions back: what undo restores, and when it has to refuse."""
 
+from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -9,6 +10,7 @@ from runback.activity import safety
 from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER
 from runback.core.errors import NotFound
+from runback.games.changes import OWN_PLACE
 from runback.games.companions import LinkTarget, add_link
 from runback.games.decisions import (
     CorrectionTarget,
@@ -30,7 +32,7 @@ from runback.games.playthroughs import (
 from runback.games.reading import get_playthrough_detail, playthrough_order
 from runback.jobs.models import Job
 from runback.sources.models import Entry
-from tests.games.library import CannotUndo, Library, refused_undo, undo
+from tests.games.library import CannotUndo, Library, refusal, refused_undo, undo
 from tests.games.test_games_owner import DATE_IN_NAME, OWN_DATE
 
 
@@ -341,6 +343,11 @@ def test_a_place_does_not_come_back_when_the_games_were_split_since(library: Lib
     assert other.game_origin == "suggested"
     assert playthrough_order(db, both.id) == [kept.id]
 
+    # An undo cannot be undone. What does work is giving it the game of the playthrough again.
+    correct_game(db, CorrectionTarget("recording", (other.id,)), GameChoice(both.game_id), actor=OWNER)
+    undo(db, taken_out)
+    assert playthrough_order(db, both.id) == [kept.id, other.id]
+
 
 @pytest.mark.parametrize("ended", ["removed", "undone"])
 def test_a_place_does_not_come_back_when_a_correction_ended_since(library: Library, ended: str):
@@ -473,7 +480,11 @@ def test_many_recordings_can_leave_their_playthrough_at_once(
     assert playthrough_order(db, mine.id) == order
 
 
-def test_a_place_does_not_come_back_when_the_game_changed_since(library: Library):
+@pytest.mark.parametrize("is_gone", [False, True], ids=["present", "file gone"])
+@pytest.mark.parametrize("scope", ["recording", "folder"])
+def test_a_place_does_not_come_back_when_the_game_changed_since(
+    library: Library, scope: Literal["recording", "folder"], is_gone: bool
+):
     """The owner took it out, and said later that it is another game."""
     db = library.db
     entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
@@ -489,8 +500,13 @@ def test_a_place_does_not_come_back_when_the_game_changed_since(library: Library
         ungrouped_ids=(recording.id,),
         actor=OWNER,
     )
-    target = CorrectionTarget("recording", (recording.id,))
+    target_id = recording.id if scope == "recording" else library.folder("2024/Moon Ink").id
+    target = CorrectionTarget(scope, (target_id,))
     correct_game(db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+
+    if is_gone:
+        entry.presence = "missing"
+        library.refresh()
 
     assert refused_undo(db, taken_out.event_id) == "undo_place_does_not_fit"
 
@@ -516,6 +532,77 @@ def test_an_older_addition_to_a_suggested_playthrough_waits_for_the_newer_one(li
     undo(db, first.event_id)
     assert suggested.origin == "suggested"
     assert playthrough_order(db, suggested.id) == order[:2]
+
+
+def test_undoing_a_merge_does_not_bring_a_playthrough_back_to_a_removed_game(library: Library):
+    """The game was only made for a correction, and that was undone while it was part of another game."""
+    db = library.db
+    entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    library.refresh()
+    recording = library.recording(entry)
+    target = CorrectionTarget("recording", (recording.id,))
+    corrected = correct_game(db, target, GameChoice(new_title="Glass Harbour"), actor=OWNER)
+    mine, _ = group(library, "Mine", "Glass Harbour", entry)
+    made, moon_ink = library.game("Glass Harbour"), library.game("Moon Ink")
+    merged = merge_games(db, made.id, moon_ink.id, actor=OWNER)
+    undo(db, corrected.event_id)
+
+    assert refused_undo(db, merged.event_id) == "undo_game_removed"
+
+    assert get_playthrough_detail(db, mine.id).game.id == moon_ink.id
+    assert playthrough_order(db, mine.id) == [recording.id]
+
+
+def test_a_playthrough_does_not_come_back_in_a_removed_game(library: Library):
+    db = library.db
+    entry = library.file("take 1.mp4", seconds=60)
+    library.refresh()
+    target = CorrectionTarget("recording", (library.recording(entry).id,))
+    corrected = correct_game(db, target, GameChoice(new_title="Glass Harbour"), actor=OWNER)
+    mine, _ = group(library, "Mine", "Glass Harbour", entry)
+    removed = take_apart(library, mine)
+    undo(db, corrected.event_id)
+    assert library.recording(entry).game_id is None
+
+    assert refused_undo(db, removed) == "undo_game_removed"
+
+    assert mine.removed_at is not None
+    assert library.recording(entry).playthrough_id is None
+
+
+@pytest.mark.parametrize("cause", ["newer change", "rest of the decision", "undo"])
+def test_a_refusal_only_advises_what_the_owner_can_do(library: Library, cause: str):
+    """An undo cannot be undone, and only a part has a whole decision to undo instead."""
+    db = library.db
+    first = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    second = library.file("2024/Paper Summit/take 2.mp4", seconds=60)
+    library.refresh()
+    moon_ink, paper_summit = library.game("Moon Ink"), library.game("Paper Summit")
+    merged = merge_games(db, paper_summit.id, moon_ink.id, actor=OWNER)
+    both, _ = group(library, "Both", "Moon Ink", first, second)
+    kept, other = library.recording(first), library.recording(second)
+    target = CorrectionTarget("recording", (other.id,))
+
+    if cause == "rest of the decision":
+        saved = correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+        refused_id = db.scalars(
+            select(ActivityEvent.id).where(
+                ActivityEvent.parent_event_id == saved.event_id,
+                ActivityEvent.changes.has_key(OWN_PLACE),
+            )
+        ).one()
+    else:
+        refused_id = organise(library, both, (kept.id,), ungrouped=(other.id,))
+
+        if cause == "undo":
+            undo(db, merged.event_id)
+        else:
+            correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+
+    advice = refusal(db, refused_id).detail
+
+    assert ("whole decision" in advice) == (cause == "rest of the decision")
+    assert ("Undo that change" in advice) == (cause == "newer change")
 
 
 def test_a_playthrough_of_a_removed_game_is_not_found(library: Library):
@@ -609,6 +696,34 @@ def test_a_separation_is_not_undone_when_the_copy_got_another_place_since(
     undo(db, grouped)
     undo(db, separated.event_id)
     assert library.recording(middle).id == library.recording(chain["far"]).id
+
+
+@pytest.mark.parametrize(
+    ("separated_pair", "later_pair"),
+    [(("far", "middle"), ("middle", "near")), (("middle", "near"), ("far", "middle"))],
+    ids=["the copy got a copy", "the original became a copy"],
+)
+def test_a_separation_is_not_undone_when_another_file_was_joined_since(
+    library: Library,
+    chain: dict[str, Entry],
+    separated_pair: tuple[str, str],
+    later_pair: tuple[str, str],
+):
+    """Following the advice, separating the later pair first, makes it possible."""
+    db = library.db
+    original, copy = (chain[name] for name in separated_pair)
+    later_original, later_copy = (chain[name] for name in later_pair)
+    assert copy.content_id is not None and later_copy.content_id is not None
+    accept(library, original, copy)
+    separated = separate(db, copy.content_id)
+    accept(library, later_original, later_copy)
+
+    assert refused_undo(db, separated.event_id) == "undo_changed_since"
+    assert library.recording(later_copy).id == library.recording(later_original).id
+
+    separate(db, later_copy.content_id)
+    undo(db, separated.event_id)
+    assert library.recording(copy).id == library.recording(original).id
 
 
 def test_a_copy_does_not_come_back_in_a_playthrough_that_was_taken_apart(

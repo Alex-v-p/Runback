@@ -5,12 +5,13 @@ differ. What follows from the restored values is worked out once, just before th
 
 The rule for the owner's grouping: an undo only gives a place back that the undone decision itself changed,
 and that no later decision touched. Every other place stays as it is now, also when its recording has
-another game than its playthrough after the undo. When a place cannot be given back, or a later one would
-get lost, the whole undo is refused and nothing changes. `_refuse_to_lose_places` is the only place that
-decides about this, and nothing in this module takes a recording out of a playthrough by itself.
+another game than its playthrough after the undo. When a place cannot be given back, a later one would get
+lost, or a playthrough would be in a game that was removed, the whole undo is refused and nothing changes.
+`_refuse_to_lose_places` is the only place that decides about this, and nothing in this module takes a
+recording out of a playthrough by itself.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -37,7 +38,7 @@ from runback.games.changes import (
     read_field,
     write_field,
 )
-from runback.games.decisions import CorrectionTarget, covered_files, recording_label
+from runback.games.decisions import CorrectionTarget, covered_files, recording_label, resolve_recording
 from runback.games.models import (
     CompanionLink,
     DismissedSuggestion,
@@ -51,7 +52,7 @@ from runback.games.models import (
 from runback.games.pairs import check_alignment
 from runback.games.refresh import lock_library, refresh_library
 from runback.games.titlebook import TitleBook
-from runback.sources.models import Entry
+from runback.sources.models import Entry, EntryContent
 
 # Keys of `Session.info`, for the work that waits for the commit.
 IS_LISTENING = "games_undo_listening"
@@ -70,6 +71,19 @@ GAME_FIELDS = {
     ("rendition", "recording_id"),
 }
 
+# What decides whether a place can be given back.
+FOLLOWED_FIELDS = GAME_FIELDS | {("recording", OWN_PLACE), ("playthrough", ACTIVE)}
+
+
+@dataclass(frozen=True)
+class Difference:
+    """A field that differs from just before the undone decision."""
+
+    # The value it had then.
+    before: Any
+    # The event that gave it the present value.
+    changed_by: ActivityEvent
+
 
 @dataclass
 class Restored:
@@ -84,7 +98,7 @@ class Restored:
     # Recordings that became one of their own again, and those that became part of another one again.
     separated: set[UUID] = field(default_factory=set)
     joined: set[UUID] = field(default_factory=set)
-    # Playthroughs that are in use or out of use again.
+    # Playthroughs that are in use or out of use again, or that went back to another game.
     playthroughs: set[UUID] = field(default_factory=set)
 
 
@@ -154,7 +168,7 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
 
             if isinstance(row, Rendition):
                 restored.contents.add(row.content_id)
-            elif isinstance(row, Playthrough) and field_name == ACTIVE:
+            elif isinstance(row, Playthrough) and field_name in (ACTIVE, "game_id"):
                 restored.playthroughs.add(row.id)
 
     db.flush()
@@ -171,6 +185,7 @@ def _finish_before_commit(db: Session) -> None:
     if restored is None:
         return
 
+    _refuse_versions_of_joined_recordings(db)
     refresh_library(db)
     _refuse_to_lose_places(db, restored)
 
@@ -188,22 +203,106 @@ def _finish_before_commit(db: Session) -> None:
 # ---------------------------------------------------------------- the owner's grouping
 
 
+def _refuse_versions_of_joined_recordings(db: Session) -> None:
+    """Every version belongs to a recording that is shown. The refresh relies on it, so this comes first.
+
+    A copy that was joined with another file since the decision would break it.
+    """
+    recording = db.scalars(
+        select(Recording)
+        .join(Rendition, Rendition.recording_id == Recording.id)
+        .where(Recording.merged_into_id.is_not(None))
+        .order_by(Recording.id)
+        .limit(1)
+    ).one_or_none()
+
+    if recording is not None:
+        raise Conflict(
+            f"“{recording_label(db, recording)}” became one recording with another file since. Separate those"
+            " first.",
+            code="undo_changed_since",
+        )
+
+
 def _refuse_to_lose_places(db: Session, restored: Restored) -> None:
     """Enforces the rule at the top of this module, on the library as it is after the undo."""
+    differences = _changed_since(db, restored.oldest)
+    titles = TitleBook(db)
+
     for playthrough_id in sorted(restored.playthroughs):
         playthrough = db.get_one(Playthrough, playthrough_id)
 
-        if playthrough.removed_at is not None and db.scalar(
-            select(Recording.id).where(_placed_by_owner_in(playthrough)).limit(1)
-        ):
+        if playthrough.removed_at is not None:
+            _refuse_when_in_use(db, playthrough, differences, restored.oldest)
+        elif titles.final(playthrough.game_id) is None:
+            game = db.get_one(Game, playthrough.game_id)
             raise Conflict(
-                f"“{playthrough.title}” still holds recordings. Take those out first, or undo the whole"
-                " decision.",
-                code="undo_playthrough_in_use",
+                f"“{playthrough.title}” would be in the game “{game.title}”, which was removed when another"
+                " change was undone. Everything stays as it is now.",
+                code="undo_game_removed",
             )
 
+    # As a part of another recording, it is no longer shown in its own place.
+    for recording_id in sorted(restored.joined):
+        recording = db.get_one(Recording, recording_id)
+        difference = differences.get(("recording", str(recording_id), OWN_PLACE))
+
+        if difference is not None:
+            advice = _advice([difference], restored.oldest, "You can still group the recordings by hand.")
+            raise Conflict(
+                f"The playthrough of “{recording_label(db, recording)}” changed afterwards, and this would"
+                f" undo that as well. {advice}",
+                code="undo_changed_since",
+            )
+
+    for recording in _returned_recordings(db, restored):
+        playthrough = db.get_one(Playthrough, recording.playthrough_id)
+
+        if playthrough.removed_at is not None:
+            taken_apart = differences.get(("playthrough", str(playthrough.id), ACTIVE))
+            causes = [] if taken_apart is None else [taken_apart]
+            reason = "that playthrough was taken apart"
+            by_hand = "You can put it in another playthrough by hand."
+        else:
+            causes = _causes_of_other_game(db, recording, playthrough, differences, titles)
+            reason = "it has another game now"
+            by_hand = "Give it the game of that playthrough again first."
+
+            # Only a renamed folder can make them differ without a decision: no reason to refuse.
+            if not causes:
+                continue
+
+        raise Conflict(
+            f"“{recording_label(db, recording)}” cannot go back to “{playthrough.title}”: {reason}."
+            f" {_advice(causes, restored.oldest, by_hand)}",
+            code="undo_place_does_not_fit",
+        )
+
+
+def _refuse_when_in_use(
+    db: Session, playthrough: Playthrough, differences: Mapping[Field, Difference], decision: ActivityEvent
+) -> None:
+    """A playthrough does not go while it holds recordings."""
+    members = db.scalars(select(Recording.id).where(_placed_by_owner_in(playthrough))).all()
+
+    if not members:
+        return
+
+    places = [differences.get(("recording", str(item), OWN_PLACE)) for item in members]
+    placed_by_decision = all(item is not None and _belongs_to(item.changed_by, decision) for item in places)
+    other_way = ", or undo the whole decision" if placed_by_decision else ""
+
+    raise Conflict(
+        f"“{playthrough.title}” still holds recordings. Take those out first{other_way}.",
+        code="undo_playthrough_in_use",
+    )
+
+
+def _returned_recordings(db: Session, restored: Restored) -> list[Recording]:
+    """The recordings that this undo puts in a playthrough."""
     rows = [db.get_one(Recording, item) for item in sorted(restored.placed.keys() | restored.separated)]
-    returned = [
+
+    return [
         recording
         for recording in rows
         if recording.merged_into_id is None
@@ -213,44 +312,30 @@ def _refuse_to_lose_places(db: Session, restored: Restored) -> None:
         and (recording.id in restored.separated or recording.playthrough_id != restored.placed[recording.id])
     ]
 
-    if not returned and not restored.joined:
-        return
 
-    earlier_values = _changed_since(db, restored.oldest)
+def _advice(causes: Iterable[Difference], decision: ActivityEvent, by_hand: str) -> str:
+    """What the owner can do about a refusal. An undo cannot be undone, so then it is `by_hand`."""
+    events = [cause.changed_by for cause in causes]
 
-    # As a part of another recording, it is no longer shown in its own place.
-    for recording_id in sorted(restored.joined):
-        recording = db.get_one(Recording, recording_id)
+    if not events or any(event.corrects_event_id is not None for event in events):
+        return by_hand
 
-        if ("recording", str(recording_id), OWN_PLACE) in earlier_values:
-            raise Conflict(
-                f"You changed the playthrough of “{recording_label(db, recording)}” afterwards, and this"
-                " would undo that as well. Undo the newer change first.",
-                code="undo_changed_since",
-            )
+    if all(_belongs_to(event, decision) for event in events):
+        return "Undo the whole decision instead of this part."
 
-    titles = TitleBook(db)
-
-    for recording in returned:
-        playthrough = db.get_one(Playthrough, recording.playthrough_id)
-        # Only a renamed folder can make them differ without a decision, and that is no reason to refuse.
-        has_other_game = recording.game_id is not None and recording.game_id != playthrough.game_id
-
-        if playthrough.removed_at is not None or (
-            has_other_game and _is_explained(db, recording, playthrough, earlier_values, titles)
-        ):
-            raise Conflict(
-                f"“{recording_label(db, recording)}” cannot go back to “{playthrough.title}”: its game or"
-                " that playthrough changed as well. Undo that change first, or this whole decision.",
-                code="undo_place_does_not_fit",
-            )
+    return "Undo that change first."
 
 
-def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Any]:
-    """Places, and what decides about games: the fields that differ from just before this decision, with
-    the value they had then. What was changed and put back does not differ, however that came about.
+def _belongs_to(event: ActivityEvent, decision: ActivityEvent) -> bool:
+    return decision.id in (event.id, event.parent_event_id)
+
+
+def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Difference]:
+    """The followed fields that differ from just before this decision. What was changed and put back does
+    not differ, however that came about.
     """
-    earlier: dict[Field, Any] = {}
+    found: dict[Field, Difference] = {}
+    own_ids: set[UUID] = set()
     events = db.scalars(
         select(ActivityEvent)
         .where(
@@ -262,14 +347,29 @@ def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Any]:
     )
 
     for event in events:
+        if _belongs_to(event, decision):
+            own_ids.add(event.id)
+
         for name, change in (event.changes or {}).items():
             changed = _parse(event, name)
             row_type, _, field_name = changed
 
-            if (row_type, field_name) in GAME_FIELDS or (row_type, field_name) == ("recording", OWN_PLACE):
-                earlier.setdefault(changed, change["before"])
+            if (row_type, field_name) not in FOLLOWED_FIELDS:
+                continue
 
-    return {changed: before for changed, before in earlier.items() if _present_value(db, changed) != before}
+            earlier = found.get(changed)
+
+            if earlier is None:
+                found[changed] = Difference(change["before"], event)
+            elif event.corrects_event_id not in own_ids:
+                # Taking a part of the decision back does not explain what the rest of it still changes.
+                found[changed] = Difference(earlier.before, event)
+
+    return {
+        changed: difference
+        for changed, difference in found.items()
+        if _present_value(db, changed) != difference.before
+    }
 
 
 def _present_value(db: Session, changed: Field) -> Any:
@@ -282,65 +382,80 @@ def _present_value(db: Session, changed: Field) -> Any:
     return None if row is None else to_jsonable_python(read_field(row, field_name))
 
 
-def _is_explained(
+def _causes_of_other_game(
     db: Session,
     recording: Recording,
     playthrough: Playthrough,
-    earlier_values: Mapping[Field, Any],
+    differences: Mapping[Field, Difference],
     titles: TitleBook,
-) -> bool:
-    """Whether one of these changes made the game of the recording differ from its playthrough's."""
+) -> list[Difference]:
+    """The differences that gave the recording another game than its playthrough. None when they agree."""
+    if recording.game_id is None or recording.game_id == playthrough.game_id:
+        return []
+
     both = {recording.game_id, titles.final_id(playthrough.game_id)}
+    contents = select(Rendition.content_id).where(Rendition.recording_id == recording.id)
+    held = select(EntryContent.entry_id).where(EntryContent.content_id.in_(contents))
+    # Also files that are gone or hold other bytes now: the recording keeps the game they gave it.
     files = {
         entry.id: entry
         for entry in db.scalars(
-            select(Entry)
-            .join(Rendition, Rendition.content_id == Entry.content_id)
-            .where(Rendition.recording_id == recording.id, Entry.kind == "file")
+            select(Entry).where(Entry.kind == "file", or_(Entry.content_id.in_(contents), Entry.id.in_(held)))
         )
     }
     folder_keys = {name_key(name) for entry in files.values() for name in entry.relative_path.split("/")[:-1]}
 
-    for (row_type, row_id, field_name), before in earlier_values.items():
+    def explains(changed: Field, before: Any) -> bool:
+        row_type, row_id, field_name = changed
+
         if row_type == "game":
             game = db.get_one(Game, UUID(row_id))
 
             if game.merged_into_id is None:
                 # Taken apart again: one has the recording and the other the playthrough.
-                explains = both <= {game.id, titles.final_id(UUID(before))}
-            else:
-                explains = game.title_key in folder_keys and titles.final_id(game.id) in both
-        elif row_type == "game_alias":
+                return both <= {game.id, titles.final_id(UUID(before))}
+
+            return game.title_key in folder_keys and titles.final_id(game.id) in both
+
+        if row_type == "game_alias":
             alias = db.get(GameAlias, UUID(row_id))
+
             # Without the row its name is not known any more, so any name that was taken away counts.
-            explains = alias is None or (
+            return alias is None or (
                 alias.alias_key in folder_keys and titles.final_id(alias.game_id) in both
             )
-        elif row_type == "game_rule":
+
+        if row_type == "game_rule":
             rule = db.get_one(GameRule, UUID(row_id))
             # A correction that ended had given the recording the game of the playthrough.
             game_id = recording.game_id if rule.revoked_at is None else playthrough.game_id
-            explains = titles.final_id(rule.game_id) == titles.final_id(
-                game_id
-            ) and not files.keys().isdisjoint(covered_files(db, _target_of(rule)))
-        elif field_name == "recording_id":
+
+            return titles.final_id(rule.game_id) == titles.final_id(game_id) and _is_about(
+                db, rule, recording, files.keys()
+            )
+
+        if field_name == "recording_id":
             version = db.get_one(Rendition, UUID(row_id))
-            explains = str(recording.id) in (before, str(version.recording_id))
-        else:
-            explains = False
 
-        if explains:
-            return True
+            return str(recording.id) in (before, str(version.recording_id))
 
-    return False
+        return False
+
+    return [difference for changed, difference in differences.items() if explains(changed, difference.before)]
+
+
+def _is_about(db: Session, rule: GameRule, recording: Recording, file_ids: Iterable[UUID]) -> bool:
+    """Whether a correction covers this recording, also when its files are not present."""
+    if rule.recording_id is not None:
+        return resolve_recording(db, rule.recording_id) is recording
+
+    return not covered_files(db, _target_of(rule), only_present=False).isdisjoint(file_ids)
 
 
 def _target_of(rule: GameRule) -> CorrectionTarget:
-    target_id = rule.recording_id if rule.scope == "recording" else rule.entry_id
-
     return CorrectionTarget(
         rule.scope,
-        ids=() if target_id is None else (target_id,),
+        ids=() if rule.entry_id is None else (rule.entry_id,),
         pattern=rule.pattern,
         source_id=rule.source_id if rule.scope == "pattern" else None,
     )

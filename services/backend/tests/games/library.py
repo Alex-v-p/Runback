@@ -226,13 +226,19 @@ def undo(db: Session, event_id: UUID) -> ActivityEvent:
 
 
 def refused_undo(db: Session, event_id: UUID) -> str:
-    """Tries an undo that has to be refused, and returns the code. Nothing before it is lost."""
+    """Tries an undo that has to be refused, and returns the code."""
+    return refusal(db, event_id).code
+
+
+def refusal(db: Session, event_id: UUID) -> Conflict:
+    """The refusal of an undo, with its text. Nothing before it is lost."""
     db.commit()
 
     try:
         undo(db, event_id)
     except CannotUndo as error:
         db.rollback()
-        return str(error)
+        assert isinstance(error.__cause__, Conflict)
+        return error.__cause__
 
     raise AssertionError("This undo was not refused.")

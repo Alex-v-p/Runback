@@ -570,23 +570,26 @@ def _new_rules(
     return rules
 
 
-def covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
-    """The present files a correction is about, whether or not a closer one wins."""
-    present = select(Entry.id).where(Entry.kind == "file", Entry.presence == "present")
+def covered_files(db: Session, target: CorrectionTarget, *, only_present: bool = True) -> set[UUID]:
+    """The files a correction is about, whether or not a closer one wins."""
+    files = select(Entry.id).where(Entry.kind == "file")
+
+    if only_present:
+        files = files.where(Entry.presence == "present")
 
     if target.scope == "entry":
-        return set(db.scalars(present.where(Entry.id.in_(target.ids))))
+        return set(db.scalars(files.where(Entry.id.in_(target.ids))))
 
     if target.scope == "recording":
         recording_ids = [resolve_recording(db, item_id).id for item_id in target.ids]
         contents = select(Rendition.content_id).where(Rendition.recording_id.in_(recording_ids))
-        return set(db.scalars(present.where(Entry.content_id.in_(contents))))
+        return set(db.scalars(files.where(Entry.content_id.in_(contents))))
 
     if target.scope == "folder":
         covered: set[UUID] = set()
 
         for folder in db.scalars(select(Entry).where(Entry.id.in_(target.ids))):
-            inside = present.where(Entry.source_id == folder.source_id)
+            inside = files.where(Entry.source_id == folder.source_id)
 
             # The folder of a whole source has an empty path.
             if folder.relative_path:
@@ -598,7 +601,7 @@ def covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
 
         return covered
 
-    names = db.execute(select(Entry.id, Entry.name, Entry.source_id).where(Entry.id.in_(present)))
+    names = db.execute(select(Entry.id, Entry.name, Entry.source_id).where(Entry.id.in_(files)))
 
     return {
         entry_id

@@ -41,6 +41,8 @@ from tests.games.library import CannotUndo, Library, undo
 
 GAMES = ("Moon Ink", "Paper Summit", "Orchid Circuit")
 DECISIONS_PER_SEQUENCE = 22
+# An undo once crashed on a joined copy, or left a playthrough in a removed game, in these.
+SEEDS_THAT_FOUND_A_LOSS = (443, 456, 525, 608, 617, 786)
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,9 @@ class Snapshot:
     games: dict[UUID, UUID | None]
     # By playthrough: its game, name, place in the list, and whether it is in use.
     playthroughs: dict[UUID, tuple[Any, ...]]
+
+    # Games that exist, also those that became part of another one that does.
+    live_games: set[UUID]
 
     def playthrough_of(self, recording_id: UUID) -> UUID | None:
         place = self.places[recording_id]
@@ -70,6 +75,10 @@ class Snapshot:
 
     def in_removed_playthrough(self) -> set[UUID]:
         return {item for item, found in self.shown_in().items() if not self.playthroughs[found][-1]}
+
+    def in_removed_game(self) -> set[UUID]:
+        """Playthroughs in use that no page shows."""
+        return {item for item, row in self.playthroughs.items() if row[-1] and row[0] not in self.live_games}
 
     def in_playthrough_of_another_game(self) -> set[UUID]:
         return {
@@ -97,7 +106,8 @@ class Decision:
 class Owner:
     """Takes random decisions, through the same functions as the app."""
 
-    def __init__(self, library: Library, seed: int) -> None:
+    def __init__(self, library: Library, seed: int, *, is_small: bool = False) -> None:
+        """`is_small`: one game with few files, so that more decisions are about the same recordings."""
         self.library = library
         self.db = library.db
         self.random = random.Random(seed)
@@ -105,13 +115,18 @@ class Owner:
         self.refused = 0
         self.files: list[Entry] = []
 
-        for game_number, game in enumerate(GAMES):
-            for take in (1, 2, 3):
-                seconds = 600 * (game_number + 1) + 60 * take
-                self.files.append(library.file(f"2024/{game}/take {take}.mp4", seconds=seconds))
+        self.is_small = is_small
+        self.titles = GAMES[:1] if is_small else GAMES
 
-                if take < 3:
-                    self.files.append(library.file(f"2024/{game}/Small/take {take}.mp4", seconds=seconds))
+        for game_number, game in enumerate(self.titles):
+            for take in (1, 3) if is_small else (1, 2, 3):
+                seconds = 600 * (game_number + 1) + 60 * take
+                folders = ("", "Small/", "Small/Tiny/")[: 4 - take]
+
+                # The lengths allow only neighbours to be paired, so that copies of copies are joined too.
+                for step, folder in enumerate(folders):
+                    path = f"2024/{game}/{folder}take {take}.mp4"
+                    self.files.append(library.file(path, seconds=seconds + 0.8 * step))
 
         library.refresh()
         self.db.commit()
@@ -128,7 +143,23 @@ class Owner:
                 item.id: (item.game_id, item.title, item.position, item.origin, item.removed_at is None)
                 for item in self.db.scalars(select(Playthrough))
             },
+            live_games=self._live_games(),
         )
+
+    def _live_games(self) -> set[UUID]:
+        games = {item.id: item for item in self.db.scalars(select(Game))}
+        live: set[UUID] = set()
+
+        for game in games.values():
+            final = game
+
+            while final.merged_into_id is not None:
+                final = games[final.merged_into_id]
+
+            if final.removed_at is None:
+                live.add(game.id)
+
+        return live
 
     # ------------------------------------------------------------ decisions
 
@@ -148,6 +179,19 @@ class Owner:
             (self.accept_copies, 2),
             (self.separate_copy, 1),
         ]
+
+        if self.is_small:
+            # What makes and removes games, and what joins and separates files.
+            often = (
+                self.make_playthrough,
+                self.take_apart,
+                self.merge,
+                self.correct,
+                self.accept_copies,
+                self.separate_copy,
+            )
+            options = [(item, 6 if item in often else weight) for item, weight in options]
+
         action = self.random.choices([item for item, _ in options], [weight for _, weight in options])[0]
         before = self.snapshot()
 
@@ -233,7 +277,7 @@ class Owner:
         else:
             target = CorrectionTarget("recording", tuple(self._some(self._recordings())))
 
-        return correct_game(self.db, target, GameChoice(self._game().id), actor=OWNER).event_id
+        return correct_game(self.db, target, self._game_choice(), actor=OWNER).event_id
 
     def end_correction(self) -> UUID | None:
         rules = self.db.scalars(
@@ -246,7 +290,7 @@ class Owner:
 
     def review(self) -> UUID | None:
         items = [
-            ReviewItem(item, self.random.choice([None, GameChoice(self._game().id)]))
+            ReviewItem(item, self.random.choice([None, self._game_choice()]))
             for item in self._some(self._recordings())
         ]
 
@@ -275,7 +319,7 @@ class Owner:
 
     def rename_a_folder(self) -> None:
         """As the next scan finds it, so not a decision."""
-        path = f"2024/{self.random.choice(GAMES)}"
+        path = f"2024/{self.random.choice(self.titles)}"
         folder = self.library.folder(path)
         old = folder.relative_path
         folder.name = f"{path.removeprefix('2024/')} {self.random.choice(['Remastered', 'Deluxe'])}"
@@ -329,6 +373,9 @@ class Owner:
         hidden = before.shown_in().keys() - after.shown_in().keys()
         assert not hidden & touched, (decision.name, story)
 
+        # Every playthrough can be reached from the page of a game.
+        assert not after.in_removed_game(), (decision.name, story)
+
         # No playthrough goes while it holds recordings, and none comes back in one that is gone.
         assert after.in_removed_playthrough() <= before.in_removed_playthrough(), (decision.name, story)
 
@@ -342,6 +389,13 @@ class Owner:
         ).all()
 
         return self.random.choice(games)
+
+    def _game_choice(self) -> GameChoice:
+        """One of the games, or sometimes a new one."""
+        if self.random.random() < (0.6 if self.is_small else 0.3):
+            return GameChoice(new_title=f"Glass Harbour {len(self.decisions)}")
+
+        return GameChoice(self._game().id)
 
     def _file(self) -> Entry:
         return self.random.choice(self.files)
@@ -437,6 +491,23 @@ def test_an_undo_only_changes_places_that_its_decision_changed(library: Library,
             after = owner.snapshot()
             returned = {item for item, found in after.shown_in().items() if placed_before.get(item) != found}
             assert not returned & after.in_playthrough_of_another_game() - misplaced
+
+
+@pytest.mark.parametrize("seed", [*range(200, 220), *SEEDS_THAT_FOUND_A_LOSS])
+def test_decisions_about_the_same_recordings_are_undone_in_any_order(library: Library, seed: int):
+    """Few files, so that later decisions build on earlier ones, such as copies of copies."""
+    owner = Owner(library, seed, is_small=True)
+
+    for _ in range(12):
+        owner.decide()
+
+    # Twice: what was refused can be possible once another decision is undone.
+    for _ in range(2):
+        standing = [item for item in owner.decisions if not item.is_undone]
+        owner.random.shuffle(standing)
+
+        for decision in standing:
+            owner.undo(decision)
 
 
 @pytest.mark.parametrize("seed", range(100, 112))
