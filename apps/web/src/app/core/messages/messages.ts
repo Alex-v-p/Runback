@@ -47,6 +47,8 @@ export interface SaveFailedOptions {
   /** The sentence of What went wrong. */
   detail: string;
   retry: () => void;
+  /** After "changed on another device": opens the item as it is now, with the owner's text. */
+  showIt?: () => void;
   about?: () => HTMLElement | null;
 }
 
@@ -109,11 +111,14 @@ export class Messages {
   }
 
   /** A change that wasn't saved (S-3, S-4, S-19), with the buttons that fit. */
-  saveFailed(error: unknown, { what, detail, retry, about }: SaveFailedOptions): number {
+  saveFailed(error: unknown, { what, detail, retry, showIt, about }: SaveFailedOptions): number {
     const failure = failureOf(error, what);
     const when = new Date();
 
+    const elsewhere = failure.kind === 'changedElsewhere' && showIt;
+
     return this.failed(failure.text, {
+      actions: elsewhere ? [{ label: 'Show it', run: showIt }] : [],
       retry: failure.canTryAgain ? retry : undefined,
       seeDetails: failure.hasDetails
         ? () => this.problems.show({ sentence: detail, when, reference: failure.reference })

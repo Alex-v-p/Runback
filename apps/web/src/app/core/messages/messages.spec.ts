@@ -103,6 +103,15 @@ describe('Messages', () => {
     expect(TestBed.inject(ProblemReport).report()?.reference).toBe('7f3a-19c2');
   });
 
+  it('offers Show it, not Try again, when it changed on another device', () => {
+    const error = new ApiError(409, 'organisation_changed', 'x', 'x');
+    const nothing = () => undefined;
+
+    messages.saveFailed(error, { what: 'x', detail: 'x', retry: nothing, showIt: nothing });
+
+    expect(messages.messages()[0].actions.map((action) => action.label)).toEqual(['Show it']);
+  });
+
   // ASSUMPTION(D44): repeating could do it twice while the server ignores the request number.
   it('offers nothing after no answer, and does not promise that nothing is done twice', () => {
     const error = new ApiError(0, NO_ANSWER, 'x', 'x');
