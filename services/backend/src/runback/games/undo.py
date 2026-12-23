@@ -4,13 +4,15 @@ The history compares the present values of an event's fields with the recorded o
 differ. What follows from the restored values is worked out once, just before the commit.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy import event as orm_events
-from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
@@ -20,6 +22,7 @@ from runback.games.changes import (
     ACTIVE,
     EARLIER_CHECK,
     EXISTS,
+    OWN_PLACE,
     ROW_TYPES,
     TYPE_NAMES,
     ChangeSet,
@@ -27,7 +30,7 @@ from runback.games.changes import (
     save_event,
     write_field,
 )
-from runback.games.decisions import leave_wrong_playthroughs
+from runback.games.decisions import leave_playthroughs, refresh_before_decision, wrongly_placed
 from runback.games.models import (
     CompanionLink,
     DismissedSuggestion,
@@ -43,8 +46,21 @@ from runback.games.refresh import lock_library, refresh_library
 
 # Keys of `Session.info`, for the work that waits for the commit.
 IS_LISTENING = "games_undo_listening"
-REFRESH_PLANNED = "games_refresh_planned"
-MOVED_CONTENTS = "games_moved_contents"
+RESTORED = "games_undo_restored"
+
+
+@dataclass
+class Restored:
+    """What was undone in this transaction, as far as something else follows from it."""
+
+    # When the oldest undone event happened.
+    decided_at: datetime
+    # Contents that went to another recording.
+    contents: set[UUID] = field(default_factory=set)
+    # Recordings whose place in a playthrough was put back.
+    placed: set[UUID] = field(default_factory=set)
+    # Playthroughs that got another game, or are in use or out of use again.
+    playthroughs: set[UUID] = field(default_factory=set)
 
 
 def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> Mapping[str, Any] | None:
@@ -71,13 +87,27 @@ def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> M
             if field_name == ACTIVE and values[name] and _used_elsewhere(db, row, event):
                 values[name] = "in use"
 
+            # As a suggestion again, its other recordings lose their numbers: newer ones would come first.
+            if (
+                isinstance(row, Playthrough)
+                and field_name == "origin"
+                and values[name] == "owner"
+                and _has_other_placements(db, row, event)
+            ):
+                values[name] = "in use"
+
     return values
 
 
 def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any]) -> None:
     """Puts the values back."""
-    lock_library(db)
-    moved: set[UUID] = db.info.setdefault(MOVED_CONTENTS, set())
+    restored: Restored | None = db.info.get(RESTORED)
+
+    if restored is None:
+        refresh_before_decision(db)
+        restored = db.info[RESTORED] = Restored(event.occurred_at)
+
+    restored.decided_at = min(restored.decided_at, event.occurred_at)
 
     # The result of a check goes last: moving a copy to another recording clears it.
     for name, value in sorted(values.items(), key=lambda item: item[0].endswith(EARLIER_CHECK)):
@@ -93,11 +123,13 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
             write_field(row, field_name, _from_json(row, field_name, value))
 
             if isinstance(row, Rendition):
-                moved.add(row.content_id)
+                restored.contents.add(row.content_id)
+            elif isinstance(row, Recording) and field_name == OWN_PLACE:
+                restored.placed.add(row.id)
+            elif isinstance(row, Playthrough) and field_name in ("game_id", ACTIVE):
+                restored.playthroughs.add(row.id)
 
     db.flush()
-
-    db.info[REFRESH_PLANNED] = True
 
     # Once per session: SQLAlchemy ignores a second registration of the same function.
     if not db.info.get(IS_LISTENING):
@@ -106,13 +138,18 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
 
 
 def _finish_before_commit(db: Session) -> None:
-    if not db.info.pop(REFRESH_PLANNED, False):
+    restored: Restored | None = db.info.pop(RESTORED, None)
+
+    if restored is None:
         return
 
-    moved: set[UUID] = db.info.pop(MOVED_CONTENTS, set())
-    refresh_library(db)
+    result = refresh_library(db)
     changes = ChangeSet(db)
-    left = leave_wrong_playthroughs(db, changes)
+    misplaced = wrongly_placed(db, result.recordings.keys() | restored.placed, restored.playthroughs)
+    newer = _placed_since(db, misplaced, restored.decided_at)
+    # A place from before the undone decision is one that decision left alone, for example after a folder
+    # was renamed. Taking the decision back is no reason to lose it.
+    left = leave_playthroughs([item for item in misplaced if item.id in restored.placed | newer], changes)
 
     if left:
         # The undone change is older than their grouping, so the owner has to be able to see this.
@@ -129,7 +166,7 @@ def _finish_before_commit(db: Session) -> None:
         )
 
     unchecked = select(Rendition.content_id).where(
-        Rendition.content_id.in_(moved),
+        Rendition.content_id.in_(restored.contents),
         Rendition.home_recording_id.is_not(None),
         Rendition.evidence.is_(None),
     )
@@ -137,6 +174,51 @@ def _finish_before_commit(db: Session) -> None:
     # Last: queuing holds a lock on the job until the transaction ends.
     for content_id in db.scalars(unchecked.order_by(Rendition.content_id)).all():
         check_alignment(db, content_id, actor=APP)
+
+
+def _placed_since(db: Session, recordings: Sequence[Recording], moment: datetime) -> set[UUID]:
+    """The recordings that a decision after this moment put in their playthrough."""
+    if not recordings:
+        return set()
+
+    names = {f"recording:{recording.id}.{OWN_PLACE}": recording.id for recording in recordings}
+    own_ids = [str(recording.id) for recording in recordings]
+    events = db.scalars(
+        select(ActivityEvent).where(
+            ActivityEvent.occurred_at > moment,
+            or_(
+                ActivityEvent.changes.has_any(array(list(names))),
+                and_(
+                    ActivityEvent.target_type == "recording",
+                    ActivityEvent.target_id.in_(own_ids),
+                    ActivityEvent.changes.has_key(OWN_PLACE),
+                ),
+            ),
+        )
+    )
+    placed: set[UUID] = set()
+
+    for item in events:
+        for name in item.changes or {}:
+            row_type, row_id, field_name = _parse(item, name)
+
+            if row_type == "recording" and field_name == OWN_PLACE:
+                placed.add(UUID(row_id))
+
+    return placed
+
+
+def _has_other_placements(db: Session, playthrough: Playthrough, event: ActivityEvent) -> bool:
+    """Whether the owner put recordings in this playthrough outside this decision."""
+    return _is_used_by(db, event, [(Recording, _placed_by_owner_in(playthrough))])
+
+
+def _placed_by_owner_in(playthrough: Playthrough) -> ColumnElement[bool]:
+    return and_(
+        Recording.playthrough_id == playthrough.id,
+        Recording.playthrough_origin == "owner",
+        Recording.merged_into_id.is_(None),
+    )
 
 
 def _used_elsewhere(db: Session, row: Base, event: ActivityEvent) -> bool:
@@ -163,17 +245,17 @@ def _used_elsewhere(db: Session, row: Base, event: ActivityEvent) -> bool:
         ]
     elif isinstance(row, Playthrough):
         uses = [
-            (
-                Recording,
-                (Recording.playthrough_id == row.id)
-                & (Recording.playthrough_origin == "owner")
-                & Recording.merged_into_id.is_(None),
-            ),
+            (Recording, _placed_by_owner_in(row)),
             (CompanionLink, (CompanionLink.playthrough_id == row.id) & (CompanionLink.state == "accepted")),
         ]
     else:
         return False
 
+    return _is_used_by(db, event, uses)
+
+
+def _is_used_by(db: Session, event: ActivityEvent, uses: Sequence[tuple[Any, Any]]) -> bool:
+    """Whether a row that meets one of these conditions was not changed by this decision."""
     own_rows = _rows_of_decision(db, event)
 
     return any(

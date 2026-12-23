@@ -48,16 +48,30 @@ def rendition(library: Library, entry: Entry) -> Rendition:
     return library.db.scalars(select(Rendition).where(Rendition.content_id == entry.content_id)).one()
 
 
-def accept(library: Library, original: Entry, copy: Entry) -> UUID:
-    """Accepts the suggestion for exactly these two files."""
-    candidate_id = library.db.scalars(
+def rename_folder(library: Library, path: str, name: str, *files: Entry) -> None:
+    """As a scan leaves it: the folder and the files in it keep their ids."""
+    folder = library.folder(path)
+    folder.name = name
+    folder.relative_path = f"{path.rpartition('/')[0]}/{name}"
+
+    for entry in files:
+        entry.relative_path = f"{folder.relative_path}/{entry.name}"
+
+    library.db.flush()
+
+
+def candidate_id(library: Library, original: Entry, copy: Entry) -> UUID:
+    """The suggestion for exactly these two files."""
+    return library.db.scalars(
         select(CopyCandidate.id).where(
             CopyCandidate.content_id == original.content_id,
             CopyCandidate.other_content_id == copy.content_id,
         )
     ).one()
 
-    return accept_pairs(library.db, [AcceptedPair(candidate_id)]).event_id
+
+def accept(library: Library, original: Entry, copy: Entry) -> UUID:
+    return accept_pairs(library.db, [AcceptedPair(candidate_id(library, original, copy))]).event_id
 
 
 def checks_queued(library: Library) -> set[str | None]:
@@ -180,6 +194,85 @@ def test_undoing_a_merge_takes_the_other_game_out_of_a_shared_playthrough_openly
     assert set(event.changes or {}) == {f"recording:{other.id}.own_place"}
 
 
+@pytest.mark.parametrize("seen", [True, False], ids=["refreshed", "not yet refreshed"])
+def test_a_renamed_folder_keeps_its_playthrough_through_other_decisions(library: Library, seen: bool):
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
+    other = library.file("2024/Paper Summit/take 9.mp4", seconds=60)
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = [library.recording(entry).id for entry in takes]
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+
+    if seen:
+        library.refresh()
+
+    target = CorrectionTarget("recording", (library.recording(other).id,))
+    saved = correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+    assert saved.left_playthroughs == []
+    assert library.recording_title(takes[0]) == "Moon Ink Remastered"
+    assert playthrough_order(db, mine.id) == order
+
+    undo(db, saved.event_id)
+    assert playthrough_order(db, mine.id) == order
+
+    # Bringing the two games together repairs it, and undoing that costs nothing either.
+    renamed, original = library.game("Moon Ink Remastered"), library.game("Moon Ink")
+    merged = merge_games(db, renamed.id, original.id, actor=OWNER)
+    assert {library.recording(entry).game_id for entry in takes} == {mine.game_id} == {original.id}
+    assert playthrough_order(db, mine.id) == order
+
+    undo(db, merged.event_id)
+    assert playthrough_order(db, mine.id) == order
+    left = select(ActivityEvent).where(ActivityEvent.action == "playthrough.recordings_left")
+    assert db.scalars(left).all() == []
+
+
+def test_a_place_that_undo_brings_back_is_left_when_the_game_changed_since(library: Library):
+    """The owner took it out, and said later that it is another game."""
+    db = library.db
+    entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", entry)
+    recording = library.recording(entry)
+    taken_out = save_organisation(
+        db,
+        mine.game_id,
+        revision=organisation_revision(db, mine.game_id),
+        playthroughs=(),
+        removed_ids=(),
+        ungrouped_ids=(recording.id,),
+        actor=OWNER,
+    )
+    target = CorrectionTarget("recording", (recording.id,))
+    correct_game(db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+
+    undo(db, taken_out.event_id)
+
+    assert recording.playthrough_id is None
+
+
+def test_an_older_addition_to_a_suggested_playthrough_waits_for_the_newer_one(library: Library):
+    db = library.db
+    names = ("Run A/take 1", "Run A/take 2", "take 3", "take 4")
+    files = [library.file(f"2024/Moon Ink/{name}.mp4", seconds=60) for name in names]
+    library.refresh()
+    order = [library.recording(entry).id for entry in files]
+    suggested = db.scalars(select(Playthrough)).one()
+    first = add_to_playthrough(db, suggested.id, [order[2]], move=False, actor=OWNER)
+    second = add_to_playthrough(db, suggested.id, [order[3]], move=False, actor=OWNER)
+
+    with pytest.raises(CannotUndo):
+        undo(db, first.event_id)
+
+    assert playthrough_order(db, suggested.id) == order
+
+    undo(db, second.event_id)
+    undo(db, first.event_id)
+    assert suggested.origin == "suggested"
+    assert playthrough_order(db, suggested.id) == order[:2]
+
+
 def test_a_playthrough_of_a_removed_game_is_not_found(library: Library):
     entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
     library.refresh()
@@ -271,6 +364,29 @@ def test_a_copy_of_a_copy_goes_along_whatever_was_accepted_first(library: Librar
 
     assert library.recording(near).id == library.recording(middle).id != library.recording(far).id
     assert own_recording.merged_into_id == library.recording(middle).id
+
+
+@pytest.mark.parametrize("inner_first", [True, False])
+def test_a_chain_accepted_at_once_is_undone_at_once(
+    library: Library, chain: dict[str, Entry], inner_first: bool
+):
+    db = library.db
+    before = {name: library.recording(entry).id for name, entry in chain.items()}
+    library.recording(chain["near"]).title = "Boss fight"
+    db.flush()
+    pairs = [
+        AcceptedPair(candidate_id(library, chain["middle"], chain["near"])),
+        AcceptedPair(candidate_id(library, chain["far"], chain["middle"])),
+    ]
+    saved = accept_pairs(db, pairs if inner_first else pairs[::-1])
+    assert {library.recording(entry).id for entry in chain.values()} == {before["far"]}
+    assert library.recording(chain["far"]).title == "Boss fight"
+
+    undo(db, saved.event_id)
+
+    assert {name: library.recording(entry).id for name, entry in chain.items()} == before
+    assert library.recording(chain["far"]).title is None
+    assert len(library.pairs()) == 2
 
 
 def test_separating_takes_back_what_the_original_got(library: Library, chain: dict[str, Entry]):

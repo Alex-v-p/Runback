@@ -1,6 +1,6 @@
 """What the owner decides about games: corrections, titles, aliases, and reviewing new recordings."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -88,7 +88,7 @@ class CorrectionPreview:
 
 
 def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, actor: Actor) -> Saved:
-    lock_library(db)
+    refresh_before_decision(db)
     shared = ChangeSet(db)
     game = _chosen_game(db, choice, shared)
     title = game.title if game else None
@@ -180,7 +180,7 @@ def preview_correction(db: Session, target: CorrectionTarget, choice: GameChoice
 
 def remove_correction(db: Session, rule_id: UUID, *, actor: Actor) -> Saved:
     """The next closest correction applies again, or else the suggestion."""
-    lock_library(db)
+    refresh_before_decision(db)
     rule = _get(db, GameRule, rule_id)
 
     if rule.revoked_at is not None:
@@ -267,7 +267,7 @@ class ReviewItem:
 
 
 def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor) -> Saved:
-    lock_library(db)
+    refresh_before_decision(db)
     _check_bulk(items)
     shared = ChangeSet(db)
     made: dict[str, Game] = {}
@@ -380,7 +380,7 @@ def merge_games(db: Session, game_id: UUID, into_id: UUID, *, actor: Actor) -> S
 
 
 def add_alias(db: Session, game_id: UUID, alias: str, *, actor: Actor) -> Saved:
-    lock_library(db)
+    refresh_before_decision(db)
     game = live_game(db, game_id)
     alias = _clean_title(alias)
     found = TitleBook(db).find(alias)
@@ -398,7 +398,7 @@ def add_alias(db: Session, game_id: UUID, alias: str, *, actor: Actor) -> Saved:
 
 def decide_alias(db: Session, alias_id: UUID, *, accept: bool, actor: Actor) -> Saved:
     """Accepting brings both names together. Rejecting keeps them two games, and is remembered."""
-    lock_library(db)
+    refresh_before_decision(db)
     alias = _get(db, GameAlias, alias_id)
     game = TitleBook(db).final(alias.game_id)
 
@@ -642,10 +642,26 @@ def _merge(db: Session, game: Game, target: Game, changes: ChangeSet) -> None:
         changes.set(link, game_id=target.id)
 
 
-def refresh_and_regroup(db: Session, changes: ChangeSet) -> tuple[RefreshResult, list[UUID]]:
-    """A recording that got another game leaves the playthrough the owner had put it in."""
+def refresh_before_decision(db: Session) -> None:
+    """Takes in what changed on disk first, so that the next refresh only shows what the decision changes.
+
+    Otherwise a renamed folder that no refresh has seen yet would count as part of the decision.
+    """
+    refresh_library(db)
+
+
+def refresh_and_regroup(
+    db: Session, changes: ChangeSet, parts: Sequence[Part] = ()
+) -> tuple[RefreshResult, list[UUID]]:
+    """A recording that this decision gave another game leaves the playthrough the owner had put it in."""
     result = refresh_library(db)
-    left = leave_wrong_playthroughs(db, changes)
+    placed = {
+        UUID(change.row_id)
+        for change_set in (changes, *(part.changes for part in parts))
+        for change in change_set.fields
+        if change.row_type == "recording" and change.name == OWN_PLACE
+    }
+    left = leave_playthroughs(wrongly_placed(db, result.recordings.keys() | placed), changes)
 
     if left:
         # They may belong to a run folder of their new game.
@@ -654,24 +670,36 @@ def refresh_and_regroup(db: Session, changes: ChangeSet) -> tuple[RefreshResult,
     return result, left
 
 
-def leave_wrong_playthroughs(db: Session, changes: ChangeSet) -> list[UUID]:
-    """Takes recordings out of a playthrough of another game, or one that was taken apart."""
-    misplaced = db.scalars(
+def wrongly_placed(
+    db: Session, recording_ids: Collection[UUID], playthrough_ids: Collection[UUID] = ()
+) -> list[Recording]:
+    """Of these recordings and the members of these playthroughs: those that the owner put in a
+    playthrough of another game, or in one that was taken apart.
+
+    Only ask for what a decision affected. A renamed folder gives recordings another game as well, and
+    then the owner's grouping stays until the owner decides about the games.
+    """
+    query = (
         select(Recording)
         .join(Playthrough, Playthrough.id == Recording.playthrough_id)
         .where(
+            or_(Recording.id.in_(recording_ids), Playthrough.id.in_(playthrough_ids)),
             Recording.playthrough_origin == "owner",
             Recording.merged_into_id.is_(None),
             # A recording without a game stays: the owner is still deciding.
             or_(Playthrough.removed_at.is_not(None), Playthrough.game_id != Recording.game_id),
         )
         .order_by(Recording.id)
-    ).all()
+    )
 
-    for recording in misplaced:
+    return list(db.scalars(query))
+
+
+def leave_playthroughs(recordings: Sequence[Recording], changes: ChangeSet) -> list[UUID]:
+    for recording in recordings:
         changes.set(recording, **{OWN_PLACE: None})
 
-    return [recording.id for recording in misplaced]
+    return [recording.id for recording in recordings]
 
 
 def _count_files(db: Session, result: RefreshResult) -> int:

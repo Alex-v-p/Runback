@@ -30,6 +30,7 @@ from runback.games.decisions import (
     Saved,
     recording_label,
     refresh_and_regroup,
+    refresh_before_decision,
     resolve_recording,
 )
 from runback.games.frames import frame_reader
@@ -85,7 +86,7 @@ class MergeRecord(TypedDict):
 
 def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = OWNER) -> Saved:
     """Shows both files as one recording. Nothing is saved when one of the pairs cannot be accepted."""
-    lock_library(db)
+    refresh_before_decision(db)
     candidates = _load_candidates(db, [pair.candidate_id for pair in pairs])
     copies = [item.other_content_id for item in candidates if item.relation == "same_timeline"]
 
@@ -101,7 +102,7 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
     parts: list[Part] = []
     moved: set[UUID] = set()
 
-    for pair, candidate in zip(pairs, candidates, strict=True):
+    for pair, candidate in _outermost_first(pairs, candidates):
         changes = ChangeSet(db)
         changes.set(candidate, state="accepted", decided_at=clock.now())
         original, copy = _names(db, candidate)
@@ -117,7 +118,7 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
         parts.append(Part("copy_candidate", candidate.id, copy, summary, changes))
 
     shared = ChangeSet(db)
-    result, left = refresh_and_regroup(db, shared)
+    result, left = refresh_and_regroup(db, shared, parts)
     event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", parts, actor, shared)
     saved = Saved(
         event,
@@ -154,7 +155,7 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
     """Takes an accepted copy apart again. Its own recording comes back with the versions it had, and
     the other one loses what it got from it, unless that changed since.
     """
-    lock_library(db)
+    refresh_before_decision(db)
     rendition = _rendition(db, content_id)
 
     if rendition.home_recording_id is None:
@@ -358,6 +359,32 @@ def _load_candidates(db: Session, candidate_ids: Sequence[UUID]) -> list[CopyCan
         raise Conflict("One of these pairs was decided already.", code="already_decided")
 
     return [found[candidate_id] for candidate_id in candidate_ids]
+
+
+def _outermost_first(
+    pairs: Sequence[AcceptedPair], candidates: Sequence[CopyCandidate]
+) -> list[tuple[AcceptedPair, CopyCandidate]]:
+    """A copy of a copy comes after the pair of its original. Every version then moves only once, to the
+    recording that stays, and undo finds each part as it left it.
+    """
+    original_of = {
+        candidate.other_content_id: candidate.content_id
+        for candidate in candidates
+        if candidate.relation == "same_timeline"
+    }
+
+    def depth(item: tuple[AcceptedPair, CopyCandidate]) -> int:
+        content_id = item[1].content_id
+        steps = 0
+
+        # The limit is for pairs that go round in a circle.
+        while content_id in original_of and steps < len(original_of):
+            content_id = original_of[content_id]
+            steps += 1
+
+        return steps
+
+    return sorted(zip(pairs, candidates, strict=True), key=depth)
 
 
 def _refuse_other_originals(db: Session, accepted: CopyCandidate, changes: ChangeSet) -> None:
