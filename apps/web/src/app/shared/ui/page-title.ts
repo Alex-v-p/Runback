@@ -13,6 +13,17 @@ import { PageHead } from '../../core/navigation/page-head';
 import { WayBack } from '../../core/navigation/way-back';
 import { WindowSize } from '../../core/navigation/window-size';
 
+/** The sizes of the type table; `page` is the ordinary one. */
+export type PageTitleSize = 'page' | 'game' | 'games' | 'folders' | 'home';
+
+const SIZES: Readonly<Record<PageTitleSize, string>> = {
+  page: 'text-title phone:text-title-file',
+  game: 'text-title-game phone:text-title-file',
+  games: 'text-title',
+  folders: 'text-title phone:text-phone-folders',
+  home: 'text-title phone:text-phone-home',
+};
+
 /**
  * The one title of a page. Every page places it once; on the phone the top bar shows it instead,
  * unless the page keeps it (`keep`) or has the name of Runback up there.
@@ -21,7 +32,7 @@ import { WindowSize } from '../../core/navigation/window-size';
   selector: 'app-page-title',
   template: `
     @if (!inBar()) {
-      <h1 class="text-title wrap-anywhere phone:text-title-file" data-page-title tabindex="-1">
+      <h1 class="wrap-anywhere" [class]="sizes[size()]" data-page-title tabindex="-1">
         {{ text() }}
       </h1>
     }
@@ -37,6 +48,13 @@ export class PageTitle implements OnInit {
 
   /** For Search: its words and place, said beside "Back to results". */
   readonly beside = input<string>();
+
+  /** For the browser tab where it isn't the title, such as "Home". */
+  readonly tab = input<string>();
+
+  readonly size = input<PageTitleSize>('page');
+
+  protected readonly sizes = SIZES;
 
   private readonly pageHead = inject(PageHead);
 
@@ -55,6 +73,7 @@ export class PageTitle implements OnInit {
       title: this.text(),
       inBar: this.inBar(),
       beside: this.beside(),
+      tab: this.tab(),
     }));
 
     this.destroyRef.onDestroy(this.pageHead.register(heading));

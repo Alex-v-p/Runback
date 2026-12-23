@@ -21,18 +21,13 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes, withInMemoryScrolling({ scrollPositionRestoration: 'enabled' })),
     provideHttpClient(withInterceptors(apiInterceptors)),
 
-    // A tap on a greyed button says why in a short message; a mouse shows the hint.
+    // A tap or Enter on a greyed button says why in a short message; a mouse shows the hint.
     {
       provide: SAY_REASON,
       useFactory: () => {
         const messages = inject(Messages);
-        const touch = window.matchMedia?.('(hover: none)');
 
-        return (reason: string) => {
-          if (touch?.matches) {
-            messages.note(reason);
-          }
-        };
+        return (reason: string) => messages.note(reason);
       },
     },
 

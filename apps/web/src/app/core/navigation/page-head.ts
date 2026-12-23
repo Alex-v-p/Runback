@@ -7,6 +7,8 @@ export interface PageHeading {
   inBar: boolean;
   /** Said after "Back to results", for example "“red warden” in the whole library". */
   beside?: string;
+  /** For the browser tab where it isn't the title, such as "Home". */
+  tab?: string;
 }
 
 /** The title of the page on screen: for the top bar, the browser tab and the line back. */
@@ -21,7 +23,8 @@ export class PageHead {
     const documentTitle = inject(Title);
 
     effect(() => {
-      const title = this.heading()?.title;
+      const heading = this.heading();
+      const title = heading?.tab ?? heading?.title;
 
       documentTitle.setTitle(title ? `${title}, Runback` : 'Runback');
     });
@@ -32,5 +35,31 @@ export class PageHead {
     this.pages.update((all) => [...all, heading]);
 
     return () => this.pages.update((all) => all.filter((each) => each !== heading));
+  }
+}
+
+/** The words in the search box. A page that keeps them there, such as Search, reads and sets them. */
+@Injectable({ providedIn: 'root' })
+export class SearchWords {
+  readonly words = signal('');
+
+  private keepers = 0;
+
+  /** Whether the words stay in the box after Enter. */
+  get kept(): boolean {
+    return this.keepers > 0;
+  }
+
+  /** Returns how to let go, which empties the box. */
+  keep(): () => void {
+    this.keepers += 1;
+
+    return () => {
+      this.keepers -= 1;
+
+      if (!this.kept) {
+        this.words.set('');
+      }
+    };
   }
 }

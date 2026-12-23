@@ -16,6 +16,11 @@ export interface PageKeys {
   rows: KeyRow[];
 }
 
+interface KeyHandler {
+  run: () => void;
+  oncePerPress: boolean;
+}
+
 /**
  * The keys of Runback and the list of them. A key is written as `b`, `?` or `ctrl+k` (Cmd counts as
  * Ctrl). Keys of one letter, digit or sign can be switched off (rule 155).
@@ -30,7 +35,8 @@ export class Shortcuts {
 
   private readonly listShown = signal(false);
 
-  private readonly handlers = new Map<string, () => void>();
+  /** Per key, the latest last; it is the one that runs. */
+  private readonly handlers = new Map<string, KeyHandler[]>();
 
   // ASSUMPTION(BE1): kept in this tab only, as the server refuses the field.
   readonly singleKeys = this.single.asReadonly();
@@ -49,14 +55,19 @@ export class Shortcuts {
     this.on('?', () => this.showList());
   }
 
-  /** Returns how to stop. The latest one for a key wins. */
-  on(key: string, run: () => void): () => void {
-    this.handlers.set(key, run);
+  /**
+   * Returns how to stop. The latest one for a key wins, and the one before works again when it
+   * stops. With `oncePerPress` a held key runs it only once, for what saves or changes something.
+   */
+  on(key: string, run: () => void, { oncePerPress = false } = {}): () => void {
+    const handler = { run, oncePerPress };
+
+    this.handlers.set(key, [...(this.handlers.get(key) ?? []), handler]);
 
     return () => {
-      if (this.handlers.get(key) === run) {
-        this.handlers.delete(key);
-      }
+      const left = (this.handlers.get(key) ?? []).filter((each) => each !== handler);
+
+      this.handlers.set(key, left);
     };
   }
 
@@ -102,11 +113,18 @@ export class Shortcuts {
     if (withControl && key === 'a' && isTyping(event.target)) {
       return;
     }
-    const run = this.handlers.get(withControl ? `ctrl+${key}` : key);
 
-    if (run) {
-      event.preventDefault();
-      run();
+    const handler = this.handlers.get(withControl ? `ctrl+${key}` : key)?.at(-1);
+
+    if (!handler) {
+      return;
+    }
+
+    // Also for a repeat that does nothing, so the browser doesn't get the key.
+    event.preventDefault();
+
+    if (!event.repeat || !handler.oncePerPress) {
+      handler.run();
     }
   }
 }

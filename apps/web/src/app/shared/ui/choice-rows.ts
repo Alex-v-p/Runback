@@ -88,9 +88,11 @@ export class ChoiceRows {
   private readonly usable = computed(() => this.rows().filter((row) => !row.unavailable));
 
   /** One of several is one Tab stop: the chosen row, else the first. */
-  protected readonly tabStop = computed(
-    () => this.chosen()[0] ?? this.usable()[0]?.value ?? this.rows()[0]?.value,
-  );
+  protected readonly tabStop = computed(() => {
+    const chosen = this.rows().find((row) => row.value === this.chosen()[0]);
+
+    return (chosen ?? this.usable()[0] ?? this.rows()[0])?.value;
+  });
 
   protected isChosen(row: ChoiceRow): boolean {
     return this.chosen().includes(row.value);

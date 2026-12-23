@@ -1,15 +1,9 @@
 import { NgComponentOutlet } from '@angular/common';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  InjectionToken,
-  Type,
-  inject,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, InjectionToken, Type, inject } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { addresses } from '../core/addresses/addresses';
+import { SearchWords } from '../core/navigation/page-head';
 import { Icon } from '../shared/ui/icon';
 
 /**
@@ -66,7 +60,9 @@ export class SearchBox {
 
   protected readonly names = inject(SEARCH_NAMES);
 
-  protected readonly words = signal('');
+  private readonly searchWords = inject(SearchWords);
+
+  protected readonly words = this.searchWords.words;
 
   protected submit(event: Event): void {
     event.preventDefault();
@@ -76,6 +72,9 @@ export class SearchBox {
     });
 
     void this.router.navigate(commands, { queryParams });
-    this.words.set('');
+
+    if (!this.searchWords.kept) {
+      this.words.set('');
+    }
   }
 }

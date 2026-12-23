@@ -19,4 +19,24 @@ describe('Field', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(error.textContent).toContain('201');
   });
+
+  it('reads out that the limit is passed once, not at every letter', async () => {
+    const fixture = TestBed.createComponent(Field);
+    const element = fixture.nativeElement as HTMLElement;
+    const spoken = () =>
+      [...element.querySelectorAll('[role="alert"]')].map((each) => each.textContent?.trim());
+
+    fixture.componentRef.setInput('label', 'Name');
+    fixture.componentRef.setInput('limit', 'name');
+    fixture.componentRef.setInput('value', 'a'.repeat(201));
+    await fixture.whenStable();
+
+    const first = spoken();
+
+    fixture.componentRef.setInput('value', 'a'.repeat(202));
+    await fixture.whenStable();
+
+    expect(first.join('')).toContain('201');
+    expect(spoken()).toEqual(first);
+  });
 });

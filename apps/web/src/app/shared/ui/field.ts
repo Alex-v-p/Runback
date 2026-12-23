@@ -6,6 +6,7 @@ import {
   input,
   model,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
@@ -77,7 +78,7 @@ const LIMITS: Readonly<Record<'name' | 'note', number>> = {
     @if (shownError()) {
       <span
         class="flex items-start gap-1.5 text-small text-danger"
-        role="alert"
+        [attr.role]="tooLong() ? null : 'alert'"
         [id]="id + '-text'"
       >
         <app-icon name="alert" [size]="15" />
@@ -87,6 +88,8 @@ const LIMITS: Readonly<Record<'name' | 'note', number>> = {
     } @else if (help()) {
       <span class="text-small text-muted" [id]="id + '-text'">{{ help() }}</span>
     }
+
+    <span class="sr-only" role="alert">{{ limitPassed() }}</span>
   `,
   host: { class: 'flex w-full flex-col gap-1.5' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -118,22 +121,29 @@ export class Field {
 
   protected readonly inputType = computed(() => (this.revealed() ? 'text' : this.type()));
 
-  /** S-13 while the text is too long, else what the form says. */
-  readonly shownError = computed(() => {
+  private readonly length = computed(() => Array.from(this.value()).length);
+
+  protected readonly tooLong = computed(() => {
     const limit = this.limit();
 
-    if (limit !== 'none') {
-      const length = Array.from(this.value()).length;
+    return limit !== 'none' && this.length() > LIMITS[limit];
+  });
 
-      if (length > LIMITS[limit]) {
-        const words = limit === 'name' ? ERROR_TEXT.nameTooLong : ERROR_TEXT.noteTooLong;
-
-        return words(formatCount(length));
-      }
+  /** S-13 while the text is too long, else what the form says. */
+  readonly shownError = computed(() => {
+    if (!this.tooLong()) {
+      return this.error();
     }
 
-    return this.error();
+    const words = this.limit() === 'name' ? ERROR_TEXT.nameTooLong : ERROR_TEXT.noteTooLong;
+
+    return words(formatCount(this.length()));
   });
+
+  /** Read out once, when the limit is passed: the number that follows would interrupt each key. */
+  protected readonly limitPassed = computed(() =>
+    this.tooLong() ? untracked(this.shownError) : '',
+  );
 
   protected readonly describedBy = computed(() =>
     this.shownError() || this.help() ? `${this.id}-text` : null,
@@ -143,7 +153,7 @@ export class Field {
     const border = this.shownError() ? 'border-danger' : 'border-edge';
     const room = this.type() === 'password' ? 'pr-12' : 'pr-3';
 
-    return `block min-h-11 w-full rounded-control border bg-surface py-2.5 pl-3 ${room} text-body text-text ${border}`;
+    return `block min-h-11 w-full rounded-control border bg-surface py-2.5 pl-3 ${room} text-body text-text placeholder:text-subtle ${border}`;
   });
 
   focus(): void {

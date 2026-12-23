@@ -19,6 +19,19 @@ export function focusPageTitle(document: Document): void {
   title.focus({ preventScroll: true });
 }
 
+/** Before a pressed button leaves with its line: the focus goes to a place that stays. */
+export function keepFocusIn(place: HTMLElement | null): void {
+  if (!place?.contains(place.ownerDocument.activeElement)) {
+    return;
+  }
+
+  if (!place.hasAttribute('tabindex')) {
+    place.setAttribute('tabindex', '-1');
+  }
+
+  place.focus({ preventScroll: true });
+}
+
 /** Back to what opened a layer; if that is gone, to the title of the page. */
 export function returnFocus(opener: Element | null | undefined, document: Document): void {
   if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {

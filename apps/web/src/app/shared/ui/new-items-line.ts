@@ -1,6 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  output,
+} from '@angular/core';
 
 import { formatCount } from '../../core/format/numbers';
+import { keepFocusIn } from '../../core/keyboard/focus';
 import { Button } from './button';
 import { Icon } from './icon';
 
@@ -15,7 +24,7 @@ import { Icon } from './icon';
 
         <span class="min-w-0 flex-1" role="status">{{ words() }}</span>
 
-        <button appButton type="button" size="small" (click)="shown.emit()">Show them</button>
+        <button appButton type="button" size="small" (click)="show()">Show them</button>
       </div>
     }
   `,
@@ -32,9 +41,17 @@ export class NewItemsLine {
 
   readonly shown = output<void>();
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
   protected readonly words = computed(() => {
     const word = this.count() === 1 ? this.one() : (this.many() ?? `${this.one()}s`);
 
     return `${formatCount(this.count())} new ${word}.`;
   });
+
+  protected show(): void {
+    // The line leaves once its items are in the list.
+    keepFocusIn(this.host.parentElement);
+    this.shown.emit();
+  }
 }

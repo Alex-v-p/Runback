@@ -5,7 +5,7 @@ import { addresses } from '../core/addresses/addresses';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { MenuFor } from '../shared/layers/menu-for';
 import { Icon } from '../shared/ui/icon';
-import { SIGN_ICONS, TONE_TEXT } from '../shared/ui/state-look';
+import { TONE_TEXT } from '../shared/ui/state-look';
 import { Logo } from './logo';
 import { LIBRARY_LINKS, UPKEEP_LINKS } from './menu-entries';
 import { SOURCE_MENU } from './source-menu';
@@ -35,8 +35,6 @@ export class SideMenu {
   protected readonly groups = [LIBRARY_LINKS, UPKEEP_LINKS];
 
   protected readonly addresses = addresses;
-
-  protected readonly signIcons = SIGN_ICONS;
 
   protected readonly toneText = TONE_TEXT;
 

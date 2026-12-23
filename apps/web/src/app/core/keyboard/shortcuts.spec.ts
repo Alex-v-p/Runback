@@ -46,4 +46,23 @@ describe('Shortcuts', () => {
 
     expect(shortcuts.listOpen()).toBe(true);
   });
+
+  it('gives a key back to the one before when the later one stops', () => {
+    const stop = shortcuts.on('b', () => ran.push('panel'));
+
+    press('b');
+    stop();
+    press('b');
+
+    expect(ran).toEqual(['panel', 'b']);
+  });
+
+  it('runs once for a held key where asked, and every time elsewhere', () => {
+    shortcuts.on('m', () => ran.push('m'), { oncePerPress: true });
+    press('m');
+    press('m', { repeat: true });
+    press('b', { repeat: true });
+
+    expect(ran).toEqual(['m', 'b']);
+  });
 });

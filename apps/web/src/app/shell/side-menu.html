@@ -40,12 +40,13 @@
 
             <span [class.flex-1]="!narrow()">{{ link.name }}</span>
 
-            @if (link.name === 'Check-up' && toDecide() > 0) {
+            <!-- Nothing while the number isn't known, and nothing when it is 0. -->
+            @if (link.name === 'Check-up' && toDecide(); as count) {
               <span
                 class="rounded-full border border-edge px-1.5 text-tab text-text"
                 [class]="narrow() ? 'absolute right-1 top-0.5 bg-side' : ''"
               >
-                {{ toDecide() }}
+                {{ count }}
 
                 <span class="sr-only">to decide</span>
               </span>
@@ -92,7 +93,7 @@
                   [routerLink]="addresses.sources(source.key).commands"
                   [state]="mark"
                 >
-                  <app-icon [name]="signIcons[source.line.sign ?? 'alert']" [size]="18" />
+                  <app-icon name="alert" [size]="18" />
                 </a>
               }
             </li>

@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
 
+import { WindowSize } from '../../core/navigation/window-size';
 import { Button } from './button';
 import { Icon } from './icon';
 
@@ -11,7 +12,12 @@ import { Icon } from './icon';
   selector: 'app-undo-button',
   imports: [Button, Icon],
   template: `
-    <button appButton="quiet" type="button" size="small" (click)="opened.emit()">
+    <button
+      [appButton]="windowSize.phone() ? 'quiet' : 'secondary'"
+      type="button"
+      size="small"
+      (click)="opened.emit()"
+    >
       <app-icon name="undo" [size]="18" />
       Undo…
     </button>
@@ -21,4 +27,6 @@ import { Icon } from './icon';
 })
 export class UndoButton {
   readonly opened = output<void>();
+
+  protected readonly windowSize = inject(WindowSize);
 }
