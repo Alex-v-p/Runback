@@ -1,5 +1,5 @@
 <a
-  class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:bg-surface-raised focus:p-2"
+  class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:bg-raised focus:p-2"
   href="#main"
   (click)="skipToContent($event)"
 >
@@ -7,12 +7,12 @@
 </a>
 
 <div class="flex min-h-screen flex-col">
-  <header class="flex items-center gap-3 border-b border-border bg-surface-raised px-4 py-3">
-    <h1 class="text-xl font-semibold">Runback</h1>
+  <header class="flex items-center gap-3 border-b border-line bg-side px-4 py-3">
+    <h1 class="text-section">Runback</h1>
 
     @if (demoMode()) {
       <span
-        class="rounded border border-border px-2 text-sm text-text-muted"
+        class="rounded-tick border border-line px-2 text-small text-muted"
         data-testid="demo-label"
       >
         Demo library
@@ -26,8 +26,8 @@
 
   <p
     role="status"
-    class="border-t border-border px-4 py-2 text-sm"
-    [class.text-text-muted]="!serverHasTrouble()"
+    class="border-t border-line px-4 py-2 text-small"
+    [class.text-muted]="!serverHasTrouble()"
     [class.text-danger]="serverHasTrouble()"
   >
     {{ statusText[reachability()] }}

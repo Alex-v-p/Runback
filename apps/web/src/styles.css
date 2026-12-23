@@ -1,13 +1,19 @@
 @import 'tailwindcss';
+@import './styles/fonts.css';
 @import './styles/theme.css';
 
 /* ---- Base ---- */
 
 @layer base {
   body {
-    background: var(--surface);
+    background: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+
+    /* Times and sizes line up, also in a fallback font. */
+    font-variant-numeric: tabular-nums;
   }
 
   a {
@@ -16,7 +22,17 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 3px solid var(--ring, var(--focus));
     outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      scroll-behavior: auto !important;
+      transition: none !important;
+    }
   }
 }

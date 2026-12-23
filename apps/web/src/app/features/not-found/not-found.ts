@@ -5,7 +5,7 @@ import { RouterLink } from '@angular/router';
   selector: 'app-not-found',
   imports: [RouterLink],
   template: `
-    <h2 class="text-xl font-semibold">Page not found</h2>
+    <h2 class="text-section">Page not found</h2>
 
     <p class="mt-2">
       <a routerLink="/">Go to the start page</a>

@@ -4,9 +4,9 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
 @Component({
   selector: 'app-home',
   template: `
-    <h2 class="text-xl font-semibold">Library</h2>
+    <h2 class="text-section">Library</h2>
 
-    <p class="mt-2 text-text-muted">There is nothing to show yet.</p>
+    <p class="mt-2 text-muted">There is nothing to show yet.</p>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
