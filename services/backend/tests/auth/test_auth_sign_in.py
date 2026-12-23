@@ -7,7 +7,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
-from runback.auth import limits
+from runback.auth import known_devices, limits
 from runback.auth.models import AuthSession
 from runback.core.config import get_settings
 from tests.auth.conftest import PASSWORD, SETUP_TOKEN, Clock
@@ -26,13 +26,14 @@ def test_the_cookies_are_private_and_new_on_every_sign_in(client: TestClient, ow
     first_token = client.cookies["runback_session"]
     try_sign_in(client, PASSWORD)
 
-    session_cookie, csrf_cookie = first.headers.get_list("set-cookie")
+    session_cookie, csrf_cookie, device_cookie = first.headers.get_list("set-cookie")
 
     assert client.cookies["runback_session"] != first_token
     assert {"httponly", "secure", "samesite=strict"} <= attributes(session_cookie)
     assert {"secure", "samesite=strict"} <= attributes(csrf_cookie)
+    assert {"httponly", "secure", "samesite=strict", "path=/api/auth"} <= attributes(device_cookie)
     assert "httponly" not in attributes(csrf_cookie)
-    assert "domain=" not in (session_cookie + csrf_cookie).lower()
+    assert "domain=" not in (session_cookie + csrf_cookie + device_cookie).lower()
     assert "max-age=" in session_cookie.lower()
 
 
@@ -153,6 +154,58 @@ def test_changing_the_address_does_not_escape_the_limit(client: TestClient, owne
 
     time.advance(minutes=5, seconds=1)
     assert try_sign_in(client, PASSWORD, address="192.0.2.1").status_code == 204
+
+
+def test_guessing_from_the_same_address_does_not_block_a_browser_that_signed_in_before(
+    client: TestClient, owner: None, sign_in: SignIn, time: Clock
+):
+    known = sign_in()
+    known.post("/api/auth/sign-out")
+
+    # Longer than every window, with each free try taken at once.
+    for _minute in range(30):
+        while try_sign_in(client, "wrong password").status_code == 401:
+            pass
+
+        time.advance(minutes=1)
+
+    assert try_sign_in(client, PASSWORD).status_code == 429
+    assert try_sign_in(known, PASSWORD).status_code == 204
+
+
+def test_a_known_browser_is_limited_too(client: TestClient, owner: None, sign_in: SignIn):
+    known = sign_in()
+
+    for _attempt in range(limits.CLIENT_LIMIT):
+        assert try_sign_in(known, "wrong password").status_code == 401
+
+    assert try_sign_in(known, PASSWORD).status_code == 429
+    # Its tries do not count for other browsers.
+    assert try_sign_in(client, PASSWORD).status_code == 204
+
+
+def test_a_made_up_device_cookie_gives_no_extra_tries(client: TestClient, owner: None):
+    codes = []
+
+    for number in range(limits.CLIENT_LIMIT + 1):
+        response = client.post(
+            "/api/auth/sign-in",
+            json={"password": "wrong password"},
+            headers={"Cookie": f"runback_device=made-up-{number}"},
+        )
+        codes.append(response.status_code)
+
+    assert codes == [401] * limits.CLIENT_LIMIT + [429]
+
+
+def test_a_browser_is_forgotten_a_year_after_its_last_sign_in(
+    client: TestClient, db: Session, owner: None, sign_in: SignIn, time: Clock
+):
+    token = sign_in().cookies["runback_device"]
+    assert known_devices.find(db, token) is not None
+
+    time.advance(days=365)
+    assert known_devices.find(db, token) is None
 
 
 def test_parallel_guesses_cannot_pass_the_limit(committed_database: Engine, client: TestClient):

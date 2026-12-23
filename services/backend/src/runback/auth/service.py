@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from runback.activity import service as activity
-from runback.auth import limits, passwords
+from runback.auth import known_devices, limits, passwords
 from runback.auth.models import OWNER_ID, AuthSession, Owner
 from runback.core import clock
 from runback.core.config import get_settings
@@ -48,6 +48,14 @@ class IssuedSession:
     session: AuthSession
     token: str = field(repr=False)
     csrf_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    """What a browser gets when its owner signs in."""
+
+    issued: IssuedSession
+    device_token: str = field(repr=False)
 
 
 # ---------------------------------------------------------------- sessions
@@ -148,11 +156,14 @@ def _mark_seen(db: Session, session: AuthSession) -> None:
     )
 
 
-def _sign_in_session(db: Session, client_label: str | None) -> IssuedSession:
+def _sign_in_browser(db: Session, client_label: str | None, device_token: str | None) -> SignedIn:
     settings = get_settings()
     days = min(settings.session_idle_days, settings.session_max_days)
 
-    return start_session(db, lifetime=timedelta(days=days), client_label=client_label)
+    return SignedIn(
+        issued=start_session(db, lifetime=timedelta(days=days), client_label=client_label),
+        device_token=known_devices.remember(db, device_token),
+    )
 
 
 def _end_all_sessions(db: Session) -> None:
@@ -183,7 +194,14 @@ def setup_problem() -> str | None:
     return None
 
 
-def set_up(*, setup_token: str, password: str, client_key: str, client_label: str | None) -> IssuedSession:
+def set_up(
+    *,
+    setup_token: str,
+    password: str,
+    client_key: str,
+    client_label: str | None,
+    device_token: str | None = None,
+) -> SignedIn:
     """Creates the owner and signs them in. Manages its own transactions, like `sign_in`."""
     with session_scope() as db:
         if is_set_up(db):
@@ -195,7 +213,7 @@ def set_up(*, setup_token: str, password: str, client_key: str, client_label: st
         raise Forbidden(problem, code="setup_unavailable")
 
     passwords.require_acceptable(password)
-    attempt_id = limits.begin_attempt(client_key)
+    attempt_id = limits.begin_attempt("setup", client_key)
     expected = get_settings().setup_token
 
     if expected is None or not _same_secret(setup_token, expected.get_secret_value()):
@@ -220,7 +238,7 @@ def set_up(*, setup_token: str, password: str, client_key: str, client_label: st
         limits.attempt_succeeded(db, attempt_id)
         _record(db, "auth.setup", "Set up Runback and chose a password.")
 
-        return _sign_in_session(db, client_label)
+        return _sign_in_browser(db, client_label, device_token)
 
 
 def _already_set_up() -> Conflict:
@@ -230,11 +248,18 @@ def _already_set_up() -> Conflict:
 # ---------------------------------------------------------------- sign-in
 
 
-def sign_in(*, password: str, client_key: str, client_label: str | None) -> IssuedSession:
-    attempt_id = limits.begin_attempt(client_key)
-
+def sign_in(
+    *, password: str, client_key: str, client_label: str | None, device_token: str | None = None
+) -> SignedIn:
     with session_scope() as db:
         password_hash = db.scalar(select(Owner.password_hash))
+        device_id = known_devices.find(db, device_token) if device_token else None
+
+    if device_id is None:
+        attempt_id = limits.begin_attempt("sign_in", client_key)
+    else:
+        # Its own budget: guessing from elsewhere, also behind the same address, cannot use it up.
+        attempt_id = limits.begin_attempt("known_device", str(device_id))
 
     # Without an account the answer is the same as for a wrong password.
     if password_hash is not None and passwords.password_matches(password_hash, password):
@@ -246,7 +271,7 @@ def sign_in(*, password: str, client_key: str, client_label: str | None) -> Issu
                 limits.attempt_succeeded(db, attempt_id)
                 _record(db, "auth.sign_in", "Signed in.")
 
-                return _sign_in_session(db, client_label)
+                return _sign_in_browser(db, client_label, device_token)
 
     _record_refusal("auth.sign_in", "A sign-in with a wrong password was refused.")
 
@@ -261,7 +286,7 @@ def change_password(db: Session, *, current_password: str, new_password: str, cl
     passwords.require_acceptable(new_password)
 
     # A stolen session must not allow unlimited guessing of the password.
-    attempt_id = limits.begin_attempt(client_key)
+    attempt_id = limits.begin_attempt("password_change", client_key)
     owner = db.get_one(Owner, OWNER_ID, with_for_update=True)
 
     if not passwords.password_matches(owner.password_hash, current_password):
@@ -294,11 +319,20 @@ def create_reset_code(db: Session) -> str:
     return "-".join(code[start : start + 4] for start in range(0, len(code), 4))
 
 
-def reset_password(*, code: str, new_password: str, client_key: str) -> None:
+def reset_password(
+    *,
+    code: str,
+    new_password: str,
+    client_key: str,
+    client_label: str | None,
+    device_token: str | None = None,
+) -> SignedIn:
+    """Ends every session and signs in the browser that sent the code, which needs no free try for it."""
     # First, so that a password that is too short does not use up the code.
     passwords.require_acceptable(new_password)
-    attempt_id = limits.begin_attempt(client_key)
 
+    # A right code works whatever the limits say, or somebody else's guessing could keep the owner out.
+    # That gives a guesser nothing: a code has 80 random bits and lives for minutes.
     with session_scope() as db:
         # Locked, so that one code cannot be used twice at the same moment.
         stored = db.get(AppSetting, RESET_CODE_KEY, with_for_update=True)
@@ -310,11 +344,12 @@ def reset_password(*, code: str, new_password: str, client_key: str) -> None:
             and datetime.fromisoformat(stored.value["expires_at"]) > clock.now()
         ):
             db.delete(stored)
-            limits.attempt_succeeded(db, attempt_id)
             _replace_password(db, db.get_one(Owner, OWNER_ID, with_for_update=True), new_password)
             _record(db, "auth.password_reset", "Reset the password and signed out all devices.")
 
-            return
+            return _sign_in_browser(db, client_label, device_token)
+
+    limits.begin_attempt("password_reset", client_key)
 
     _record_refusal("auth.password_reset", "A password reset with a wrong or old code was refused.")
 

@@ -102,7 +102,48 @@ def test_wrong_codes_are_limited_and_a_new_code_lifts_the_block(client: TestClie
         assert reset(client, "AAAA-AAAA-AAAA-AAAA").status_code == 400
 
     assert reset(client, "AAAA-AAAA-AAAA-AAAA").status_code == 429
-    assert reset(client, new_code()).status_code == 204
+
+    code = new_code()
+
+    assert reset(client, "AAAA-AAAA-AAAA-AAAA").status_code == 400
+    assert reset(client, code).status_code == 204
+
+
+@pytest.mark.parametrize("shared_address", [True, False])
+def test_a_right_code_lets_the_owner_in_while_somebody_else_keeps_guessing(
+    client: TestClient, owner: None, shared_address: bool
+):
+    code = new_code()
+
+    # After the code was made, so its clean start is used up again.
+    for number in range(limits.TOTAL_LIMIT + 1):
+        guesser = client if shared_address else TestClient(client.app, client=(f"198.51.100.{number}", 1))
+        last_guess = guesser.post("/api/auth/sign-in", json={"password": "wrong password"})
+        last_code = reset(guesser, "AAAA-AAAA-AAAA-AAAA")
+
+    assert (last_guess.status_code, last_code.status_code) == (429, 429)
+
+    browser = TestClient(client.app, base_url="https://runback.test")
+
+    assert reset(browser, code).status_code == 204
+    assert browser.get("/api/app-info").status_code == 200
+
+    # Also later, when the session has ended.
+    browser.headers["X-CSRF-Token"] = browser.cookies["runback_csrf"]
+    browser.post("/api/auth/sign-out")
+    assert browser.post("/api/auth/sign-in", json={"password": NEW_PASSWORD}).status_code == 204
+
+
+def test_guessing_the_password_does_not_block_a_change_by_the_owner(
+    client: TestClient, owner: None, sign_in: SignIn
+):
+    browser = sign_in()
+
+    for _attempt in range(limits.CLIENT_LIMIT + 1):
+        guess = client.post("/api/auth/sign-in", json={"password": "wrong password"})
+
+    assert guess.status_code == 429
+    assert change(browser, PASSWORD).status_code == 204
 
 
 def test_the_command_prints_a_code_that_is_not_stored_as_such(

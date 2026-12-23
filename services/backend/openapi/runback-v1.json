@@ -106,6 +106,26 @@
         "title": "Preferences",
         "type": "object"
       },
+      "PreferencesUpdate": {
+        "additionalProperties": false,
+        "description": "What a browser sends. Stricter than what is read back from storage: a request that leaves a\nsetting out or misspells it is refused instead of resetting that setting.",
+        "properties": {
+          "theme": {
+            "enum": [
+              "dark",
+              "light",
+              "system"
+            ],
+            "title": "Theme",
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme"
+        ],
+        "title": "PreferencesUpdate",
+        "type": "object"
+      },
       "Problem": {
         "description": "What every failed request returns. `code` is stable; `detail` is written for the owner.",
         "properties": {
@@ -675,7 +695,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Preferences"
+                "$ref": "#/components/schemas/PreferencesUpdate"
               }
             }
           },

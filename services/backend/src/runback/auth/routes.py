@@ -6,8 +6,8 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
 from runback.api.security import CSRF_COOKIE, SESSION_COOKIE, CurrentSession
-from runback.auth import passwords, preferences, service
-from runback.auth.preferences import Preferences
+from runback.auth import known_devices, passwords, preferences, service
+from runback.auth.preferences import Preferences, PreferencesUpdate
 from runback.core.config import get_settings
 from runback.core.db import DbSession
 
@@ -15,6 +15,10 @@ router = APIRouter(tags=["auth"])
 
 # Reachable without a session: setup status, setup, sign-in and password reset.
 public_router = APIRouter(tags=["auth"])
+
+# Outlives the session and signing out: it only tells that the owner signed in here before.
+DEVICE_COOKIE = "runback_device"
+DEVICE_COOKIE_PATH = "/api/auth"
 
 # These requests need no CSRF token: they are only accepted as JSON, which another site cannot send,
 # and each one needs a secret that site does not have.
@@ -75,30 +79,40 @@ def get_auth_status(db: DbSession) -> AuthStatus:
 
 @public_router.post("/auth/setup", status_code=204)
 def set_up_account(body: SetupRequest, request: Request, response: Response) -> None:
-    issued = service.set_up(
+    signed_in = service.set_up(
         setup_token=body.setup_token,
         password=body.password,
         client_key=_client_key(request),
         client_label=_client_label(request),
+        device_token=request.cookies.get(DEVICE_COOKIE),
     )
 
-    _set_cookies(response, issued)
+    _set_cookies(response, signed_in)
 
 
 @public_router.post("/auth/sign-in", status_code=204)
 def sign_in(body: SignInRequest, request: Request, response: Response) -> None:
-    issued = service.sign_in(
+    signed_in = service.sign_in(
         password=body.password,
         client_key=_client_key(request),
         client_label=_client_label(request),
+        device_token=request.cookies.get(DEVICE_COOKIE),
     )
 
-    _set_cookies(response, issued)
+    _set_cookies(response, signed_in)
 
 
 @public_router.post("/auth/reset-password", status_code=204)
-def reset_password(body: ResetRequest, request: Request) -> None:
-    service.reset_password(code=body.code, new_password=body.new_password, client_key=_client_key(request))
+def reset_password(body: ResetRequest, request: Request, response: Response) -> None:
+    signed_in = service.reset_password(
+        code=body.code,
+        new_password=body.new_password,
+        client_key=_client_key(request),
+        client_label=_client_label(request),
+        device_token=request.cookies.get(DEVICE_COOKIE),
+    )
+
+    _set_cookies(response, signed_in)
 
 
 @router.post("/auth/sign-out", status_code=204)
@@ -146,7 +160,7 @@ def get_preferences(db: DbSession) -> Preferences:
 
 
 @router.put("/preferences")
-def save_preferences(body: Preferences, db: DbSession) -> Preferences:
+def save_preferences(body: PreferencesUpdate, db: DbSession) -> Preferences:
     return preferences.save_preferences(db, body)
 
 
@@ -175,10 +189,11 @@ def _client_label(request: Request) -> str:
     return browser if system is None else f"{browser} on {system}"
 
 
-def _set_cookies(response: Response, issued: service.IssuedSession) -> None:
+def _set_cookies(response: Response, signed_in: service.SignedIn) -> None:
     # The server decides when a session really ends; the cookie only has to outlive it.
     max_age = int(timedelta(days=get_settings().session_max_days).total_seconds())
     secure = get_settings().cookie_secure
+    issued = signed_in.issued
 
     # No Domain: a cookie then belongs to one host name, so local stacks do not share sign-ins.
     response.set_cookie(
@@ -186,6 +201,15 @@ def _set_cookies(response: Response, issued: service.IssuedSession) -> None:
     )
     # Readable by the web app, which repeats it in a header.
     response.set_cookie(CSRF_COOKIE, issued.csrf_token, max_age=max_age, secure=secure, samesite="strict")
+    response.set_cookie(
+        DEVICE_COOKIE,
+        signed_in.device_token,
+        max_age=int(known_devices.LIFETIME.total_seconds()),
+        path=DEVICE_COOKIE_PATH,
+        secure=secure,
+        httponly=True,
+        samesite="strict",
+    )
 
 
 def _clear_cookies(response: Response) -> None:

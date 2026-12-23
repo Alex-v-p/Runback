@@ -21,13 +21,23 @@ class Preferences(BaseModel):
     theme: Theme = "system"
 
 
+class PreferencesUpdate(BaseModel):
+    """What a browser sends. Stricter than what is read back from storage: a request that leaves a
+    setting out or misspells it is refused instead of resetting that setting."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: Theme
+
+
 def get_preferences(db: Session) -> Preferences:
     stored = db.get(AppSetting, PREFERENCES_KEY)
 
     return Preferences() if stored is None else Preferences.model_validate(stored.value)
 
 
-def save_preferences(db: Session, preferences: Preferences) -> Preferences:
+def save_preferences(db: Session, update: PreferencesUpdate) -> Preferences:
+    preferences = Preferences(theme=update.theme)
     value = preferences.model_dump(mode="json")
 
     db.execute(

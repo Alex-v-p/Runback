@@ -2,6 +2,11 @@
 
 Every try is stored as failed, in its own transaction, before the secret is checked: parallel tries
 cannot slip past the count, and a refused request does not roll the count back.
+
+Each purpose has its own budget, so guessing at one never blocks another. Within a budget the limits
+hold for as long as the guessing goes on, so somebody else can use up the tries for signing in from an
+unknown browser. The owner still gets in from a browser that signed in before (`known_devices`) and
+with a reset code, which is checked before its budget (`service.reset_password`).
 """
 
 import math
@@ -12,7 +17,7 @@ from sqlalchemy import ColumnElement, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from runback.activity import service as activity
-from runback.auth.models import LoginAttempt
+from runback.auth.models import AttemptPurpose, LoginAttempt
 from runback.core import clock
 from runback.core.db import session_scope
 from runback.core.errors import AppError
@@ -21,8 +26,7 @@ WINDOW = timedelta(minutes=15)
 # Failures from one address since its last success.
 CLIENT_LIMIT = 5
 
-# Failures from all addresses together: an address can be faked, or shared behind a proxy. The window
-# is short so that someone else's guessing cannot keep the owner out for long.
+# Failures from all addresses together, because one guesser can use many addresses.
 TOTAL_WINDOW = timedelta(minutes=5)
 TOTAL_LIMIT = 20
 
@@ -33,7 +37,7 @@ class TooManyAttempts(AppError):
     title = "Too many tries"
 
 
-def begin_attempt(client_key: str) -> UUID:
+def begin_attempt(purpose: AttemptPurpose, client_key: str) -> UUID:
     """Counts one try, or raises `TooManyAttempts`. Call `attempt_succeeded` when the secret was right."""
     with session_scope() as db:
         # Held until the commit, so two requests cannot both take the last free try.
@@ -42,10 +46,10 @@ def begin_attempt(client_key: str) -> UUID:
         now = clock.now()
         db.execute(delete(LoginAttempt).where(LoginAttempt.attempted_at <= now - WINDOW))
 
-        wait = _waiting_time(db, client_key, now)
+        wait = _waiting_time(db, purpose, client_key, now)
 
         if wait is None:
-            attempt = LoginAttempt(client_key=client_key, attempted_at=now, succeeded=False)
+            attempt = LoginAttempt(purpose=purpose, client_key=client_key, attempted_at=now, succeeded=False)
             db.add(attempt)
             db.flush()
 
@@ -70,20 +74,21 @@ def clear_attempts(db: Session) -> None:
     db.execute(delete(LoginAttempt))
 
 
-def _waiting_time(db: Session, client_key: str, now: datetime) -> timedelta | None:
+def _waiting_time(db: Session, purpose: AttemptPurpose, client_key: str, now: datetime) -> timedelta | None:
+    same_purpose = LoginAttempt.purpose == purpose
     last_success = db.scalar(
         select(func.max(LoginAttempt.attempted_at)).where(
-            LoginAttempt.client_key == client_key, LoginAttempt.succeeded
+            same_purpose, LoginAttempt.client_key == client_key, LoginAttempt.succeeded
         )
     )
-    own_failures = [LoginAttempt.client_key == client_key]
+    own_failures = [same_purpose, LoginAttempt.client_key == client_key]
 
     if last_success is not None:
         own_failures.append(LoginAttempt.attempted_at > last_success)
 
     waits = [
         _wait_for(db, now, CLIENT_LIMIT, WINDOW, *own_failures),
-        _wait_for(db, now, TOTAL_LIMIT, TOTAL_WINDOW),
+        _wait_for(db, now, TOTAL_LIMIT, TOTAL_WINDOW, same_purpose),
     ]
 
     return max((wait for wait in waits if wait is not None), default=None)

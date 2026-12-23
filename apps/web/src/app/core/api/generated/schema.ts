@@ -243,6 +243,18 @@ export interface components {
       theme: 'dark' | 'light' | 'system';
     };
     /**
+     * PreferencesUpdate
+     * @description What a browser sends. Stricter than what is read back from storage: a request that leaves a
+     *     setting out or misspells it is refused instead of resetting that setting.
+     */
+    PreferencesUpdate: {
+      /**
+       * Theme
+       * @enum {string}
+       */
+      theme: 'dark' | 'light' | 'system';
+    };
+    /**
      * Problem
      * @description What every failed request returns. `code` is stable; `detail` is written for the owner.
      */
@@ -657,7 +669,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['Preferences'];
+        'application/json': components['schemas']['PreferencesUpdate'];
       };
     };
     responses: {
