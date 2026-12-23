@@ -1,12 +1,14 @@
-"""Running the external readers (Poppler, Tesseract) with time, memory and output limits.
+"""Running the readers of unknown files (Poppler, Tesseract, our picture reader) with limits.
 
-They parse files nobody vetted, so each run is a process of its own that the limits can end.
+They parse files nobody vetted, so each run is a process of its own that the limits on time, memory
+and output can end.
 """
 
 import subprocess
 from pathlib import Path
 
-MEMORY_LIMIT_BYTES = 1536 * 1024 * 1024
+# Two of these run at once by default (RUNBACK_WORKER_CPU), in a worker that may use 2 GB in all.
+MEMORY_LIMIT_BYTES = 800 * 1024 * 1024
 OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
 
 
@@ -19,6 +21,10 @@ class ToolFailed(Exception):
         self.message = message
 
 
+class ToolStopped(Exception):
+    """A limit or a crash ended the tool. That says nothing about whether the file is damaged."""
+
+
 class ToolTimedOut(Exception):
     pass
 
@@ -27,8 +33,14 @@ class ToolMissing(Exception):
     pass
 
 
-def run_limited(arguments: list[str], *, workdir: Path, timeout_seconds: int) -> str:
-    """Runs a command and returns what it printed. Files it writes belong in `workdir`."""
+def run_limited(
+    arguments: list[str], *, workdir: Path, timeout_seconds: int, accept_warnings: bool = True
+) -> str:
+    """Runs a command and returns what it printed. Files it writes belong in `workdir`.
+
+    Poppler reports success after skipping what it could not read, and only prints a warning.
+    Without `accept_warnings` that counts as a failure.
+    """
     output_file = workdir / "tool-output.txt"
     error_file = workdir / "tool-errors.txt"
     command = [
@@ -63,7 +75,13 @@ def run_limited(arguments: list[str], *, workdir: Path, timeout_seconds: int) ->
     if result.returncode == 127:
         raise ToolMissing(arguments[0])
 
-    if result.returncode != 0:
-        raise ToolFailed(error_file.read_bytes()[:4000].decode("utf-8", "replace"))
+    message = error_file.read_bytes()[:4000].decode("utf-8", "replace")
+
+    # Poppler ends in the normal way when it cannot get memory, but says so.
+    if result.returncode < 0 or (result.returncode != 0 and "Out of memory" in message):
+        raise ToolStopped
+
+    if result.returncode != 0 or (message and not accept_warnings):
+        raise ToolFailed(message)
 
     return output_file.read_bytes().decode("utf-8", "replace")

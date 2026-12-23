@@ -18,6 +18,8 @@ DocumentState = Literal["ok", "locked", "damaged", "unparsed"]
 TextSource = Literal["embedded", "ocr"]
 # "pending": not recognised yet. "nothing": looked, found no text.
 RecognitionState = Literal["pending", "found", "nothing", "failed"]
+ReadableKind = Literal["image", "pdf"]
+ReadingState = Literal["running", "failed"]
 
 
 class ImageInfo(Base):
@@ -46,6 +48,9 @@ class DocumentInfo(Base):
     state: Mapped[DocumentState] = mapped_column(Text)
     title: Mapped[str | None] = mapped_column(Text)
     page_count: Mapped[int | None]
+    # Long documents are read up to a limit: the last page that may go to text recognition. A later
+    # page without embedded text was left out.
+    recognition_read_to: Mapped[int | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
     extracted_at: Mapped[datetime] = mapped_column(default=clock.now)
@@ -69,7 +74,8 @@ class DocumentPage(Base):
 
     __table_args__ = (
         one_of("text_source", TextSource),
-        UniqueConstraint("content_id", "page_number"),
+        # A page can have both texts. Neither replaces the other.
+        UniqueConstraint("content_id", "page_number", "text_source"),
         Index("ix_document_page_search", "search", postgresql_using="gin"),
     )
 
@@ -86,8 +92,29 @@ class TextRecognition(Base):
     page_number: Mapped[int] = mapped_column(primary_key=True)
     state: Mapped[RecognitionState] = mapped_column(Text, default="pending")
     languages: Mapped[str] = mapped_column(Text)
+    # Set while a worker is busy with it, so that work that was cut off can be found.
+    started_at: Mapped[datetime | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now)
 
     __table_args__ = (one_of("state", RecognitionState),)
+
+
+class DocumentReading(Base):
+    """Reading that is busy, or that ended without a result, for instance because the source is offline.
+
+    What a readable file turned out to be is in `ImageInfo` or `DocumentInfo`; then this row is gone.
+    """
+
+    __tablename__ = "document_reading"
+
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), primary_key=True)
+    # Files with the same bytes can have names of different kinds.
+    kind: Mapped[ReadableKind] = mapped_column(Text, primary_key=True)
+    state: Mapped[ReadingState] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+    __table_args__ = (one_of("kind", ReadableKind), one_of("state", ReadingState))

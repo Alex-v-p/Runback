@@ -1,6 +1,8 @@
 """What the two jobs do. Both give the same end result when they are repeated."""
 
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
 from uuid import UUID
 
 from PIL import Image
@@ -13,59 +15,72 @@ from runback.core.db import Json
 from runback.core.ids import new_id
 from runback.documents import pdfs, pictures, recognition, store
 from runback.documents.detect import HEADER_BYTES, detect_type
-from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo, TextRecognition
-from runback.documents.tools import ToolFailed, ToolMissing, ToolTimedOut
+from runback.documents.local_copy import copy_to_scratch, open_for_job, require_unchanged
+from runback.documents.models import (
+    DocumentInfo,
+    DocumentPage,
+    DocumentReading,
+    ImageInfo,
+    TextRecognition,
+    TextSource,
+)
+from runback.documents.picture_process import read_picture
+from runback.documents.tools import ToolFailed, ToolMissing, ToolStopped, ToolTimedOut
 from runback.documents.work import ReadPayload, RecognisePayload, queue_recognition
-from runback.jobs.contracts import JobContext, JobError, PermanentJobError, RetryableJobError
-from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
-from runback.sources.service import REASON_BY_FILE_ERROR, open_content
+from runback.jobs.contracts import (
+    JobCancelled,
+    JobContext,
+    JobError,
+    JobInterrupted,
+    JobPaused,
+    LeaseLost,
+    PermanentJobError,
+    RetryableJobError,
+)
+from runback.sources.contracts import ContentHandle
 
+# Pages beyond it get no picture and are not sent to recognition.
 MAX_RENDERED_PAGES = 500
 # Longest side in pixels of a stored page picture, and of the sharper one made for recognition.
 PAGE_PICTURE_SIDE = 1600
 RECOGNITION_SIDE = 2400
 
-# These can pass by themselves; the other reasons need the owner or a scan first.
-TEMPORARY_REASONS = ("offline", "unreadable")
+READER_ERRORS = (ToolFailed, ToolStopped, ToolTimedOut)
+STOPPED_BY_REQUEST = (JobCancelled, JobPaused, JobInterrupted)
 
-UNAVAILABLE_DETAILS = {
-    "offline": "The folder with this file is offline.",
-    "denied": "The app is not allowed to read this file.",
-    "unreadable": "The file could not be read.",
-    "changed": "This file changed. It is read again after the next scan.",
-    "missing": "This file is not there any more.",
-    "unknown": "No location of this file is known.",
-}
+# A busy computer can cause these too, so they never replace a result that was good.
+MAY_PASS_CODES = ("stopped", "too_slow", "text_failed")
+
+UNEXPECTED_CODE = "unexpected_error"
+UNEXPECTED_DETAIL = "Something unexpected went wrong while reading this file."
 
 
 def read_file(context: JobContext, payload: ReadPayload) -> Json:
-    if payload.kind == "image":
-        return _read_image(context, payload)
+    with _recorded_reading(context, payload):
+        if payload.kind == "image":
+            return _read_image(context, payload)
 
-    return _read_pdf(context, payload)
+        return _read_pdf(context, payload)
 
 
 def recognise(context: JobContext, payload: RecognisePayload) -> Json:
-    handle = _open(context, payload.content_id)
+    if not _start_recognition(context, payload):
+        return {"state": "already done"}
 
     try:
-        if payload.kind == "image":
-            text = recognition.recognise_text(handle.local_path(), workdir=context.scratch_dir)
-        else:
-            picture = pdfs.render_page(
-                handle.local_path(),
-                payload.page_number,
-                longest_side=RECOGNITION_SIDE,
-                workdir=context.scratch_dir,
-            )
-            text = recognition.recognise_text(picture, workdir=context.scratch_dir)
-    except ToolMissing as error:
-        _fail_recognition(context, payload, "not_installed", "Text recognition is not installed.")
-        raise PermanentJobError("not_installed", "Text recognition is not installed.") from error
-    except (ToolFailed, ToolTimedOut, pictures.BrokenImage, OSError) as error:
-        detail = "The text in this picture could not be recognised."
-        _fail_recognition(context, payload, "recognition_failed", detail)
-        raise PermanentJobError("recognition_failed", detail) from error
+        text = _recognise_page(context, payload)
+    except LeaseLost:
+        raise
+    except STOPPED_BY_REQUEST:
+        with context.db() as db:
+            _set_recognition(db, payload.content_id, payload.page_number, "pending")
+        raise
+    except JobError as error:
+        _fail_recognition(context, payload, error.code, error.detail)
+        raise
+    except Exception:
+        _fail_recognition(context, payload, UNEXPECTED_CODE, UNEXPECTED_DETAIL)
+        raise
 
     with context.db() as db:
         _store_recognised_text(db, payload, text)
@@ -73,28 +88,59 @@ def recognise(context: JobContext, payload: RecognisePayload) -> Json:
     return {"state": "found" if text else "nothing"}
 
 
+def _recognise_page(context: JobContext, payload: RecognisePayload) -> str:
+    handle = open_for_job(context, payload.content_id)
+
+    try:
+        if payload.kind == "image":
+            picture = copy_to_scratch(context, handle)
+        else:
+            picture = _draw_page_for_recognition(context, handle, payload.page_number)
+
+        return recognition.recognise_text(picture, workdir=context.scratch_dir)
+    except ToolMissing as error:
+        raise PermanentJobError("not_installed", "Text recognition is not installed.") from error
+    except (*READER_ERRORS, pictures.BrokenImage) as error:
+        detail = "The text in this picture could not be recognised."
+        raise PermanentJobError("recognition_failed", detail) from error
+
+
+def _draw_page_for_recognition(context: JobContext, handle: ContentHandle, page_number: int) -> Path:
+    # Straight from the source first: copying a large scan once per page would flood the network.
+    with suppress(*READER_ERRORS):
+        picture = pdfs.render_page(
+            handle.local_path(),
+            page_number,
+            longest_side=RECOGNITION_SIDE,
+            workdir=context.scratch_dir,
+            accept_warnings=False,
+        )
+        require_unchanged(handle)
+
+        return picture
+
+    # Any complaint may come from the connection. A complete copy tells the two apart.
+    return pdfs.render_page(
+        copy_to_scratch(context, handle),
+        page_number,
+        longest_side=RECOGNITION_SIDE,
+        workdir=context.scratch_dir,
+    )
+
+
 # ---------------------------------------------------------------- images
 
 
 def _read_image(context: JobContext, payload: ReadPayload) -> Json:
-    handle = _open(context, payload.content_id)
+    handle = open_for_job(context, payload.content_id)
     facts = None
     failure = None
 
     try:
-        if handle.facts.size_bytes == 0:
-            raise pictures.BrokenImage("empty", "This file is empty.")
-
-        if handle.facts.size_bytes > pictures.MAX_FILE_BYTES:
-            raise pictures.BrokenImage("too_large", "This picture is too large to open safely.")
-
-        with handle.open() as file:
-            if detect_type(file.read(HEADER_BYTES)) in (None, "pdf"):
-                detail = "This file is not a picture, whatever its name says."
-                raise pictures.BrokenImage("not_an_image", detail)
-
-            file.seek(0)
-            facts, upright = pictures.open_upright(file, max_side=pictures.THUMBNAIL_SIZE)
+        _check_picture_size(handle)
+        copy = copy_to_scratch(context, handle)
+        _check_picture_type(copy)
+        facts, small_copy = read_picture(copy, max_side=pictures.THUMBNAIL_SIZE, workdir=context.scratch_dir)
     except pictures.BrokenImage as error:
         failure = error
 
@@ -111,16 +157,19 @@ def _read_image(context: JobContext, payload: ReadPayload) -> Json:
     }
 
     with context.db() as db:
+        if failure:
+            _keep_good_result(db.get(ImageInfo, payload.content_id), failure)
+
         if facts:
-            thumbnail = pictures.flatten(upright)
-            thumbnail.thumbnail((pictures.THUMBNAIL_SIZE, pictures.THUMBNAIL_SIZE))
-            store.save_picture(db, payload.content_id, "thumbnail", store.THUMBNAIL_KEY, thumbnail)
+            with Image.open(small_copy, formats=("PNG",)) as thumbnail:
+                store.save_picture(db, payload.content_id, "thumbnail", store.THUMBNAIL_KEY, thumbnail)
 
         db.execute(
             insert(ImageInfo)
             .values(content_id=payload.content_id, **values)
             .on_conflict_do_update(index_elements=[ImageInfo.content_id], set_=values)
         )
+        _forget_reading(db, payload)
 
         if facts:
             _request_recognition(db, payload, [1], handle)
@@ -128,11 +177,28 @@ def _read_image(context: JobContext, payload: ReadPayload) -> Json:
     return {"state": values["state"]}
 
 
+def _check_picture_size(handle: ContentHandle) -> None:
+    if handle.facts.size_bytes == 0:
+        raise pictures.BrokenImage("empty", "This file is empty.")
+
+    if handle.facts.size_bytes > pictures.MAX_FILE_BYTES:
+        raise pictures.BrokenImage("too_large", "This picture is too large to open safely.")
+
+
+def _check_picture_type(copy: Path) -> None:
+    with copy.open("rb") as file:
+        detected = detect_type(file.read(HEADER_BYTES))
+
+    if detected in (None, "pdf"):
+        raise pictures.BrokenImage("not_an_image", "This file is not a picture, whatever its name says.")
+
+
 # ---------------------------------------------------------------- PDFs
 
 
 def _read_pdf(context: JobContext, payload: ReadPayload) -> Json:
-    handle = _open(context, payload.content_id)
+    handle = open_for_job(context, payload.content_id)
+    copy = None
     facts = None
     texts: dict[int, str] = {}
     failure = None
@@ -140,9 +206,11 @@ def _read_pdf(context: JobContext, payload: ReadPayload) -> Json:
     context.progress(0, unit="pages", stage="reading")
 
     try:
-        _check_pdf_file(handle)
-        facts = pdfs.read_facts(handle.local_path(), context.scratch_dir)
-        texts = pdfs.read_page_texts(handle.local_path(), facts.page_count, context.scratch_dir)
+        _check_pdf_size(handle)
+        copy = copy_to_scratch(context, handle)
+        _check_pdf_type(copy)
+        facts = pdfs.read_facts(copy, context.scratch_dir)
+        texts = pdfs.read_page_texts(copy, facts.page_count, context.scratch_dir)
     except pdfs.UnreadablePdf as error:
         failure = error
     except ToolMissing as error:
@@ -152,6 +220,7 @@ def _read_pdf(context: JobContext, payload: ReadPayload) -> Json:
         "state": failure.state if failure else "ok",
         "title": facts.title if facts else None,
         "page_count": facts.page_count if facts else None,
+        "recognition_read_to": min(facts.page_count, MAX_RENDERED_PAGES) if facts and not failure else None,
         "error_code": failure.code if failure else None,
         "error_detail": failure.detail if failure else None,
         "extracted_at": clock.now(),
@@ -159,6 +228,9 @@ def _read_pdf(context: JobContext, payload: ReadPayload) -> Json:
 
     # One transaction: a half-read PDF is never presented as complete.
     with context.db() as db:
+        if failure:
+            _keep_good_result(db.get(DocumentInfo, payload.content_id), failure)
+
         db.execute(
             insert(DocumentInfo)
             .values(content_id=payload.content_id, **values)
@@ -173,34 +245,37 @@ def _read_pdf(context: JobContext, payload: ReadPayload) -> Json:
         for page_number, text in texts.items():
             _store_page(db, payload.content_id, page_number, text, "embedded")
 
+        _forget_reading(db, payload)
+
         if facts and not failure:
-            # Pages beyond the rendering limit are not recognised either.
             last_page = min(facts.page_count, MAX_RENDERED_PAGES)
             silent_pages = [number for number in range(1, last_page + 1) if number not in texts]
             _request_recognition(db, payload, silent_pages, handle)
 
-    if facts:
-        _render_pages(context, payload.content_id, handle, facts.page_count)
+    if copy and facts:
+        _render_pages(context, payload.content_id, copy, facts.page_count)
 
     return {"state": values["state"], "pages": values["page_count"]}
 
 
-def _check_pdf_file(handle: ContentHandle) -> None:
+def _check_pdf_size(handle: ContentHandle) -> None:
     if handle.facts.size_bytes == 0:
         raise pdfs.UnreadablePdf("damaged", "empty", "This file is empty.")
 
     if handle.facts.size_bytes > pdfs.MAX_FILE_BYTES:
         raise pdfs.UnreadablePdf("unparsed", "too_large", "This PDF is too large to read.")
 
-    with handle.open() as file:
-        header = file.read(1024)
+
+def _check_pdf_type(copy: Path) -> None:
+    with copy.open("rb") as file:
+        header = file.read(HEADER_BYTES)
 
     # By content: a web page named .pdf is not handed to the reader.
     if b"%PDF-" not in header:
         raise pdfs.UnreadablePdf("damaged", "not_a_pdf", "This file is not a PDF, whatever its name says.")
 
 
-def _render_pages(context: JobContext, content_id: UUID, handle: ContentHandle, page_count: int) -> None:
+def _render_pages(context: JobContext, content_id: UUID, copy: Path, page_count: int) -> None:
     last_page = min(page_count, MAX_RENDERED_PAGES)
 
     for page_number in range(1, last_page + 1):
@@ -212,9 +287,9 @@ def _render_pages(context: JobContext, content_id: UUID, handle: ContentHandle, 
 
         image = None
 
-        with suppress(ToolFailed, ToolTimedOut, OSError):
+        with suppress(*READER_ERRORS):
             rendered = pdfs.render_page(
-                handle.local_path(),
+                copy,
                 page_number,
                 longest_side=PAGE_PICTURE_SIDE,
                 workdir=context.scratch_dir,
@@ -241,25 +316,64 @@ def _render_pages(context: JobContext, content_id: UUID, handle: ContentHandle, 
 # ---------------------------------------------------------------- shared
 
 
-def _open(context: JobContext, content_id: UUID) -> ContentHandle:
+@contextmanager
+def _recorded_reading(context: JobContext, payload: ReadPayload) -> Iterator[None]:
+    """Keeps in the database why a file has no result, apart from what a readable file turned out to be."""
+    _record_reading(context, payload, "running")
+
     try:
+        yield
+    except LeaseLost:
+        raise
+    except STOPPED_BY_REQUEST:
         with context.db() as db:
-            handle = open_content(db, content_id)
-
-        # A file can pass the checks and still refuse to open. That is not damage.
-        handle.open().close()
-    except ContentUnavailable as error:
-        raise _unavailable(error.reason) from error
-    except FileSourceError as error:
-        raise _unavailable(REASON_BY_FILE_ERROR[error.code]) from error
-
-    return handle
+            _forget_reading(db, payload)
+        raise
+    except JobError as error:
+        _record_reading(context, payload, "failed", error.code, error.detail)
+        raise
+    except Exception:
+        _record_reading(context, payload, "failed", UNEXPECTED_CODE, UNEXPECTED_DETAIL)
+        raise
 
 
-def _unavailable(reason: str) -> JobError:
-    kind = RetryableJobError if reason in TEMPORARY_REASONS else PermanentJobError
+def _record_reading(
+    context: JobContext,
+    payload: ReadPayload,
+    state: str,
+    error_code: str | None = None,
+    error_detail: str | None = None,
+) -> None:
+    values: Json = {
+        "state": state,
+        "error_code": error_code,
+        "error_detail": error_detail,
+        "updated_at": clock.now(),
+    }
 
-    return kind(f"file_{reason}", UNAVAILABLE_DETAILS[reason])
+    with context.db() as db:
+        db.execute(
+            insert(DocumentReading)
+            .values(content_id=payload.content_id, kind=payload.kind, **values)
+            .on_conflict_do_update(
+                index_elements=[DocumentReading.content_id, DocumentReading.kind], set_=values
+            )
+        )
+
+
+def _forget_reading(db: Session, payload: ReadPayload) -> None:
+    db.execute(
+        delete(DocumentReading).where(
+            DocumentReading.content_id == payload.content_id, DocumentReading.kind == payload.kind
+        )
+    )
+
+
+def _keep_good_result(
+    known: ImageInfo | DocumentInfo | None, failure: pictures.BrokenImage | pdfs.UnreadablePdf
+) -> None:
+    if known is not None and known.state == "ok" and failure.code in MAY_PASS_CODES:
+        raise RetryableJobError(failure.code, failure.detail)
 
 
 def _request_recognition(
@@ -303,19 +417,29 @@ def _store_recognised_text(db: Session, payload: RecognisePayload, text: str) ->
     _set_recognition(db, payload.content_id, payload.page_number, "found" if text else "nothing")
 
 
-def _store_page(db: Session, content_id: UUID, page_number: int, text: str, text_source: str) -> None:
+def _store_page(db: Session, content_id: UUID, page_number: int, text: str, text_source: TextSource) -> None:
     statement = insert(DocumentPage).values(
         id=new_id(), content_id=content_id, page_number=page_number, text=text, text_source=text_source
     )
-    # Recognised text never replaces embedded text; the other way round it may.
-    replaceable = DocumentPage.text_source == "ocr"
     db.execute(
         statement.on_conflict_do_update(
-            index_elements=[DocumentPage.content_id, DocumentPage.page_number],
-            set_={"text": text, "text_source": text_source},
-            where=replaceable,
+            index_elements=[DocumentPage.content_id, DocumentPage.page_number, DocumentPage.text_source],
+            set_={"text": text},
         )
     )
+
+
+def _start_recognition(context: JobContext, payload: RecognisePayload) -> bool:
+    """False when there is a result already, which a repeated job must not put at risk."""
+    with context.db() as db:
+        known = db.get(TextRecognition, (payload.content_id, payload.page_number))
+
+        if known is not None and known.state in ("found", "nothing"):
+            return False
+
+        _set_recognition(db, payload.content_id, payload.page_number, "pending", started=True)
+
+    return True
 
 
 def _fail_recognition(context: JobContext, payload: RecognisePayload, code: str, detail: str) -> None:
@@ -330,13 +454,17 @@ def _set_recognition(
     state: str,
     error_code: str | None = None,
     error_detail: str | None = None,
+    *,
+    started: bool = False,
 ) -> None:
+    now = clock.now()
     values: Json = {
         "state": state,
+        "started_at": now if started else None,
         "languages": recognition.get_recognition_settings().languages,
         "error_code": error_code,
         "error_detail": error_detail,
-        "updated_at": clock.now(),
+        "updated_at": now,
     }
     db.execute(
         insert(TextRecognition)

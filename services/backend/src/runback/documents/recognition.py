@@ -6,7 +6,8 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from runback.documents.pictures import BrokenImage, flatten, open_upright
+from runback.documents.picture_process import read_picture
+from runback.documents.pictures import BrokenImage
 from runback.documents.tools import run_limited
 
 TIMEOUT_SECONDS = 180
@@ -32,15 +33,7 @@ def recognise_text(image_path: Path, *, workdir: Path) -> str:
     Raises `BrokenImage`, or one of the errors of `documents.tools`. Never writes beside the image:
     Tesseract gets a cleaned copy in `workdir`, so it never parses the original file itself.
     """
-    with image_path.open("rb") as file:
-        _facts, upright = open_upright(file)
-
-    prepared = flatten(upright).convert("L")
-    prepared.thumbnail((LONGEST_SIDE, LONGEST_SIDE))
-
-    copy = workdir / "recognise.png"
-    prepared.save(copy)
-
+    _facts, copy = read_picture(image_path, max_side=LONGEST_SIDE, workdir=workdir)
     output = run_limited(
         ["tesseract", str(copy), "stdout", "-l", get_recognition_settings().languages],
         workdir=workdir,

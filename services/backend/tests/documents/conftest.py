@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.core.names import name_key, natural_sort_key
@@ -17,7 +18,7 @@ from tests.conftest import FIXTURES
 
 FIELD_NOTES = FIXTURES / "mixed-smb/shares/Recordings/2025/Terraria/Run B/Notes/Field notes.pdf"
 
-MEDIA_KINDS = {".png": "image", ".jpg": "image", ".pdf": "pdf"}
+MEDIA_KINDS = {".png": "image", ".jpg": "image", ".tif": "image", ".pdf": "pdf"}
 
 
 @dataclass
@@ -38,14 +39,7 @@ class Share:
 
         facts = LocalFileSource(self.root).stat(name)
         media_kind = MEDIA_KINDS.get(path.suffix, "other")
-        content = Content(
-            media_kind=media_kind,
-            size_bytes=facts.size_bytes,
-            fingerprint=sha256(path.read_bytes()).hexdigest() + name,
-            fingerprint_kind="full",
-        )
-        self.db.add(content)
-        self.db.flush()
+        content = self._content(path, media_kind)
 
         entry = Entry(
             source_id=self.source.id,
@@ -72,6 +66,23 @@ class Share:
         self.db.commit()
 
         return entry
+
+    def _content(self, path: Path, media_kind: str) -> Content:
+        """Like the scanner: files with the same bytes share one content, whatever their names."""
+        fingerprint = sha256(path.read_bytes()).hexdigest()
+        content = self.db.scalars(select(Content).where(Content.fingerprint == fingerprint)).one_or_none()
+
+        if content is None:
+            content = Content(
+                media_kind=media_kind,
+                size_bytes=path.stat().st_size,
+                fingerprint=fingerprint,
+                fingerprint_kind="full",
+            )
+            self.db.add(content)
+            self.db.flush()
+
+        return content
 
 
 @pytest.fixture

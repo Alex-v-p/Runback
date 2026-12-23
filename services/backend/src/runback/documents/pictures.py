@@ -1,9 +1,14 @@
-"""Reading image files with Pillow, with limits against files that unpack to enormous pictures."""
+"""Decoding image files with Pillow.
 
+Unknown files are decoded in a process of their own, see `picture_process`: a small file can unpack
+to a picture that takes more memory than the worker has.
+"""
+
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from PIL import Image, ImageOps
 
@@ -15,6 +20,10 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 PILLOW_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP", "TIFF")
 
 THUMBNAIL_SIZE = 480
+
+# Rows of the reduced picture that are made at a time.
+BAND_ROWS = 64
+HIGHEST_16_BIT = 65_535
 
 EXIF_ORIENTATION = 0x0112
 EXIF_DETAILS_BLOCK = 0x8769
@@ -44,38 +53,27 @@ class ImageFacts:
     taken_utc_offset_minutes: int | None
 
 
-def open_upright(file: BinaryIO, *, max_side: int | None = None) -> tuple[ImageFacts, Image.Image]:
-    """The facts of the image and its decoded first frame, turned upright.
-
-    `max_side` lets a JPEG be decoded at a reduced size when only a small picture is needed.
-    """
+def read_upright(file: BinaryIO, *, max_side: int) -> tuple[ImageFacts, Image.Image]:
+    """The facts of the image, and its first frame as an upright RGB picture of at most `max_side`."""
     try:
         with Image.open(file, formats=PILLOW_FORMATS) as image:
             if image.width * image.height > MAX_PIXELS:
-                raise BrokenImage("too_large", "This picture is too large to open safely.")
+                raise _too_large()
 
-            exif = image.getexif()
-            orientation = _orientation(exif.get(EXIF_ORIENTATION))
-            turned = orientation in (5, 6, 7, 8)
-            details = exif.get_ifd(EXIF_DETAILS_BLOCK)
-            facts = ImageFacts(
-                format=image.format or "unknown",
-                width=image.height if turned else image.width,
-                height=image.width if turned else image.height,
-                orientation=orientation,
-                taken_local=_taken_local(details.get(EXIF_TAKEN_AT)),
-                taken_utc_offset_minutes=_offset_minutes(details.get(EXIF_TAKEN_OFFSET)),
-            )
+            facts = _read_facts(image)
 
-            if max_side is not None:
-                image.draft("RGB", (max_side, max_side))
-
+            # Lets a JPEG be decoded at a reduced size. Other formats ignore it.
+            image.draft("RGB", (max_side, max_side))
             image.load()
-            upright = ImageOps.exif_transpose(image)
+
+            small = _shrink(image, max_side)
+            # Read again: the TIFF reader turns the picture itself while loading and drops the tag.
+            small.getexif()[EXIF_ORIENTATION] = _orientation(image.getexif().get(EXIF_ORIENTATION)) or 1
+            upright = ImageOps.exif_transpose(small)
     except BrokenImage:
         raise
-    except Image.DecompressionBombError as error:
-        raise BrokenImage("too_large", "This picture is too large to open safely.") from error
+    except (MemoryError, Image.DecompressionBombError) as error:
+        raise _too_large() from error
     except Exception as error:
         # Pillow raises many different types for damaged data.
         raise BrokenImage("damaged", "This picture is damaged or incomplete.") from error
@@ -83,8 +81,57 @@ def open_upright(file: BinaryIO, *, max_side: int | None = None) -> tuple[ImageF
     return facts, upright
 
 
-def flatten(image: Image.Image) -> Image.Image:
+def _read_facts(image: Image.Image) -> ImageFacts:
+    exif = image.getexif()
+    details = exif.get_ifd(EXIF_DETAILS_BLOCK)
+    orientation = _orientation(exif.get(EXIF_ORIENTATION))
+    # The TIFF reader already reports the size as shown.
+    is_swapped = orientation in (5, 6, 7, 8) and image.format != "TIFF"
+
+    return ImageFacts(
+        format=image.format or "unknown",
+        width=image.height if is_swapped else image.width,
+        height=image.width if is_swapped else image.height,
+        orientation=orientation,
+        taken_local=_taken_local(details.get(EXIF_TAKEN_AT)),
+        taken_utc_offset_minutes=_offset_minutes(details.get(EXIF_TAKEN_OFFSET)),
+    )
+
+
+def _shrink(image: Image.Image, max_side: int) -> Image.Image:
+    """An RGB copy that fits `max_side`.
+
+    Works in bands, so there is never a second copy of the picture at full size.
+    """
+    factor = max(1, max(image.size) // max_side)
+    band_height = factor * BAND_ROWS
+    grey_range = _grey_range(image)
+    small = Image.new("RGB", (math.ceil(image.width / factor), math.ceil(image.height / factor)))
+
+    for top in range(0, image.height, band_height):
+        bottom = min(top + band_height, image.height)
+        band = _flatten(image.crop((0, top, image.width, bottom)), grey_range)
+        small.paste(band.reduce(factor), (0, top // factor))
+
+    scale = min(1, max_side / max(image.size))
+    target = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    # The last reduced row and column may stand for fewer pixels than the others.
+    exact_box = (0, 0, image.width / factor, image.height / factor)
+
+    return small if target == small.size else small.resize(target, box=exact_box)
+
+
+def _flatten(image: Image.Image, grey_range: tuple[float, float] | None) -> Image.Image:
     """An RGB copy, with transparent parts on white."""
+    if grey_range is not None:
+        # Converting straight to RGB would cut every value above 255 off to white.
+        low, high = grey_range
+        scale = 255 / (high - low)
+        offset = -low * scale
+        exact = image.convert("I").convert("F") if image.mode != "F" else image
+
+        return exact.point(lambda value: value * scale + offset).convert("L").convert("RGB")
+
     if image.mode not in ("RGBA", "LA", "PA") and "transparency" not in image.info:
         return image.convert("RGB")
 
@@ -92,6 +139,27 @@ def flatten(image: Image.Image) -> Image.Image:
     background = Image.new("RGBA", layered.size, "white")
 
     return Image.alpha_composite(background, layered).convert("RGB")
+
+
+def _grey_range(image: Image.Image) -> tuple[float, float] | None:
+    """The values that stand for black and white, for greyscale with more than 8 bits."""
+    if image.mode.startswith("I;16"):
+        return 0, HIGHEST_16_BIT
+
+    if image.mode not in ("I", "F"):
+        return None
+
+    # These modes do not say what white is, so it follows from the values in use.
+    low, high = cast(tuple[float, float], image.getextrema())
+
+    if image.mode == "I" and low >= 0 and 255 < high <= HIGHEST_16_BIT:
+        return 0, HIGHEST_16_BIT
+
+    return (low, high) if high > low else (low, low + 1)
+
+
+def _too_large() -> BrokenImage:
+    return BrokenImage("too_large", "This picture is too large to open safely.")
 
 
 def _orientation(value: object) -> int | None:

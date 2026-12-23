@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from runback.documents.tools import ToolFailed, ToolTimedOut, run_limited
+from runback.documents.tools import ToolFailed, ToolStopped, ToolTimedOut, run_limited
 
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_TEXT_PAGES = 2000
@@ -43,6 +43,8 @@ def read_facts(path: Path, workdir: Path) -> PdfFacts:
             raise UnreadablePdf("locked", "locked", "This PDF is protected with a password.") from error
 
         raise _damaged() from error
+    except ToolStopped as error:
+        raise _stopped() from error
     except ToolTimedOut as error:
         raise _too_slow() from error
 
@@ -71,6 +73,8 @@ def read_page_texts(path: Path, page_count: int, workdir: Path) -> dict[int, str
         )
     except ToolFailed as error:
         raise UnreadablePdf("unparsed", "text_failed", "The text of this PDF could not be read.") from error
+    except ToolStopped as error:
+        raise _stopped() from error
     except ToolTimedOut as error:
         raise _too_slow() from error
 
@@ -78,10 +82,13 @@ def read_page_texts(path: Path, page_count: int, workdir: Path) -> dict[int, str
     pages = output.split("\f")[:last_page]
     texts = {number: tidy_text(text) for number, text in enumerate(pages, start=1)}
 
-    return {number: text for number, text in texts.items() if text}
+    # A stray mark is not text: such a page still goes to recognition.
+    return {number: text for number, text in texts.items() if any(map(str.isalnum, text))}
 
 
-def render_page(path: Path, page_number: int, *, longest_side: int, workdir: Path) -> Path:
+def render_page(
+    path: Path, page_number: int, *, longest_side: int, workdir: Path, accept_warnings: bool = True
+) -> Path:
     """A PNG of one page. `longest_side` bounds the pixels, however large the page claims to be."""
     target = workdir / f"page-{page_number}"
     run_limited(
@@ -100,9 +107,14 @@ def render_page(path: Path, page_number: int, *, longest_side: int, workdir: Pat
         ],
         workdir=workdir,
         timeout_seconds=RENDER_TIMEOUT_SECONDS,
+        accept_warnings=accept_warnings,
     )
+    picture = target.with_suffix(".png")
 
-    return target.with_suffix(".png")
+    if not picture.is_file():
+        raise ToolFailed("no picture was written")
+
+    return picture
 
 
 def tidy_text(text: str) -> str:
@@ -120,6 +132,10 @@ def _clean(text: str) -> str:
 
 def _damaged() -> UnreadablePdf:
     return UnreadablePdf("damaged", "damaged", "This PDF is damaged or incomplete.")
+
+
+def _stopped() -> UnreadablePdf:
+    return UnreadablePdf("unparsed", "stopped", "Reading this PDF takes too much memory or time.")
 
 
 def _too_slow() -> UnreadablePdf:

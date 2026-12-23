@@ -15,7 +15,7 @@ from runback.core.db import DbSession
 from runback.core.errors import NotFound
 from runback.documents import service
 from runback.documents.detect import HEADER_BYTES, INLINE_MIME_TYPES, detect_type
-from runback.documents.models import RecognitionState, TextSource
+from runback.documents.models import DocumentInfo, ReadableKind, RecognitionState, TextSource
 from runback.sources.models import Entry
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -30,8 +30,19 @@ SAFETY_HEADERS = {
     "Cache-Control": "private, no-cache",
 }
 
-# "waiting": not read yet. "unsupported": the app does not open this kind of file.
-FileState = Literal["ok", "waiting", "locked", "damaged", "unparsed", "unsupported"]
+# "waiting": not read yet. "unreadable": the bytes could not be read, so nothing is known about the
+# file itself; `error_code` says why. "unparsed": too large or too slow to read, not proven damaged.
+# "unsupported": the app does not open this kind of file.
+FileState = Literal["ok", "waiting", "unreadable", "locked", "damaged", "unparsed", "unsupported"]
+
+# "not_read": left out, because the document is longer than the app reads.
+PageRecognitionState = Literal[RecognitionState, "not_read"]
+
+# The best text of a page first.
+TEXT_ORDER: tuple[TextSource, ...] = ("embedded", "ocr")
+
+# Reasons that stop the reading of a picture without saying that it is damaged.
+UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
 
 BINARY_RESPONSE: dict[int | str, dict[str, Any]] = {
     200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
@@ -55,8 +66,11 @@ class PdfDetails(BaseModel):
     title: str | None
     page_count: int | None
     pages_with_text: int
-    # Pages still waiting for recognition: until it is 0, "no results" is not final.
+    # "No results" is only final when the next three are all 0.
     pages_waiting_for_text: int
+    pages_failed_text: int
+    # Beyond the reading limits, so nobody looked for text there.
+    pages_not_read: int
 
 
 class FileDetails(BaseModel):
@@ -84,10 +98,13 @@ class FileDetails(BaseModel):
 class PageDetails(BaseModel):
     page_number: int
     page_count: int
+    # The text in the file itself when there is any, else the recognised text.
     text: str | None
     # "ocr": read from the page picture, so it may hold mistakes.
     text_source: TextSource | None
-    recognition_state: RecognitionState | None
+    # Also given when the file has a text of its own: search can match either.
+    recognised_text: str | None
+    recognition_state: PageRecognitionState | None
     has_picture: bool
 
 
@@ -145,17 +162,23 @@ def get_thumbnail(entry_id: UUID, db: DbSession) -> FileResponse:
 @router.get("/files/{entry_id}/pages/{page_number}")
 def get_page_details(entry_id: UUID, page_number: int, db: DbSession) -> PageDetails:
     entry = service.find_entry(db, entry_id)
-    content_id, page_count = _require_page(db, entry, page_number)
-    page = service.get_page(db, content_id, page_number)
-    recognition = service.get_recognitions(db, content_id).get(page_number)
+    document, page_count = _require_page(db, entry, page_number)
+    texts = service.get_page_texts(db, document.content_id, page_number)
+    recognition = service.get_recognitions(db, document.content_id).get(page_number)
+    text_source: TextSource | None = next((source for source in TEXT_ORDER if source in texts), None)
+    recognition_state: PageRecognitionState | None = recognition.state if recognition else None
+
+    if recognition is None and service.is_page_unread(document, page_number, texts):
+        recognition_state = "not_read"
 
     return PageDetails(
         page_number=page_number,
         page_count=page_count,
-        text=page.text if page else None,
-        text_source=page.text_source if page else None,
-        recognition_state=recognition.state if recognition else None,
-        has_picture=service.find_page_picture(db, content_id, page_number) is not None,
+        text=texts[text_source] if text_source else None,
+        text_source=text_source,
+        recognised_text=texts.get("ocr"),
+        recognition_state=recognition_state,
+        has_picture=service.find_page_picture(db, document.content_id, page_number) is not None,
     )
 
 
@@ -166,8 +189,8 @@ def get_page_details(entry_id: UUID, page_number: int, db: DbSession) -> PageDet
 )
 def get_page_picture(entry_id: UUID, page_number: int, db: DbSession) -> FileResponse:
     entry = service.find_entry(db, entry_id)
-    content_id, _page_count = _require_page(db, entry, page_number)
-    path = service.find_page_picture(db, content_id, page_number)
+    document, _page_count = _require_page(db, entry, page_number)
+    path = service.find_page_picture(db, document.content_id, page_number)
 
     if path is None:
         raise NotFound("There is no picture of this page.", code="page_picture_not_found")
@@ -208,12 +231,17 @@ def _add_image_details(db: Session, entry: Entry, details: FileDetails) -> None:
     info = service.get_image_info(db, entry.content_id) if entry.content_id else None
 
     if info is None:
+        _add_failed_reading(db, entry, "image", details)
         return
 
     recognition = service.get_recognitions(db, info.content_id).get(1)
-    page = service.get_page(db, info.content_id, 1)
+    texts = service.get_page_texts(db, info.content_id, 1)
 
-    details.state = "ok" if info.state == "ok" else "damaged"
+    if info.state == "ok":
+        details.state = "ok"
+    else:
+        details.state = "unparsed" if info.error_code in UNPARSED_IMAGE_CODES else "damaged"
+
     details.error_code = info.error_code
     details.error_detail = info.error_detail
     details.image = ImageDetails(
@@ -224,7 +252,7 @@ def _add_image_details(db: Session, entry: Entry, details: FileDetails) -> None:
         taken_local=info.taken_local,
         taken_utc_offset_minutes=info.taken_utc_offset_minutes,
         text_state=recognition.state if recognition else None,
-        recognised_text=page.text if page else None,
+        recognised_text=texts.get("ocr"),
     )
 
 
@@ -232,6 +260,7 @@ def _add_pdf_details(db: Session, entry: Entry, details: FileDetails) -> None:
     info = service.get_document_info(db, entry.content_id) if entry.content_id else None
 
     if info is None:
+        _add_failed_reading(db, entry, "pdf", details)
         return
 
     recognitions = service.get_recognitions(db, info.content_id)
@@ -244,16 +273,27 @@ def _add_pdf_details(db: Session, entry: Entry, details: FileDetails) -> None:
         page_count=info.page_count,
         pages_with_text=service.count_text_pages(db, info.content_id),
         pages_waiting_for_text=sum(row.state == "pending" for row in recognitions.values()),
+        pages_failed_text=sum(row.state == "failed" for row in recognitions.values()),
+        pages_not_read=service.count_unread_pages(db, info) if info.state == "ok" else 0,
     )
 
 
-def _require_page(db: Session, entry: Entry, page_number: int) -> tuple[UUID, int]:
+def _add_failed_reading(db: Session, entry: Entry, kind: ReadableKind, details: FileDetails) -> None:
+    failed = service.get_failed_reading(db, entry.content_id, kind) if entry.content_id else None
+
+    if failed is not None:
+        details.state = "unreadable"
+        details.error_code = failed.error_code
+        details.error_detail = failed.error_detail
+
+
+def _require_page(db: Session, entry: Entry, page_number: int) -> tuple[DocumentInfo, int]:
     info = service.get_document_info(db, entry.content_id) if entry.content_id else None
 
     if info is None or info.page_count is None or not 1 <= page_number <= info.page_count:
         raise NotFound("This page does not exist.", code="page_not_found")
 
-    return info.content_id, info.page_count
+    return info, info.page_count
 
 
 def _chunks(file: BinaryIO, size_bytes: int) -> Iterator[bytes]:

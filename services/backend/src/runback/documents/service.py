@@ -1,16 +1,25 @@
 """Images, PDFs and other files that are not video: what is known about them and how to read them."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from runback.core.errors import AppError, Conflict, NotFound
 from runback.documents import store
-from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo, TextRecognition
+from runback.documents.models import (
+    DocumentInfo,
+    DocumentPage,
+    DocumentReading,
+    ImageInfo,
+    ReadableKind,
+    TextRecognition,
+    TextSource,
+)
 from runback.documents.recognition import recognise_text
 from runback.documents.work import ReadPayload, queue_reading
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
@@ -45,10 +54,10 @@ UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
 
 @dataclass(frozen=True)
 class UnreadableContent:
-    """For the check-up list."""
+    """For the check-up list. In state "unreadable" the file was never judged; the code says why."""
 
     content_id: UUID
-    media_kind: Literal["image", "pdf"]
+    media_kind: ReadableKind
     state: str
     error_code: str | None
     error_detail: str | None
@@ -56,13 +65,14 @@ class UnreadableContent:
 
 def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
     """Queues reading of an image or PDF that has no result yet."""
-    if content.media_kind not in ("image", "pdf"):
+    # The kind of this file: another file with the same bytes may have a name of another kind.
+    if entry.media_kind not in ("image", "pdf"):
         return
 
-    info_table = ImageInfo if content.media_kind == "image" else DocumentInfo
+    info_table = ImageInfo if entry.media_kind == "image" else DocumentInfo
 
     if db.get(info_table, content.id) is None:
-        queue_reading(db, ReadPayload(content_id=content.id, kind=content.media_kind), entry)
+        queue_reading(db, ReadPayload(content_id=content.id, kind=entry.media_kind), entry)
 
 
 def find_entry(db: Session, entry_id: UUID) -> Entry:
@@ -101,9 +111,12 @@ def describe_availability(db: Session, entry: Entry) -> Availability:
         return _entry_availability(db, entry)
 
     try:
-        open_content(db, entry.content_id)
+        # Opened as well: a file without read permission still shows its size and date.
+        open_content(db, entry.content_id).open().close()
     except ContentUnavailable as error:
         return error.reason
+    except FileSourceError as error:
+        return REASON_BY_FILE_ERROR[error.code]
 
     return "available"
 
@@ -149,12 +162,21 @@ def get_document_info(db: Session, content_id: UUID) -> DocumentInfo | None:
     return db.get(DocumentInfo, content_id)
 
 
-def get_page(db: Session, content_id: UUID, page_number: int) -> DocumentPage | None:
-    return db.scalars(
+def get_failed_reading(db: Session, content_id: UUID, kind: ReadableKind) -> DocumentReading | None:
+    """Why there is no result for this file. None while it waits, and once it has a result."""
+    reading = db.get(DocumentReading, (content_id, kind))
+
+    return reading if reading is not None and reading.state == "failed" else None
+
+
+def get_page_texts(db: Session, content_id: UUID, page_number: int) -> dict[TextSource, str]:
+    pages = db.scalars(
         select(DocumentPage).where(
             DocumentPage.content_id == content_id, DocumentPage.page_number == page_number
         )
-    ).one_or_none()
+    )
+
+    return {page.text_source: page.text for page in pages}
 
 
 def get_recognitions(db: Session, content_id: UUID) -> dict[int, TextRecognition]:
@@ -164,9 +186,26 @@ def get_recognitions(db: Session, content_id: UUID) -> dict[int, TextRecognition
 
 
 def count_text_pages(db: Session, content_id: UUID) -> int:
-    query = select(func.count()).select_from(DocumentPage).where(DocumentPage.content_id == content_id)
+    query = select(func.count(DocumentPage.page_number.distinct()))
 
-    return db.scalar(query) or 0
+    return db.scalar(query.where(DocumentPage.content_id == content_id)) or 0
+
+
+def is_page_unread(document: DocumentInfo, page_number: int, texts: Mapping[TextSource, str]) -> bool:
+    """Whether the page was left out because the document is longer than the reading limits."""
+    return not texts and page_number > (document.recognition_read_to or 0)
+
+
+def count_unread_pages(db: Session, document: DocumentInfo) -> int:
+    """How many pages `is_page_unread` holds for."""
+    read_to = document.recognition_read_to or 0
+    later_pages_with_text = db.scalar(
+        select(func.count(DocumentPage.page_number.distinct())).where(
+            DocumentPage.content_id == document.content_id, DocumentPage.page_number > read_to
+        )
+    )
+
+    return max(0, (document.page_count or 0) - read_to) - (later_pages_with_text or 0)
 
 
 def find_thumbnail(db: Session, content_id: UUID) -> Path | None:
@@ -178,9 +217,22 @@ def find_page_picture(db: Session, content_id: UUID, page_number: int) -> Path |
 
 
 def list_unreadable(db: Session) -> list[UnreadableContent]:
-    """Images and PDFs that were looked at and could not be read."""
+    """Images and PDFs that were tried and could not be read."""
     images = db.scalars(select(ImageInfo).where(ImageInfo.state != "ok"))
     documents = db.scalars(select(DocumentInfo).where(DocumentInfo.state != "ok"))
+    has_image_result = select(ImageInfo.content_id).where(ImageInfo.content_id == DocumentReading.content_id)
+    has_pdf_result = select(DocumentInfo.content_id).where(
+        DocumentInfo.content_id == DocumentReading.content_id
+    )
+    without_result = db.scalars(
+        select(DocumentReading).where(
+            DocumentReading.state == "failed",
+            or_(
+                and_(DocumentReading.kind == "image", ~has_image_result.exists()),
+                and_(DocumentReading.kind == "pdf", ~has_pdf_result.exists()),
+            ),
+        )
+    )
 
     return [
         *(
@@ -190,6 +242,10 @@ def list_unreadable(db: Session) -> list[UnreadableContent]:
         *(
             UnreadableContent(row.content_id, "pdf", row.state, row.error_code, row.error_detail)
             for row in documents
+        ),
+        *(
+            UnreadableContent(row.content_id, row.kind, "unreadable", row.error_code, row.error_detail)
+            for row in without_result
         ),
     ]
 

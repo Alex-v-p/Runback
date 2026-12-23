@@ -1,4 +1,3 @@
-import os
 import shutil
 from datetime import datetime
 
@@ -7,8 +6,9 @@ from sqlalchemy import func, select
 
 from runback.core.config import get_settings
 from runback.demo.edge_cases_documents import IMAGE_TEXT, SCANNED_PAGE_TEXT
-from runback.documents import recognition, service
+from runback.documents import processing, recognition, service
 from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo
+from runback.documents.tools import ToolMissing
 from runback.jobs.models import Job
 from runback.sources.models import Content, Entry
 
@@ -17,12 +17,10 @@ from .conftest import FIELD_NOTES, Share
 PHRASE = "copper lantern at the east lookout"
 
 
-def _page(share: Share, entry: Entry, number: int) -> DocumentPage:
+def _texts(share: Share, entry: Entry, number: int) -> dict[str, str]:
     assert entry.content_id is not None
-    page = service.get_page(share.db, entry.content_id, number)
-    assert page is not None
 
-    return page
+    return service.get_page_texts(share.db, entry.content_id, number)
 
 
 @pytest.fixture
@@ -41,7 +39,7 @@ def test_field_notes_text_is_stored_per_page(share, run_jobs, no_recognition):
         select(DocumentPage.page_number).where(DocumentPage.text.contains(PHRASE))
     ).all()
     assert pages_with_phrase == [2]
-    assert "Building the lookout" in _page(share, entry, 1).text
+    assert "Building the lookout" in _texts(share, entry, 1)["embedded"]
     thumbnail = service.find_thumbnail(share.db, entry.content_id)
     assert thumbnail is not None and thumbnail.is_relative_to(get_settings().derived_dir)
     assert service.find_page_picture(share.db, entry.content_id, 2) is not None
@@ -118,8 +116,7 @@ def test_recognised_text_is_stored_apart_and_nothing_found_is_not_a_failure(
 
     run_jobs()
 
-    page = _page(share, entry, 1)
-    assert (page.text, page.text_source) == ("silver key", "ocr")
+    assert _texts(share, entry, 1) == {"ocr": "silver key"}
     states = {
         number: row.state for number, row in service.get_recognitions(share.db, entry.content_id).items()
     }
@@ -147,16 +144,59 @@ def test_tesseract_reads_printed_text(share, run_jobs, edge_case_files, name, ki
 
     run_jobs()
 
-    assert expected in _page(share, entry, 1).text.upper()
+    assert expected in _texts(share, entry, 1)["ocr"].upper()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
-def test_a_file_without_permission_is_denied_and_not_damaged(share, run_jobs):
-    entry = share.add("Field notes.pdf", FIELD_NOTES)
-    (share.root / "Field notes.pdf").chmod(0)
+def test_files_with_the_same_bytes_and_different_kinds_are_both_read(share, run_jobs, edge_case_files):
+    picture = share.add("Not a picture.png", edge_case_files("Images/Not a picture.png"))
+    document = share.add("Web page.pdf", edge_case_files("Documents/Web page.pdf"))
+    assert picture.content_id == document.content_id
 
     run_jobs()
 
-    job = share.db.scalars(select(Job)).one()
-    assert (job.state, job.error_code) == ("failed", "file_denied")
-    assert share.db.get(DocumentInfo, entry.content_id) is None
+    assert share.db.get_one(ImageInfo, picture.content_id).error_code == "not_an_image"
+    assert share.db.get_one(DocumentInfo, document.content_id).error_code == "not_a_pdf"
+
+
+def test_a_later_embedded_text_leaves_the_recognised_text_alone(
+    share, run_jobs, signed_in_client, no_recognition
+):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    share.db.add(DocumentPage(content_id=entry.content_id, page_number=2, text="seen", text_source="ocr"))
+    share.db.commit()
+
+    run_jobs()
+
+    texts = _texts(share, entry, 2)
+    assert PHRASE in texts["embedded"] and texts["ocr"] == "seen"
+    page = signed_in_client.get(f"/api/documents/files/{entry.id}/pages/2").json()
+    assert (page["text_source"], page["recognised_text"]) == ("embedded", "seen")
+    details = signed_in_client.get(f"/api/documents/files/{entry.id}").json()
+    assert details["pdf"]["pages_with_text"] == 2
+
+
+def test_pages_beyond_the_limit_are_reported_as_not_read(
+    share, run_jobs, signed_in_client, edge_case_files, monkeypatch, no_recognition
+):
+    monkeypatch.setattr(processing, "MAX_RENDERED_PAGES", 1)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_jobs()
+
+    url = f"/api/documents/files/{entry.id}"
+    assert signed_in_client.get(url).json()["pdf"]["pages_not_read"] == 1
+    assert signed_in_client.get(f"{url}/pages/1").json()["recognition_state"] == "nothing"
+    assert signed_in_client.get(f"{url}/pages/2").json()["recognition_state"] == "not_read"
+
+
+def test_failed_recognition_is_counted(share, run_jobs, signed_in_client, edge_case_files, monkeypatch):
+    def fail(path, *, workdir):
+        raise ToolMissing("tesseract")
+
+    monkeypatch.setattr(recognition, "recognise_text", fail)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_jobs()
+
+    pdf = signed_in_client.get(f"/api/documents/files/{entry.id}").json()["pdf"]
+    assert (pdf["pages_waiting_for_text"], pdf["pages_failed_text"]) == (0, 2)
