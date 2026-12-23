@@ -26,7 +26,8 @@
 
   <p
     role="status"
-    class="border-t border-border px-4 py-2 text-sm text-text-muted"
+    class="border-t border-border px-4 py-2 text-sm"
+    [class.text-text-muted]="!serverHasTrouble()"
     [class.text-danger]="serverHasTrouble()"
   >
     {{ statusText[reachability()] }}

@@ -131,6 +131,17 @@ test('a file name that every feature has selects the tests of its own feature on
   assert.doesNotMatch(pytestCommand, /test_jobs_leases\.py/)
 })
 
+test('changed models select the test that compares them with the migrations', () => {
+  const files = {
+    existing: { 'services/backend/tests/migrations/test_migrations_schema.py': '' },
+    added: { 'services/backend/src/runback/library/models.py': '' },
+  }
+
+  const result = runWithNewFiles(files, {}, ['--dry-run', '--postgres'])
+
+  assert.match(result.stdout, / pytest -q -m postgres .*test_migrations_schema\.py/)
+})
+
 test('the build lock is held during image builds only', () => {
   const directory = mkdtempSync(join(tmpdir(), 'build-lock-'))
   const lock = join(directory, 'lock')

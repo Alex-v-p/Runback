@@ -3,7 +3,9 @@ import {
   Component,
   ElementRef,
   computed,
+  effect,
   inject,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
@@ -38,6 +40,13 @@ export class Shell {
 
   constructor() {
     this.appInfo.load();
+
+    // A request may have failed while the server was still starting, before or after a good check.
+    effect(() => {
+      if (this.serverStatus.successfulChecks() > 0) {
+        untracked(() => this.appInfo.loadIfMissing());
+      }
+    });
   }
 
   skipToContent(event: Event): void {

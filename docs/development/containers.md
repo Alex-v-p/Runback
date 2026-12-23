@@ -15,9 +15,9 @@ Builds, dependency installs and locks, generators, migrations and the running ap
 - The API and the worker refuse to start when `RUNBACK_MODE` does not match what is mounted: a demo needs the marker of the demo builder, a real library needs `compose.real.yaml`.
 - With real recordings, they also refuse to start when any mount at or below `/sources` accepts writes. `compose.real.yaml` asks for a recursive read-only mount, which needs Docker Engine 25 and Linux 5.12 or later; an older engine refuses to start.
 - A year folder that is mounted on the host after the start only becomes visible in the containers after a restart of the stack. Until then its files count as offline, not as deleted.
-- A stack holds one demo library and one mode. To change either, use another stack, or remove this one with its volumes.
+- A stack holds one demo library and one mode. Both are stamped in the database at the first start, and the app refuses to start with another one. To change either, use another stack, or remove this one with all its volumes.
 - Volumes: `postgres`, `demo-library`, `derived`, `cache`, `scratch`, `exports` and `saved`. A backup needs `postgres` and `saved`.
-- Logs never hold a query string, because it contains the owner's search words: Uvicorn's access log is off, the API logs its own requests, and nginx logs the path only.
+- Logs never hold a query string, because it contains the owner's search words: Uvicorn's access log is off, the API logs its own requests, nginx logs the path only, and `apps/web/proxy.conf.mjs` removes the query from the errors of the development proxy.
 - Containers in `compose.yaml` run without root, with a read-only file system and a memory limit. Ports are bound to this computer.
 
 ## Live reload

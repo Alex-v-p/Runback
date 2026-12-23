@@ -6,7 +6,8 @@ from importlib.metadata import version
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.routing import compile_path
 
 from runback.api import health
 from runback.api.problems import (
@@ -15,7 +16,7 @@ from runback.api.problems import (
     Problem,
     install_problem_handlers,
 )
-from runback.api.security import SESSION_REQUIRED
+from runback.api.security import SESSION_REQUIRED, PublicRoute, SessionBeforeBodyMiddleware
 from runback.core.config import get_settings
 from runback.core.db import configure_database, create_database_engine, session_scope
 from runback.core.library_mode import ensure_library_mode
@@ -63,14 +64,19 @@ def create_app() -> FastAPI:
         max_body_size=MAX_BODY_BYTES,
         responses={"default": {"model": Problem, "description": "The request failed."}},
     )
-    app.add_middleware(CorrelationMiddleware)
     install_problem_handlers(app)
 
     for public_router in (health.public_router, *PUBLIC_ROUTERS):
         app.include_router(public_router, prefix=API_PREFIX)
 
+    public_routes = _describe_routes(app)
+
     for router in (health.router, *ROUTERS):
         app.include_router(router, prefix=API_PREFIX, dependencies=SESSION_REQUIRED)
+
+    app.add_middleware(SessionBeforeBodyMiddleware, public_routes=public_routes)
+    # Last, so outermost: a refusal by the middleware above also gets an id and a log line.
+    app.add_middleware(CorrelationMiddleware)
 
     return app
 
@@ -82,9 +88,23 @@ def openapi_document(app: FastAPI) -> dict[str, Any]:
     for path_item in document["paths"].values():
         for operation in path_item.values():
             failure = operation["responses"]["default"]
-            failure["content"] = {PROBLEM_MEDIA_TYPE: failure["content"].pop("application/json")}
+            # FastAPI files it under the media type of the route's own response class, such as an image.
+            [description] = failure["content"].values()
+            failure["content"] = {PROBLEM_MEDIA_TYPE: description}
 
     return document
+
+
+def _describe_routes(app: FastAPI) -> list[PublicRoute]:
+    routes = []
+
+    for route in iter_route_contexts(app.routes):
+        assert route.path is not None, f"Unexpected kind of public route: {route.route!r}"
+
+        pattern, _, _ = compile_path(route.path)
+        routes.append(PublicRoute(methods=frozenset(route.methods or ()), pattern=pattern))
+
+    return routes
 
 
 def _operation_id(route: APIRoute) -> str:

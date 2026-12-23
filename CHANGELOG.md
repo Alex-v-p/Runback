@@ -4,7 +4,7 @@ User-visible changes to Runback.
 
 ## Unreleased
 
-- The app starts with Docker Compose as a demo with a synthetic library. Recordings are mounted read-only, and a demo and a real library can never share a database. The app refuses to start when its mode does not match the mounted recordings.
+- The app starts with Docker Compose as a demo with a synthetic library. Recordings are mounted read-only, and a demo and a real library can never share a database. The app refuses to start when its mode does not match the mounted recordings, or when the demo library differs from the one its database was started with.
 - You set a password on first start with the server's setup token, then sign in. Too many wrong tries pause sign-in without blocking browsers you used before, a command on the server resets a forgotten password, and your theme follows you to other browsers.
 - Activity history can be filtered, searched and paged, groups the steps of one task, and lets you undo changes where that is safe.
 - Background work now runs side by side, survives restarts and crashes, shows the real reason when it fails, and can be paused, resumed, cancelled, reordered and tried again, also for all failed work of one source.

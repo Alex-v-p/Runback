@@ -8,11 +8,12 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from runback import features
 from runback.api.app import create_app, openapi_document
-from runback.api.security import CSRF_HEADER
+from runback.api.security import CSRF_HEADER, SAFE_METHODS
 from runback.auth.models import AuthSession
 from runback.core import clock
 
@@ -50,7 +51,11 @@ def test_the_walk_sees_every_documented_route():
 def test_every_route_that_is_not_listed_as_public_needs_a_session(client: TestClient):
     answers = {
         (method, path): client.request(
-            method, re.sub(r"\{[^}]+\}", "x", path), headers={"Range": "bytes=0-1"}
+            method,
+            re.sub(r"\{[^}]+\}", "x", path),
+            headers={"Range": "bytes=0-1", "Content-Type": "application/json"},
+            # Malformed: an answer about the body would show that it was read before the session check.
+            content=None if method in SAFE_METHODS else b"{",
         )
         for method, path in all_routes(create_app())
         if (method, path) not in PUBLIC_ROUTES
@@ -86,6 +91,10 @@ def test_an_ended_session_is_refused(signed_in_client: TestClient, db: Session, 
     assert response.json()["code"] == "not_signed_in"
 
 
+class Change(BaseModel):
+    title: str
+
+
 @pytest.fixture
 def changing_route(monkeypatch: pytest.MonkeyPatch) -> str:
     """A protected route that changes something. Requested before `client`, which builds the app."""
@@ -96,6 +105,10 @@ def changing_route(monkeypatch: pytest.MonkeyPatch) -> str:
         return "changed"
 
     monkeypatch.setattr("runback.api.app.ROUTERS", [*features.ROUTERS, router])
+
+    @router.post("/test-body")
+    def change_with_body(_body: Change) -> str:
+        return "changed"
 
     return "/api/test-change"
 
@@ -112,3 +125,21 @@ def test_a_change_needs_the_csrf_token_of_this_session(changing_route: str, sign
 
 def test_a_change_without_a_session_is_refused_before_the_csrf_check(changing_route: str, client: TestClient):
     assert client.post(changing_route).status_code == 401
+
+
+def test_a_malformed_body_is_not_read_without_a_session(changing_route: str, client: TestClient):
+    response = client.post("/api/test-body", content=b"{", headers={"Content-Type": "application/json"})
+
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["correlation_id"] == response.headers["X-Correlation-ID"]
+
+
+def test_a_malformed_body_is_not_read_without_the_csrf_token(
+    changing_route: str, signed_in_client: TestClient
+):
+    malformed = {"content": b"{", "headers": {"Content-Type": "application/json"}}
+    assert signed_in_client.post("/api/test-body", **malformed).status_code == 422
+
+    del signed_in_client.headers[CSRF_HEADER]
+    assert signed_in_client.post("/api/test-body", **malformed).json()["code"] == "csrf_failed"
