@@ -31,7 +31,8 @@ class JobContext(Protocol):
     def db(self) -> AbstractContextManager[Session]:
         """One transaction. The commit fails with `LeaseLost` when another worker took over."""
 
-    def progress(self, done: float, total: float | None = None, *, unit: str, stage: str) -> None: ...
+    def progress(self, done: float, total: float | None = None, *, unit: str, stage: str) -> None:
+        """Counts something the owner understands, such as files. Never goes back within a stage."""
 
     def checkpoint(self, key: str, data: Json) -> None:
         """Remembers finished work for a later attempt. Writing the same key again replaces it."""
@@ -56,13 +57,18 @@ class JobHandler:
     # The payload is an instance of `payload`; Any lets a handler name its own payload type.
     run: Callable[[JobContext, Any], Json | None]
     max_attempts: int = 3
+    # Jobs with the same key never run at the same time, whatever their kinds; the later one waits.
+    # Such as `lambda work: f"dataset:{work.dataset_id}"`. Without it, only a kind that is also listed
+    # in `PERIODIC` is kept from running twice at once on one target (see `service.enqueue`).
+    exclusive: Callable[[Any], str] | None = None
 
 
 @dataclass(frozen=True)
 class PeriodicJob:
     """Work the app starts by itself. A package lists its own in `PERIODIC` in its `jobs.py`.
 
-    Nothing schedules these yet: the jobs slice adds that, with one job per kind, target and time slot.
+    The workers start one job per target and time slot, however many workers there are and however
+    fast it finishes. Slots that passed while no worker ran are not made up for.
     """
 
     kind: str
@@ -70,6 +76,10 @@ class PeriodicJob:
     interval: Callable[[Session], timedelta | None]
     # The payload per target. The key is stable, such as a dataset id, and part of the dedupe key.
     payloads: Callable[[Session], Mapping[str, BaseModel]]
+    # What the keys are ids of, such as "dataset". The jobs then carry the key as their target.
+    target_type: str | None = None
+    # The source a key belongs to, so the job is counted among the work of that source.
+    source_of: Callable[[Session, str], UUID | None] | None = None
 
 
 class JobError(Exception):

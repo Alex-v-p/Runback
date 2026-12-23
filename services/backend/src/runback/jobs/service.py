@@ -1,19 +1,33 @@
 """Handing work to the worker and steering it. The job table is the only channel between them."""
 
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Select, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
 
-from runback.activity.service import Actor
+from runback.activity.service import OWNER, Actor, record
 from runback.core import clock
 from runback.core.correlation import current_correlation_id
 from runback.core.errors import Conflict, NotFound
-from runback.jobs.models import ACTIVE_JOB_PREDICATE, ACTIVE_STATES, DEFAULT_PRIORITY, Job
-from runback.jobs.registry import find_handler
+from runback.jobs.contracts import JobHandler
+from runback.jobs.models import (
+    ACTIVE_JOB_PREDICATE,
+    ACTIVE_STATES,
+    DEFAULT_PRIORITY,
+    Job,
+    JobAttempt,
+    JobState,
+)
+from runback.jobs.registry import find_handler, is_periodic
+
+# ---------------------------------------------------------------- handing over work
 
 
 def enqueue(
@@ -30,6 +44,7 @@ def enqueue(
     source_id: UUID | None = None,
     target_type: str | None = None,
     target_id: str | None = None,
+    exclusive_target: str | None = None,
 ) -> Job:
     """Adds a job in the caller's transaction, or returns the active one with this dedupe key.
 
@@ -37,7 +52,14 @@ def enqueue(
     same work then runs once more, as a new job after this one ends. That job repeats the first
     payload, so the dedupe key must cover everything in the payload that matters.
 
-    A job about a file names its source and its target.
+    Call it last in the transaction: it locks an existing job until the transaction ends. A handler
+    must not use its own `progress`, `checkpoint` or `check_stop` after this in the same `db()` block.
+    If the job it asked for is itself, they would wait for each other; that fails after
+    `runner.LONGEST_LOCK_WAIT`.
+
+    A job about a file names its source and its target. A kind that is also started periodically never
+    runs twice at the same time on one target, even with different dedupe keys. `exclusive_target`
+    names that target when it is not `target_id`.
     """
     handler = find_handler(kind)
 
@@ -53,6 +75,7 @@ def enqueue(
             kind=kind,
             payload=payload.model_dump(mode="json"),
             dedupe_key=dedupe_key,
+            exclusive_key=_exclusive_key(handler, payload, exclusive_target or target_id or dedupe_key),
             resource=handler.resource,
             priority=priority,
             max_attempts=handler.max_attempts,
@@ -92,7 +115,19 @@ def enqueue(
         return active
 
 
-def request_cancel(db: Session, job_id: UUID) -> Job:
+def _exclusive_key(handler: JobHandler, payload: BaseModel, target: str) -> str | None:
+    if handler.exclusive is not None:
+        return handler.exclusive(payload)
+
+    return f"{handler.kind}:{target}" if is_periodic(handler.kind) else None
+
+
+# ---------------------------------------------------------------- steering
+# Each of these records one activity event when it changes something, and none when it does not, so
+# a repeated click is not a second decision.
+
+
+def request_cancel(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     """A running job stops at its next `check_stop`. A finished job stays as it is."""
     job = _lock_job(db, job_id)
     # Also takes back a rerun that was asked for before.
@@ -101,76 +136,323 @@ def request_cancel(db: Session, job_id: UUID) -> Job:
     if job.state in ("queued", "paused"):
         job.state = "cancelled"
         job.finished_at = clock.now()
+        _record_control(db, job, actor, "cancel", "Cancelled background work.")
     elif job.state == "running" and job.cancel_requested_at is None:
         job.cancel_requested_at = clock.now()
+        _record_control(db, job, actor, "cancel", "Cancelled background work.")
 
     db.flush()
     return job
 
 
-def request_pause(db: Session, job_id: UUID) -> Job:
+def request_pause(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     """A running job pauses at its next `check_stop`."""
     job = _lock_job(db, job_id)
 
+    if job.state not in ACTIVE_STATES:
+        raise _wrong_state(job, "paused")
+
     if job.state == "queued":
         job.state = "paused"
-    elif job.state == "running":
-        job.pause_requested_at = job.pause_requested_at or clock.now()
-    elif job.state != "paused":
-        raise _wrong_state(job, "paused")
+        _record_control(db, job, actor, "pause", "Paused background work.")
+    elif job.state == "running" and job.pause_requested_at is None:
+        job.pause_requested_at = clock.now()
+        _record_control(db, job, actor, "pause", "Paused background work.")
 
     db.flush()
     return job
 
 
-def resume(db: Session, job_id: UUID) -> Job:
+def resume(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+    """Also takes back a pause that a running job has not acted on yet."""
     job = _lock_job(db, job_id)
+
+    if job.state not in ACTIVE_STATES:
+        raise _wrong_state(job, "resumed")
+
+    if job.state == "paused" or job.pause_requested_at is not None:
+        _record_control(db, job, actor, "resume", "Resumed background work.")
 
     if job.state == "paused":
         job.state = "queued"
-    elif job.state not in ("queued", "running"):
-        raise _wrong_state(job, "resumed")
 
-    # Also takes back a pause that a running job has not acted on yet.
     job.pause_requested_at = None
 
     db.flush()
     return job
 
 
-def retry(db: Session, job_id: UUID) -> Job:
-    """Queues a failed or cancelled job again with fresh attempts. Its checkpoints are kept."""
+def retry(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+    """Queues a failed or cancelled job again with fresh attempts. Its checkpoints are kept.
+
+    A job that waits for its next automatic try starts right away. One that is already waiting or
+    running for another reason stays as it is, so a second click does nothing.
+    """
     job = _lock_job(db, job_id)
 
-    if job.state not in ("failed", "cancelled"):
+    if job.state in ("succeeded", "paused"):
         raise _wrong_state(job, "retried")
 
-    if db.scalars(_active_jobs(job.kind, job.dedupe_key)).one_or_none() is not None:
-        raise Conflict("The same work is already waiting or running.", code="job_already_active")
+    waits_for_automatic_retry = (
+        job.state == "queued" and job.error_code is not None and job.run_after is not None
+    )
 
-    handler = find_handler(job.kind)
-    extra_attempts = handler.max_attempts if handler else 1
+    if waits_for_automatic_retry:
+        job.run_after = None
+    elif job.state in ("failed", "cancelled"):
+        if db.scalars(_active_jobs(job.kind, job.dedupe_key)).one_or_none() is not None:
+            raise _already_active()
 
-    job.state = "queued"
-    job.max_attempts = job.attempts + extra_attempts
-    job.run_after = None
-    job.cancel_requested_at = None
-    job.pause_requested_at = None
-    job.error_code = None
-    job.error_detail = None
-    job.finished_at = None
+        _queue_with_fresh_attempts(db, [job])
+    else:
+        return job
+
+    _record_control(db, job, actor, "retry", "Tried background work again.")
 
     db.flush()
     return job
 
 
-def set_priority(db: Session, job_id: UUID, priority: int) -> Job:
-    """Lower runs first. Has no effect on a job that already runs."""
+def retry_failed(db: Session, source_id: UUID, *, kind: str | None = None, actor: Actor = OWNER) -> int:
+    """Tries all failed work of a source again, or only one kind of it. Returns how many jobs.
+
+    These are the same jobs that `work_by_source` counts as failed.
+    """
+    active = aliased(Job)
+    has_active_twin = exists().where(
+        active.kind == Job.kind, active.dedupe_key == Job.dedupe_key, active.state.in_(ACTIVE_STATES)
+    )
+    statement = (
+        select(Job)
+        .where(Job.source_id == source_id, needs_attention(), ~has_active_twin)
+        .order_by(Job.id)
+        .with_for_update(key_share=True, of=Job)
+        .execution_options(populate_existing=True)
+    )
+
+    if kind is not None:
+        statement = statement.where(Job.kind == kind)
+
+    jobs = db.scalars(statement).all()
+
+    if not jobs:
+        return 0
+
+    _queue_with_fresh_attempts(db, jobs)
+    # One decision of the owner is one event, however many jobs it covers.
+    record(
+        db,
+        actor=actor,
+        action="job.retry",
+        target_type="source",
+        target_id=source_id,
+        summary=f"Tried failed background work again ({len(jobs)}).",
+        changes={"kind": kind, "jobs": len(jobs)},
+        source="jobs",
+    )
+
+    return len(jobs)
+
+
+def set_priority(db: Session, job_id: UUID, priority: int, *, actor: Actor = OWNER) -> Job:
+    """Lower runs first. A job that already runs only uses it if it is queued again."""
     job = _lock_job(db, job_id)
-    job.priority = priority
+
+    if job.state not in ACTIVE_STATES:
+        raise _wrong_state(job, "moved in the queue")
+
+    if job.priority != priority:
+        changes = {"priority": {"from": job.priority, "to": priority}}
+        job.priority = priority
+        _record_control(db, job, actor, "priority", "Changed the order of background work.", changes)
 
     db.flush()
     return job
+
+
+def _queue_with_fresh_attempts(db: Session, jobs: Sequence[Job]) -> None:
+    try:
+        with db.begin_nested():
+            for job in jobs:
+                handler = find_handler(job.kind)
+
+                job.state = "queued"
+                job.max_attempts = job.attempts + (handler.max_attempts if handler else 1)
+                job.run_after = None
+                job.cancel_requested_at = None
+                job.pause_requested_at = None
+                job.error_code = None
+                job.error_detail = None
+                job.finished_at = None
+    except IntegrityError as error:
+        # The same work was queued by someone else after the caller looked.
+        raise _already_active() from error
+
+
+def _record_control(
+    db: Session,
+    job: Job,
+    actor: Actor,
+    action: str,
+    summary: str,
+    changes: Mapping[str, Any] | None = None,
+) -> None:
+    record(
+        db,
+        actor=actor,
+        action=f"job.{action}",
+        target_type="job",
+        target_id=job.id,
+        target_label=job.kind,
+        summary=summary,
+        changes=changes,
+        source="jobs",
+    )
+
+
+# ---------------------------------------------------------------- reading
+
+
+@dataclass(frozen=True)
+class FailureReason:
+    code: str
+    # The sentence of one of these jobs; others with the same code may name another detail.
+    detail: str | None
+    jobs: int
+
+
+@dataclass
+class KindOfWork:
+    """The unfinished and failed jobs of one kind, for one source."""
+
+    kind: str
+    waiting: int = 0
+    running: int = 0
+    paused: int = 0
+    failed: int = 0
+    failures: list[FailureReason] = field(default_factory=list)
+
+
+def needs_attention() -> ColumnElement[bool]:
+    """A failed job, unless the same work was started again later: then only the newest one counts."""
+    newer = aliased(Job)
+    is_newer = and_(
+        newer.kind == Job.kind,
+        tuple_(newer.created_at, newer.id) > tuple_(Job.created_at, Job.id),
+        newer.state != "cancelled",
+    )
+
+    return and_(
+        Job.state == "failed",
+        ~exists().where(is_newer, newer.dedupe_key == Job.dedupe_key),
+        # Each run of a periodic job has its own dedupe key; what they share is this one.
+        ~exists().where(is_newer, newer.exclusive_key == Job.exclusive_key),
+    )
+
+
+def work_by_source(db: Session, source_ids: Collection[UUID] | None = None) -> dict[UUID, list[KindOfWork]]:
+    """What is waiting, running, paused and failed per source, grouped by kind.
+
+    A source without such work is left out. Failed jobs can be listed with `needs_attention` and
+    tried again with `retry` or `retry_failed`.
+    """
+    counted = or_(Job.state.in_(ACTIVE_STATES), needs_attention())
+    counts = (
+        select(Job.source_id, Job.kind, Job.state, func.count())
+        .where(Job.source_id.is_not(None), counted)
+        .group_by(Job.source_id, Job.kind, Job.state)
+        .order_by(Job.source_id, Job.kind)
+    )
+    failures = (
+        select(Job.source_id, Job.kind, Job.error_code, func.max(Job.error_detail), func.count())
+        .where(Job.source_id.is_not(None), needs_attention())
+        .group_by(Job.source_id, Job.kind, Job.error_code)
+        .order_by(func.count().desc(), Job.error_code)
+    )
+
+    if source_ids is not None:
+        counts = counts.where(Job.source_id.in_(source_ids))
+        failures = failures.where(Job.source_id.in_(source_ids))
+
+    work: dict[tuple[UUID, str], KindOfWork] = {}
+
+    for source_id, kind, state, number in db.execute(counts):
+        assert source_id is not None
+        of_kind = work.setdefault((source_id, kind), KindOfWork(kind))
+
+        if state == "queued":
+            of_kind.waiting = number
+        elif state == "running":
+            of_kind.running = number
+        elif state == "paused":
+            of_kind.paused = number
+
+    for source_id, kind, code, detail, number in db.execute(failures):
+        assert source_id is not None
+        of_kind = work.setdefault((source_id, kind), KindOfWork(kind))
+        of_kind.failures.append(FailureReason(code or "unknown", detail, number))
+        # Added up here, so the total always fits the reasons.
+        of_kind.failed += number
+
+    by_source: dict[UUID, list[KindOfWork]] = {}
+
+    for (source_id, _kind), of_kind in work.items():
+        by_source.setdefault(source_id, []).append(of_kind)
+
+    return by_source
+
+
+def find_jobs(
+    db: Session,
+    *,
+    limit: int,
+    before: UUID | None = None,
+    states: Collection[JobState] = (),
+    kind: str | None = None,
+    source_id: UUID | None = None,
+    target_type: str | None = None,
+    target_id: str | None = None,
+    only_needing_attention: bool = False,
+) -> Sequence[Job]:
+    """The newest jobs first. `before` is the id of the last job of the previous page."""
+    # Ids are made in order of time, so they sort like `created_at`.
+    statement = select(Job).order_by(Job.id.desc()).limit(limit)
+
+    if before is not None:
+        statement = statement.where(Job.id < before)
+
+    if states:
+        statement = statement.where(Job.state.in_(states))
+
+    if only_needing_attention:
+        statement = statement.where(needs_attention())
+
+    for column, wanted in (
+        (Job.kind, kind),
+        (Job.source_id, source_id),
+        (Job.target_type, target_type),
+        (Job.target_id, target_id),
+    ):
+        if wanted is not None:
+            statement = statement.where(column == wanted)
+
+    return db.scalars(statement).all()
+
+
+def get_job(db: Session, job_id: UUID) -> Job:
+    job = db.get(Job, job_id)
+
+    if job is None:
+        raise _not_found()
+
+    return job
+
+
+def attempts_of(db: Session, job_id: UUID) -> Sequence[JobAttempt]:
+    return db.scalars(select(JobAttempt).where(JobAttempt.job_id == job_id).order_by(JobAttempt.number)).all()
+
+
+# ---------------------------------------------------------------- helpers
 
 
 def _active_jobs(kind: str, dedupe_key: str) -> Select[Job]:
@@ -184,9 +466,17 @@ def _lock_job(db: Session, job_id: UUID) -> Job:
     job = db.scalars(statement.execution_options(populate_existing=True)).one_or_none()
 
     if job is None:
-        raise NotFound("This job does not exist.", code="job_not_found")
+        raise _not_found()
 
     return job
+
+
+def _not_found() -> NotFound:
+    return NotFound("This job does not exist.", code="job_not_found")
+
+
+def _already_active() -> Conflict:
+    return Conflict("The same work is already waiting or running.", code="job_already_active")
 
 
 def _wrong_state(job: Job, action: str) -> Conflict:

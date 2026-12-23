@@ -152,6 +152,13 @@ def test_a_paused_job_continues_from_its_checkpoint(run_work, run_jobs, db: Sess
     assert (job.state, job.result) == ("succeeded", {"frames": 12})
 
 
+def test_a_library_that_exits_only_fails_its_job(run_work):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise SystemExit(1)
+
+    assert run_work(work).error_code == "unexpected_error"
+
+
 def test_urgent_jobs_run_first(db: Session, add_job_handler, run_jobs):
     order: list[str] = []
 

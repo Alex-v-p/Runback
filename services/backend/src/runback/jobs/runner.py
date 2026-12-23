@@ -3,15 +3,17 @@
 import logging
 import shutil
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from runback.core import clock
@@ -35,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 UUID_LENGTH = 36
 
+# The job's row is only locked for long by a handler that waits for itself: see `service.enqueue`.
+LONGEST_LOCK_WAIT = timedelta(seconds=30)
+SAVE_AGAIN_SECONDS = 1.0
+
 
 class LeasedJobContext:
     """The `JobContext` of a claimed job. Every write is refused once the lease is lost."""
@@ -45,6 +51,7 @@ class LeasedJobContext:
         self._claimed = claimed
         self._scratch_dir = scratch_dir
         self._worker_stopping = worker_stopping or threading.Event()
+        self._reported: tuple[str, str, float] | None = None
 
     @property
     def job_id(self) -> UUID:
@@ -67,7 +74,13 @@ class LeasedJobContext:
                 yield session
 
     def progress(self, done: float, total: float | None = None, *, unit: str, stage: str) -> None:
+        if self._reported is not None and self._reported[:2] == (stage, unit):
+            done = max(done, self._reported[2])
+
+        self._reported = (stage, unit, done)
+
         with session_scope() as session:
+            limit_lock_wait(session, LONGEST_LOCK_WAIT)
             job = leases.lock_owned(session, self._claimed)
             job.progress_done = done
             job.progress_total = total
@@ -78,6 +91,7 @@ class LeasedJobContext:
         values = {"data": data, "created_at": clock.now()}
 
         with self.db() as session:
+            limit_lock_wait(session, LONGEST_LOCK_WAIT)
             session.execute(
                 insert(JobCheckpoint)
                 .values(job_id=self.job_id, key=key, **values)
@@ -92,6 +106,7 @@ class LeasedJobContext:
 
     def check_stop(self) -> None:
         with session_scope() as session:
+            limit_lock_wait(session, LONGEST_LOCK_WAIT)
             job = leases.lock_owned(session, self._claimed)
 
             if job.cancel_requested_at is not None:
@@ -110,6 +125,12 @@ class LeasedJobContext:
             leases.lock_owned(session, self._claimed)
 
 
+def limit_lock_wait(session: Session, longest: timedelta) -> None:
+    """Makes the rest of this transaction fail when it waits longer than this for one lock."""
+    milliseconds = round(longest.total_seconds() * 1000)
+    session.execute(select(func.set_config("lock_timeout", f"{milliseconds}ms", True)))
+
+
 def run_claimed_job(
     claimed: ClaimedJob,
     *,
@@ -123,37 +144,56 @@ def run_claimed_job(
 
         try:
             with _keep_lease(claimed, lease):
-                _run_and_finish(claimed, context)
+                _run_and_finish(claimed, context, lease)
         except LeaseLost:
             logger.warning("Job %s (%s): another worker took over", claimed.id, claimed.kind)
 
 
-def _run_and_finish(claimed: ClaimedJob, context: LeasedJobContext) -> None:
+def _run_and_finish(claimed: ClaimedJob, context: LeasedJobContext, lease: timedelta) -> None:
     try:
         result = _run_handler(claimed, context)
     except LeaseLost:
         raise
     except JobCancelled:
-        with session_scope() as session:
-            leases.finish_cancelled(session, claimed)
+        _save_end(lambda session: leases.finish_cancelled(session, claimed), lease)
     except JobPaused:
-        with session_scope() as session:
-            leases.finish_stopped(session, claimed, "paused")
+        _save_end(lambda session: leases.finish_stopped(session, claimed, "paused"), lease)
     except JobInterrupted:
-        with session_scope() as session:
-            leases.finish_stopped(session, claimed, "interrupted")
-    except RetryableJobError as error:
-        _finish_failed(claimed, error, retryable=True, retry_after=error.retry_after)
-    except PermanentJobError as error:
-        _finish_failed(claimed, error, retryable=False)
-    except Exception:
+        _save_end(lambda session: leases.finish_stopped(session, claimed, "interrupted"), lease)
+    except JobError as error:
+        _finish_failed(claimed, error, lease)
+    except (Exception, SystemExit):
+        # SystemExit too: a library that calls sys.exit() must not take the worker along.
         # The owner sees this text; the traceback stays in the log.
         logger.exception("Job %s (%s) failed unexpectedly", claimed.id, claimed.kind)
-        unexpected = JobError("unexpected_error", "Something unexpected went wrong. The log has the details.")
-        _finish_failed(claimed, unexpected, retryable=True)
+        unexpected = RetryableJobError(
+            "unexpected_error", "Something unexpected went wrong. The log has the details."
+        )
+        _finish_failed(claimed, unexpected, lease)
     else:
-        with session_scope() as session:
-            leases.finish_succeeded(session, claimed, result)
+        _save_end(lambda session: leases.finish_succeeded(session, claimed, result), lease)
+
+
+def _save_end(save: Callable[[Session], None], lease: timedelta) -> None:
+    """Saves how the attempt ended, also when the database is just restarting.
+
+    Otherwise hours of finished work would run again. When an earlier try did reach the database, the
+    next one raises `LeaseLost`, which changes nothing.
+    """
+    give_up_at = time.monotonic() + lease.total_seconds()
+
+    while True:
+        try:
+            with session_scope() as session:
+                save(session)
+
+            return
+        except OperationalError:
+            if time.monotonic() >= give_up_at:
+                raise
+
+            logger.warning("Could not save how a job ended, trying again")
+            time.sleep(SAVE_AGAIN_SECONDS)
 
 
 def _run_handler(claimed: ClaimedJob, context: LeasedJobContext) -> Json | None:
@@ -170,18 +210,20 @@ def _run_handler(claimed: ClaimedJob, context: LeasedJobContext) -> Json | None:
     return handler.run(context, payload)
 
 
-def _finish_failed(
-    claimed: ClaimedJob, error: JobError, *, retryable: bool, retry_after: timedelta | None = None
-) -> None:
-    with session_scope() as session:
+def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> None:
+    retry_after = error.retry_after if isinstance(error, RetryableJobError) else None
+
+    def save(session: Session) -> None:
         leases.finish_failed(
             session,
             claimed,
             code=error.code,
             detail=error.detail,
-            retryable=retryable,
+            retryable=isinstance(error, RetryableJobError),
             retry_after=retry_after,
         )
+
+    _save_end(save, lease)
 
 
 @contextmanager
