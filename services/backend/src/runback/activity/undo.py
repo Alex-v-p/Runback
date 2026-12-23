@@ -18,6 +18,9 @@ them. When one changed since, it keeps its present value and the rest is undone.
 what was really put back: `restore` returns that when it differs from the plan. A part of which nothing
 was put back is tried again when the whole task is undone.
 
+A name in `changes` can also be a note that only helps `restore`. `is_note` names those: they are not
+compared with anything and always stay in the step.
+
 A task with parts is undone as a whole or not at all; one part can also be undone by itself. So every
 successful part needs field changes and a handler, otherwise the whole task cannot be undone. A task
 without `changes` of its own only groups its parts: whatever it changed itself must be in its `changes`
@@ -73,6 +76,8 @@ class UndoStep:
 
     event: ActivityEvent
     changes: Json
+    # Added to the summary when this is one part of what is undone.
+    note: str = ""
 
     @property
     def restored(self) -> Json:
@@ -116,6 +121,9 @@ class UndoHandler:
     # Whether this field of the event keeps its present value when it changed since, instead of
     # standing in the way of the undo.
     gives_way: Callable[[ActivityEvent, str], bool] = _never
+
+    # Whether this is a note for `restore` instead of a field.
+    is_note: Callable[[ActivityEvent, str], bool] = _never
 
     # Who may perform the undo.
     performers: frozenset[ActorType] = frozenset({"owner"})
@@ -228,6 +236,10 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
         effect: Json = {}
 
         for name, change in (item.changes or {}).items():
+            if _handlers[item.action].is_note(item, name):
+                effect[name] = {"before": change["after"], "after": change["before"]}
+                continue
+
             key = changed_field(item, name)
             value = restored_so_far.get(key, values.get(name))
 
@@ -287,7 +299,7 @@ def undo(db: Session, event_id: UUID, *, actor: Actor, source: str) -> ActivityE
                 db,
                 step.event,
                 step.changes,
-                f"{outcome}: {step.event.summary}",
+                f"{outcome}: {step.event.summary}{step.note}",
                 actor=actor,
                 source=source,
                 parent_event_id=compensation.id,

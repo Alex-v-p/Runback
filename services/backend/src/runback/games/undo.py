@@ -4,11 +4,14 @@ Only the rules that a decision made can block its undo: corrections, merges, nam
 game that something else depends on. The place of a recording in a playthrough never does:
 
 - A place that the decision changed goes back when no later decision touched it and it fits: the
-  playthrough is in use, and has the game of the recording.
+  playthrough is in use, and has the game of the recording. One that does not fit stays where it is, and
+  that counts for whether the others fit.
 - Every other place stays as it is now. A playthrough that holds recordings is never taken away, and
   neither is the game it needs.
 - A playthrough goes along when all its recordings have another game after the undo, for example because it
   had followed its folder. One in which the owner brought two games together keeps its own game.
+- When files become one recording again, a place that the owner chose since goes to that recording. When
+  both have one, that of the recording that stays wins, and the other is counted as not back.
 - The history entry says how many recordings are not back in the playthrough they were in.
 """
 
@@ -77,7 +80,12 @@ def gives_way(event: ActivityEvent, name: str) -> bool:
         # A correction also marks the recording as reviewed. The correction itself is what counts then.
         return any(_parse(event, other)[0] == "game_rule" for other in event.changes or {})
 
-    return row_type == "playthrough" or field_name in (OWN_PLACE, EARLIER_PLAYTHROUGH)
+    return row_type == "playthrough" or field_name == OWN_PLACE
+
+
+def is_note(event: ActivityEvent, name: str) -> bool:
+    """Whether this only tells where recordings were. Other decisions can say it of the same playthrough."""
+    return _parse(event, name)[2] in (EARLIER_MEMBERS, EARLIER_PLAYTHROUGH)
 
 
 def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> Mapping[str, Any] | None:
@@ -149,6 +157,8 @@ class _Undo:
         # Recordings that become part of another one again.
         self.joined: set[UUID] = set()
         self.kept_games: set[str] = set()
+        # The playthroughs that recordings lose because this undo makes them one recording again.
+        self.given_up: dict[UUID, UUID] = {}
 
     def run(self) -> Restored:
         # Takes in what changed on disk first, so that the rest is about this undo only.
@@ -165,7 +175,6 @@ class _Undo:
         self._add_places_of_corrected_recordings()
 
         self._give_places_back()
-        self._leave_unsuggested_places()
 
         for playthrough in self._in_use():
             self._follow_recordings(playthrough, self._owner_members(playthrough))
@@ -348,13 +357,17 @@ class _Undo:
         their_place = read_field(shown, OWN_PLACE)
 
         if not their_place or their_place["playthrough_id"] != place["playthrough_id"]:
-            # One recording cannot be in two playthroughs, and both were chosen since.
-            if their_place and their_place["playthrough_id"] is not None and self._changed_later([theirs]):
-                raise Conflict(
-                    f"“{recording_label(self.db, shown)}” and its copy are in two playthroughs now. Put them"
-                    " in the same one first.",
-                    code="undo_choose_playthrough",
-                )
+            is_theirs_later = bool(self._changed_later([theirs]))
+
+            # ASSUMPTION(contract 23): one recording cannot be in two playthroughs. When the owner chose both
+            # since, the recording that stays keeps its own, and the copy has its place again once separated.
+            if is_theirs_later and their_place and their_place["playthrough_id"] is not None:
+                self.given_up[recording.id] = UUID(place["playthrough_id"])
+                return
+
+            # What the decision itself changed is compared with the place from before it.
+            if shown.playthrough_id is not None and theirs not in self.values_before:
+                self.given_up[shown.id] = shown.playthrough_id
 
             self._follow(shown, OWN_PLACE, place)
             self._remember_as_moved(recording, their_place, place)
@@ -381,44 +394,88 @@ class _Undo:
     # ------------------------------------------------------------ places
 
     def _give_places_back(self) -> None:
-        returning: dict[UUID, list[tuple[Recording, Json]]] = defaultdict(list)
+        """Decides for all playthroughs together: a recording that cannot go back stays where it is, and then
+        others may not fit there. So it is tried again without that one, until all the others fit.
+        """
+        places = self._places_to_give_back()
+        staying: set[UUID] = set()
+
+        while True:
+            steps, followed = list(self.steps), dict(self.followed)
+            values_now, values_before = dict(self.values_now), dict(self.values_before)
+            attempt = self.db.begin_nested()
+            misfits = self._try_places(places, staying)
+
+            if not misfits:
+                attempt.commit()
+                return
+
+            attempt.rollback()
+            self.steps, self.followed = steps, followed
+            self.values_now, self.values_before = values_now, values_before
+            self.titles = TitleBook(self.db)
+            staying |= misfits
+
+    def _places_to_give_back(self) -> dict[UUID, Json | None]:
         places = {
             UUID(item_id): value
             for (_, item_id, name), value in self.values_before.items()
             if name == OWN_PLACE
         }
-        joined_since = self._joined_since(places)
 
         # A separated recording still has the place from before it was joined.
         for recording_id in self.separated - places.keys():
             places[recording_id] = read_field(self.db.get_one(Recording, recording_id), OWN_PLACE)
 
-        for recording_id, place in sorted(places.items()):
+        joined_since = self._joined_since(places)
+
+        return {item: place for item, place in sorted(places.items()) if item not in joined_since}
+
+    def _try_places(self, places: Mapping[UUID, Json | None], staying: Collection[UUID]) -> set[UUID]:
+        """Gives all places back but those of `staying`. Returns the recordings that turn out not to fit."""
+        returning: dict[UUID, list[tuple[Recording, Json]]] = defaultdict(list)
+
+        for recording_id, place in places.items():
             recording = self.db.get_one(Recording, recording_id)
 
-            if recording_id in joined_since:
-                continue
-
-            if recording.merged_into_id is None and place and place["playthrough_id"]:
+            if recording_id in staying:
+                if recording_id in self.separated:
+                    self._follow(recording, OWN_PLACE, None)
+            elif recording.merged_into_id is None and place and place["playthrough_id"]:
                 returning[UUID(place["playthrough_id"])].append((recording, place))
             else:
                 write_field(recording, OWN_PLACE, place)
 
         self.db.flush()
-        on_their_way = {recording.id for group in returning.values() for recording, _ in group}
+        # Without those that only get another number in the same playthrough.
+        on_their_way = {
+            recording.id
+            for playthrough_id, group in returning.items()
+            for recording, _ in group
+            if recording.playthrough_id != playthrough_id or recording.id in self.separated
+        }
+        misfits: set[UUID] = set()
 
         for playthrough_id, group in sorted(returning.items()):
             playthrough = self.db.get_one(Playthrough, playthrough_id)
-            staying = [item for item in self._owner_members(playthrough) if item.id not in on_their_way]
-            fitting = self._fitting(playthrough, staying, [recording for recording, _ in group])
+            arriving = [recording for recording, _ in group if recording.id in on_their_way]
+            # Some of the group can be in it already, because their folder suggests it.
+            present = {item.id: item for item in (*self._owner_members(playthrough), *(row for row, _ in group))}
+            others = [item for item in present.values() if item.id not in on_their_way]
+            misfits |= {item.id for item in arriving} - self._fitting(playthrough, others, arriving)
 
+        if misfits:
+            return misfits
+
+        for group in returning.values():
             for recording, place in group:
-                if recording.id in fitting:
-                    write_field(recording, OWN_PLACE, place)
-                elif recording.id in self.separated:
-                    self._follow(recording, OWN_PLACE, None)
+                write_field(recording, OWN_PLACE, place)
 
         self.db.flush()
+
+        return self._not_suggested(
+            item for item, place in places.items() if place is None and item not in staying
+        )
 
     def _fitting(
         self, playthrough: Playthrough, staying: Sequence[Recording], returning: Sequence[Recording]
@@ -444,14 +501,7 @@ class _Undo:
         if self.titles.final(playthrough.game_id) is not None:
             games = games | {playthrough.game_id}
 
-        fitting = {
-            item.id
-            for item in returning
-            if item.game_id in games
-            or (item.game_id is None and games)
-            # Another number in the same playthrough always fits.
-            or (item.playthrough_id == playthrough.id and item.id not in self.separated)
-        }
+        fitting = {item.id for item in returning if item.game_id in games or (item.game_id is None and games)}
 
         if step is not None and fitting:
             self.steps.append(step)
@@ -460,33 +510,22 @@ class _Undo:
 
         return fitting
 
-    def _leave_unsuggested_places(self) -> None:
-        """Where a suggestion applied before, but its playthrough does not take the recording back now, the
-        recording stays where it is.
-        """
+    def _not_suggested(self, recording_ids: Iterable[UUID]) -> set[UUID]:
+        """Where a suggestion applied before, but its playthrough does not take the recording back now."""
         expected = self._earlier_playthroughs()
-        waiting: list[tuple[Recording, UUID]] = []
-
-        for (_, item_id, name), value in self.values_before.items():
-            if name != OWN_PLACE or value is not None:
-                continue
-
-            recording = self.db.get_one(Recording, UUID(item_id))
-            playthrough_id = expected.get(recording.id)
-
-            if playthrough_id is not None and recording.merged_into_id is None:
-                waiting.append((recording, playthrough_id))
+        waiting = [
+            recording
+            for recording_id in recording_ids
+            if expected.get(recording_id) is not None
+            and (recording := self.db.get_one(Recording, recording_id)).merged_into_id is None
+        ]
 
         if not waiting:
-            return
+            return set()
 
         self._refresh()
 
-        for recording, playthrough_id in waiting:
-            if recording.playthrough_id != playthrough_id and read_field(recording, OWN_PLACE) is None:
-                write_field(recording, OWN_PLACE, self.values_now[_field(recording, OWN_PLACE)])
-
-        self.db.flush()
+        return {item.id for item in waiting if item.playthrough_id != expected[item.id]}
 
     def _follow_recordings(self, playthrough: Playthrough, members: Sequence[Recording]) -> None:
         """Gives a playthrough the game of its recordings when this undo made them differ."""
@@ -584,23 +623,31 @@ class _Undo:
         done: list[UndoStep] = []
 
         for step in self.steps:
-            changes = {
-                name: change
-                for name, change in step.changes.items()
-                if _parse(step.event, name) in put_back or self._is_back(step, name)
-            }
-            done.append(UndoStep(step.event, changes))
+            changes: Json = {}
+            note = ""
+
+            for name, change in step.changes.items():
+                changed = _parse(step.event, name)
+
+                if changed[2] == EARLIER_MEMBERS:
+                    left = change["after"]
+                    back = [item for item in left if self._is_in(UUID(item), UUID(changed[1]))]
+
+                    if back:
+                        changes[name] = {**change, "after": back}
+
+                    if back and len(back) < len(left):
+                        note = f" {len(back)} of {len(left)} came back."
+                elif changed in put_back:
+                    changes[name] = change
+
+            done.append(UndoStep(step.event, changes, note))
 
         return done
 
-    def _is_back(self, step: UndoStep, name: str) -> bool:
-        """For the line about recordings that left a suggested playthrough."""
-        _, playthrough_id, field_name = _parse(step.event, name)
-
-        return field_name == EARLIER_MEMBERS and any(
-            self.db.get_one(Recording, UUID(item)).playthrough_id == UUID(playthrough_id)
-            for item in step.changes[name]["after"]
-        )
+    def _is_in(self, recording_id: UUID, playthrough_id: UUID) -> bool:
+        """Also when the recording is shown as part of another one."""
+        return resolve_recording(self.db, recording_id).playthrough_id == playthrough_id
 
     def _other_changes(self) -> Json:
         changes: Json = {}
@@ -650,17 +697,14 @@ class _Undo:
     def _recordings_not_back(self) -> int:
         earlier = {item: found for item, found in self._earlier_playthroughs().items() if found is not None}
         joined_since = self._joined_since(earlier)
-        number = 0
+        # Those that the decision found as part of another recording have no place of their own.
+        expected = {
+            item: found
+            for item, found in earlier.items()
+            if item in joined_since or self.db.get_one(Recording, item).merged_into_id is None
+        }
 
-        for recording_id, playthrough_id in earlier.items():
-            recording = self.db.get_one(Recording, recording_id)
-
-            if recording.merged_into_id is not None:
-                number += recording_id in joined_since
-            else:
-                number += recording.playthrough_id != playthrough_id
-
-        return number
+        return sum(not self._is_in(item, found) for item, found in (expected | self.given_up).items())
 
     def _note(self, not_back: int) -> str:
         sentences = [

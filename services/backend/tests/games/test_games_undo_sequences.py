@@ -43,6 +43,8 @@ GAMES = ("Moon Ink", "Paper Summit", "Orchid Circuit")
 DECISIONS_PER_SEQUENCE = 22
 # These only change places and playthroughs, so their undo is never refused.
 ONLY_PLACES = {"make_playthrough", "split", "reorder", "take_out", "take_apart", "add"}
+# None of these is about a place. See `REASONS` in activity/undo.py, and games/undo.py.
+REFUSED_FOR_A_RULE = {"undo_already_undone", "undo_changed_since", "undo_target_gone"}
 # An undo once crashed on a joined copy, or left a playthrough in a removed game, in these.
 SEEDS_THAT_FOUND_A_LOSS = (443, 456, 525, 608, 617, 786)
 
@@ -90,6 +92,14 @@ class Snapshot:
             if in_use and game_id not in self.live_games and (origin == "owner" or item in holding)
         }
 
+    def in_other_game(self) -> dict[UUID, UUID]:
+        """By recording that the owner placed: its playthrough, when that belongs to another game."""
+        return {
+            item: found
+            for item, found in self.shown_in().items()
+            if self.games[item] not in (None, self.playthroughs[found][0])
+        }
+
     def in_other_game_than_all_recordings(self) -> set[UUID]:
         """Playthroughs of which no recording has their game. One can hold two games: then the owner put
         them together, and a later undo parted the games again.
@@ -127,7 +137,9 @@ class Decision:
         return changed - self.given_back
 
     def not_back(self, now: Snapshot) -> set[UUID]:
-        """Of the recordings that this decision took somewhere else: those that are not where they were."""
+        """Of the recordings that this decision took somewhere else: those that are not where they were. What
+        became a copy since is where the recording that shows it is.
+        """
         return {
             item
             for item, playthrough_id in self.before.shown.items()
@@ -138,8 +150,28 @@ class Decision:
                 or self.after.places[item] != self.before.places[item]
                 or self.after.shown[item] != playthrough_id
             )
-            and (now.joined[item] is not None or now.shown[item] != playthrough_id)
+            and now.shown[now.visible(item)] != playthrough_id
         }
+
+    def moved_by_joining(self, before: Snapshot, now: Snapshot, placed_later: set[UUID]) -> set[UUID]:
+        """What lost its playthrough because undoing a separation made it one recording again: a copy that
+        the owner placed since, or the original that it went to.
+        """
+        copies = {item for item in self.changed_joins() if before.joined[item] != now.joined[item]}
+        copies = {item for item in copies if now.joined[item] is not None}
+        lost = {
+            item
+            for item in copies & placed_later
+            if before.playthrough_of(item) not in (None, now.shown[now.visible(item)])
+        }
+
+        for item in {now.visible(copy) for copy in copies}:
+            is_place_changed = self.after.places[item] != self.before.places[item]
+
+            if not is_place_changed and before.shown[item] not in (None, now.shown[item]):
+                lost.add(item)
+
+        return lost
 
     def changed_joins(self) -> set[UUID]:
         return {item for item, into_id in self.after.joined.items() if into_id != self.before.joined[item]}
@@ -398,13 +430,15 @@ class Owner:
             self.db.rollback()
             # Every part may have been undone by itself.
             assert decision.name not in ONLY_PLACES or str(error) == "undo_already_undone"
+            assert str(error) in REFUSED_FOR_A_RULE, decision.name
             assert self.snapshot() == before
             assert set(self.db.scalars(select(ActivityEvent.id))) == events_before
             return False
 
         after = self.snapshot()
         self._check_undone(decision, before, after)
-        assert number == len(decision.not_back(after)), (decision.name, self._story())
+        moved = decision.moved_by_joining(before, after, self._touched_after(decision))
+        assert number == len(decision.not_back(after) | moved), (decision.name, self._story())
         decision.is_undone = True
 
         return True
@@ -442,6 +476,7 @@ class Owner:
         assert not changed & self._touched_after(decision), story
         assert all(after.places[item] == decision.before.places[item] for item in changed), story
         self._check_grouping(before, after, story)
+        self._check_new_mismatches(decision, before, after, story)
 
         if target_id in decision.changed_places() and decision.before.joined[target_id] is None:
             assert number == (target_id in decision.not_back(after)), story
@@ -498,10 +533,13 @@ class Owner:
             expected_join = (decision.before if item in joins else before).joined[item]
             assert after.joined[item] == expected_join, story
 
-        # What the owner placed later is shown in the same playthrough, also as part of another recording.
-        for item, playthrough_id in before.shown_in().items():
-            if item in touched:
-                assert after.shown[after.visible(item)] == playthrough_id, story
+        # What the owner placed later is shown in the same playthrough, also as part of another recording,
+        # unless the owner placed that one later too.
+        placed_later = {item: found for item, found in before.shown_in().items() if item in touched}
+
+        for item, playthrough_id in placed_later.items():
+            shown = after.visible(item)
+            assert after.shown[shown] == placed_later.get(shown, playthrough_id), story
 
         joined_again = {after.visible(item) for item in joins if after.joined[item] is not None}
         separated = {item for item in joins if after.joined[item] is None}
@@ -518,22 +556,42 @@ class Owner:
 
             assert after.places[item] in options, story
 
-        self._check_returned(before, after, story)
         self._check_grouping(before, after, story)
+        self._check_new_mismatches(decision, before, after, story)
 
-    def _check_returned(self, before: Snapshot, after: Snapshot, story: object) -> None:
-        """A recording that came back has the game of the playthrough, or of others that stayed in it."""
-        placed_before, placed_after = before.shown_in(), after.shown_in()
-        returned = {item for item, found in placed_after.items() if placed_before.get(item) != found}
+    def _check_new_mismatches(
+        self, decision: Decision, before: Snapshot, after: Snapshot, story: object
+    ) -> None:
+        """No recording is newly in a playthrough of another game, unless the owner grouped it across games
+        that the undone decision had brought together, or it returns to others of its game that are there.
+        """
+        placed_before, already = before.shown_in(), before.in_other_game()
 
-        for item in returned:
-            playthrough_id = placed_after[item]
-            stayed = {
-                after.games[other]
-                for other, found in placed_after.items()
-                if found == playthrough_id and other not in returned
+        for item, found in after.in_other_game().items():
+            if already.get(item) == found:
+                continue
+
+            game_id = after.games[item]
+            others = {
+                other
+                for other, playthrough_id in after.shown_in().items()
+                if playthrough_id == found and placed_before.get(other) == found and other != item
             }
-            assert after.games[item] in {None, after.playthroughs[playthrough_id][0], *stayed}, story
+
+            if placed_before.get(item) != found:
+                assert game_id in {after.games[other] for other in others}, story
+                continue
+
+            # It stayed where it is. Then the undo parted the games, by its own rule.
+            own_games = [
+                snapshot.playthroughs[found][0] if found in snapshot.playthroughs else None
+                for snapshot in (decision.before, decision.after)
+            ]
+            # After a rename no recording may have the game from before, and then it goes with most of them.
+            is_playthrough_parted = own_games[0] != own_games[1] and (
+                own_games[0] == after.playthroughs[found][0] or self.has_renames
+            )
+            assert before.games[item] != game_id or is_playthrough_parted, story
 
     # ------------------------------------------------------------ choices
 
@@ -625,7 +683,7 @@ class Owner:
         ).event_id
 
 
-@pytest.mark.parametrize("seed", [*range(30), 64])
+@pytest.mark.parametrize("seed", [*range(30), 64, 30045])
 def test_an_undo_only_changes_places_that_its_decision_changed(library: Library, seed: int):
     """Undone in any order. In every third sequence, folders are renamed as well."""
     owner = Owner(library, seed)
@@ -644,7 +702,7 @@ def test_an_undo_only_changes_places_that_its_decision_changed(library: Library,
         owner.undo(owner.random.choice(standing))
 
 
-@pytest.mark.parametrize("seed", [*range(200, 220), 10036, *SEEDS_THAT_FOUND_A_LOSS])
+@pytest.mark.parametrize("seed", [*range(200, 220), 10036, 41042, *SEEDS_THAT_FOUND_A_LOSS])
 def test_decisions_about_the_same_recordings_are_undone_in_any_order(library: Library, seed: int):
     """Few files, so that later decisions build on earlier ones, such as copies of copies."""
     owner = Owner(library, seed, is_small=True)
@@ -661,7 +719,7 @@ def test_decisions_about_the_same_recordings_are_undone_in_any_order(library: Li
             owner.undo(decision)
 
 
-@pytest.mark.parametrize("seed", [*range(300, 330), 5050, 21121])
+@pytest.mark.parametrize("seed", [*range(300, 330), 5050, 21121, 41116])
 def test_suggested_playthroughs_and_single_parts_keep_the_rule(library: Library, seed: int):
     """A part can be undone by itself, so a suggested playthrough can hold places of the owner."""
     owner = Owner(library, seed, is_small=seed % 2 == 0, has_runs=True)
