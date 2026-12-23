@@ -64,4 +64,22 @@ describe('Button', () => {
 
     expect(fixture.componentInstance.presses).toBe(0);
   });
+
+  it('says why after Enter or a finger, and not after a mouse, which has the hint', async () => {
+    const fixture = TestBed.createComponent(Host);
+    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+
+    const clickBy = (pointerType: string) =>
+      button.dispatchEvent(
+        new PointerEvent('click', { bubbles: true, cancelable: true, pointerType }),
+      );
+
+    fixture.componentInstance.reason.set('Still recording');
+    await fixture.whenStable();
+    clickBy('mouse');
+    clickBy('');
+    clickBy('touch');
+
+    expect(said).toEqual(['Still recording', 'Still recording']);
+  });
 });

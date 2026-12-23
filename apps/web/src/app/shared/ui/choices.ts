@@ -75,7 +75,21 @@ export class Choices {
 
       const chosen = host.querySelector('[aria-pressed="true"]');
 
-      chosen?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (chosen) {
+        scrollSideways(host, chosen);
+      }
     });
+  }
+}
+
+/** Only the part itself: `scrollIntoView` would scroll the page as well. */
+function scrollSideways(host: HTMLElement, chosen: Element): void {
+  const room = host.getBoundingClientRect();
+  const item = chosen.getBoundingClientRect();
+
+  if (item.left < room.left) {
+    host.scrollLeft -= room.left - item.left;
+  } else if (item.right > room.right) {
+    host.scrollLeft += item.right - room.right;
   }
 }

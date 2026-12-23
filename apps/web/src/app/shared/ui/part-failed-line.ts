@@ -1,5 +1,13 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  inject,
+  input,
+  output,
+} from '@angular/core';
 
+import { keepFocusIn } from '../../core/keyboard/focus';
 import { Button } from './button';
 import { Icon } from './icon';
 
@@ -17,7 +25,7 @@ import { Icon } from './icon';
       <span>{{ text() }}</span>
     </span>
 
-    <button appButton type="button" size="small" (click)="tryAgain.emit()">
+    <button appButton type="button" size="small" (click)="press()">
       <app-icon name="refresh" [size]="18" />
       Try again
     </button>
@@ -29,4 +37,12 @@ export class PartFailedLine {
   readonly text = input.required<string>();
 
   readonly tryAgain = output<void>();
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
+  protected press(): void {
+    // The line leaves while it tries again; what holds it stays.
+    keepFocusIn(this.host.parentElement);
+    this.tryAgain.emit();
+  }
 }

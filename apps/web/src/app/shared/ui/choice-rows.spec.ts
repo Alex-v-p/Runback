@@ -27,4 +27,15 @@ describe('ChoiceRows', () => {
     expect(fixture.componentInstance.chosen()).toEqual(['c']);
     expect([...rows].map((row) => row.tabIndex)).toEqual([-1, -1, 0]);
   });
+
+  it('stays reachable with Tab when the chosen row is no longer there', async () => {
+    const fixture = TestBed.createComponent(ChoiceRows);
+
+    fixture.componentRef.setInput('label', 'Game');
+    fixture.componentRef.setInput('rows', [{ value: 'a', title: 'A' }]);
+    fixture.componentRef.setInput('chosen', ['gone']);
+    await fixture.whenStable();
+
+    expect(fixture.nativeElement.querySelector('button').tabIndex).toBe(0);
+  });
 });

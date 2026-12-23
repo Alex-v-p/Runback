@@ -1,8 +1,10 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   effect,
+  inject,
   input,
   output,
   signal,
@@ -10,6 +12,7 @@ import {
 
 import type { Load } from '../../core/api/load';
 import { ERROR_TEXT } from '../../core/format/errors';
+import { keepFocusIn } from '../../core/keyboard/focus';
 import { Button } from './button';
 import { Icon } from './icon';
 import { PartFailedLine } from './part-failed-line';
@@ -17,6 +20,8 @@ import { ShapeKind, Shapes } from './shapes';
 import { StatePanel } from './state-panel';
 
 const READ_OUT_AFTER_MS = 1_000;
+
+const PAGE_FAILED = 'This page couldn’t be loaded';
 
 /**
  * Draws a `createLoad` (rule 381): nothing, grey shapes, after 10 seconds a line with Try again,
@@ -29,6 +34,9 @@ const READ_OUT_AFTER_MS = 1_000;
   template: `
     <span class="sr-only" role="status">{{ readOut() }}</span>
 
+    <!-- Always there: a region that arrives with its words is often not read out. -->
+    <span class="sr-only" role="alert">{{ failure() }}</span>
+
     @switch (load().phase()) {
       @case ('ready') {
         <ng-content />
@@ -38,7 +46,7 @@ const READ_OUT_AFTER_MS = 1_000;
         @if (part()) {
           <app-part-failed-line [text]="partText()" (tryAgain)="load().reload()" />
         } @else {
-          <app-state-panel icon="alert" heading="This page couldn’t be loaded" [text]="pageText">
+          <app-state-panel icon="alert" [heading]="pageFailed" [text]="pageText">
             <button appButton type="button" (click)="load().reload()">
               <app-icon name="refresh" [size]="18" />
               Try again
@@ -85,13 +93,28 @@ export class Loading {
   /** See details on a page that failed. */
   readonly detailsAsked = output<void>();
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
+  protected readonly pageFailed = PAGE_FAILED;
+
   protected readonly pageText = 'Your files and everything you saved are fine.';
 
   protected readonly partText = computed(() => ERROR_TEXT.partFailed(this.part()));
 
   protected readonly readOut = signal('');
 
+  protected readonly failure = computed(() =>
+    !this.part() && this.load().phase() === 'failed' ? PAGE_FAILED : '',
+  );
+
   constructor() {
+    // A button of a failed or slow load also leaves when a look by itself gets an answer. An
+    // effect runs before the view follows, so the button still has the focus here.
+    effect(() => {
+      this.load().phase();
+      keepFocusIn(this.host);
+    });
+
     // "Loading" is read out only when it takes a while (rule 168).
     effect((onCleanup) => {
       const phase = this.load().phase();

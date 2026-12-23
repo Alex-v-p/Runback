@@ -35,7 +35,13 @@ const KINDS: Readonly<Record<ButtonKind, string>> = {
 };
 
 // The same look for "can't be used yet" and "at work", also for a main button (S10).
-const GREYED = 'cursor-default border-edge bg-transparent text-text opacity-60';
+// Faded colours and no opacity, which would fade the hint with the reason too.
+const GREYED = 'cursor-default border-edge/60 bg-transparent text-text/60';
+
+const HINT =
+  'pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-max max-w-64 rounded-control ' +
+  'border border-edge bg-raised px-3 py-1.5 text-left text-small text-text ' +
+  'group-focus-visible/button:block';
 
 /**
  * Every button. A greyed one stays reachable with Tab, says its reason and does nothing; a busy one
@@ -52,6 +58,8 @@ const GREYED = 'cursor-default border-edge bg-transparent text-text opacity-60';
 
     @if (reason()) {
       <span class="sr-only" [id]="reasonId">{{ reason() }}</span>
+
+      <span [class]="hintClasses" aria-hidden="true">{{ reason() }}</span>
     }
   `,
   host: {
@@ -82,13 +90,18 @@ export class Button {
 
   protected readonly reasonId = nextId('reason');
 
+  protected readonly hintClasses = HINT;
+
   protected readonly isOff = computed(() => this.off() || !!this.reason() || !!this.busy());
 
   protected readonly classes = computed(() => {
     // An empty `appButton` is the ordinary one.
     const kind = this.kind() || 'secondary';
 
-    return `${BASE} ${SIZES[this.size()]} ${this.isOff() ? GREYED : KINDS[kind]}`;
+    // What the hint stands on. Only then, so a caller can place other buttons itself.
+    const anchor = this.reason() ? 'group/button relative' : '';
+
+    return `${BASE} ${SIZES[this.size()]} ${this.isOff() ? GREYED : KINDS[kind]} ${anchor}`;
   });
 
   constructor() {
@@ -104,7 +117,10 @@ export class Button {
       event.preventDefault();
       event.stopImmediatePropagation();
 
-      if (this.reason()) {
+      // A mouse has the hint on resting. A finger, a pen and Enter get the message.
+      const byMouse = (event as PointerEvent).pointerType === 'mouse';
+
+      if (this.reason() && !byMouse) {
         sayReason(this.reason());
       }
     };

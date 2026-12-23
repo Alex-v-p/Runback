@@ -18,6 +18,9 @@ const TRYING_ACTIONS: ReadonlySet<StateAction> = new Set([
   'checkRest',
 ]);
 
+/** These only open a page, so nothing stops them (S07). */
+const OPENING_ACTIONS: ReadonlySet<StateAction> = new Set(['whatToDo', 'decideInSources']);
+
 /** The buttons that go with a state (rule 28). A place that is away never greys Try again. */
 @Component({
   selector: 'app-state-actions',
@@ -29,7 +32,7 @@ const TRYING_ACTIONS: ReadonlySet<StateAction> = new Set([
         type="button"
         size="small"
         [busy]="trying() && isTry(action) ? tryingLabel : ''"
-        [blocked]="reason()"
+        [blocked]="isOpening(action) ? '' : reason()"
         (click)="chosen.emit(action)"
       >
         {{ labels[action] }}
@@ -57,6 +60,10 @@ export class StateActions {
   protected readonly labels = STATE_ACTION_LABELS;
 
   protected readonly tryingLabel = TRYING_LABEL;
+
+  protected isOpening(action: StateAction): boolean {
+    return OPENING_ACTIONS.has(action);
+  }
 
   protected isTry(action: StateAction): boolean {
     return TRYING_ACTIONS.has(action);
