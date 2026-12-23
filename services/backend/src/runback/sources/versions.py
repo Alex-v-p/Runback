@@ -4,12 +4,12 @@ Runback never moves it by itself: a bookmark at 10:00 may show something else in
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session, aliased
 
 from runback.activity.models import ActivityEvent
@@ -90,15 +90,53 @@ def changed_files(db: Session) -> list[ChangedFile]:
     ).all()
     files = [ChangedFile(entry, versions_of(db, entry.id)) for entry in entries]
 
-    return [file for file in files if any(_is_left_behind(db, version) for version in file.versions)]
+    return [
+        file for file in files if any(_is_left_behind(db, file.entry, version) for version in file.versions)
+    ]
 
 
-def _is_left_behind(db: Session, version: FileVersion) -> bool:
+def _is_left_behind(db: Session, entry: Entry, version: FileVersion) -> bool:
     """Not when a file still holds that version: this one, after it was put back, or a copy."""
-    return (
-        version.seen_until is not None
-        and bool(version.owner_data)
-        and not owner_data.is_held_by_a_file(db, [version.content.id])
+    data = version.owner_data
+
+    if version.seen_until is None or not data:
+        return False
+
+    if owner_data.is_held_by_a_file(db, [version.content.id]):
+        return False
+
+    can_still_move = replace(data, bookmarks=data.bookmarks - data.bookmarks_that_stay)
+
+    # Bookmarks that stay would keep the file listed for good, so carrying over once settles them.
+    return bool(can_still_move) or not _was_carried_over(db, entry, version.content.id)
+
+
+def _was_carried_over(db: Session, entry: Entry, from_content_id: UUID) -> bool:
+    """To the version that is there now, and not undone."""
+    carry_over_id = db.scalar(
+        _standing_carry_overs(entry.id)
+        .with_only_columns(ActivityEvent.id)
+        .where(
+            ActivityEvent.changes["old_content_id"].astext == str(from_content_id),
+            ActivityEvent.changes["new_content_id"].astext == str(entry.content_id),
+        )
+        .limit(1)
+    )
+
+    return carry_over_id is not None
+
+
+def _standing_carry_overs(entry_id: UUID) -> Select[ActivityEvent]:
+    """Those that were not undone."""
+    undone = aliased(ActivityEvent)
+
+    return select(ActivityEvent).where(
+        ActivityEvent.target_type == "entry",
+        ActivityEvent.target_id == str(entry_id),
+        ActivityEvent.action == CARRIED_OVER,
+        ~select(undone.id)
+        .where(undone.corrects_event_id == ActivityEvent.id, undone.action == CARRY_OVER_UNDONE)
+        .exists(),
     )
 
 
@@ -129,13 +167,21 @@ def carry_over(
     # Taking those of a recording that another file still shows would take them from that file.
     is_shared = owner_data.is_shown_by_a_file(db, from_content_id)
     stayed = owner_data.count_on_other_recording(db, from_content_id, entry.content_id) if is_shared else 0
+    pages_that_stayed = owner_data.count_pages_that_stay(db, from_content_id, entry.content_id)
     moved = owner_data.move_between_contents(
         db, from_content_id, entry.content_id, with_recording=not is_shared
     )
-    summary = f"Moved your marks and notes to the new version of {entry.name}"
+    summary = (
+        f"Moved your marks and notes to the new version of {entry.name}"
+        if any(moved["moved"].values())
+        else f"Left your marks and notes with the earlier version of {entry.name}"
+    )
 
     if stayed:
         summary += ". Notes and corrections for the whole recording stayed with the other files that show it"
+
+    if pages_that_stayed:
+        summary += ". Bookmarks on pages that you marked again stayed with the earlier version"
 
     record(
         db,
@@ -145,7 +191,7 @@ def carry_over(
         target_id=entry.id,
         target_label=entry.name,
         summary=summary,
-        changes={**moved, "stayed_on_recording": stayed},
+        changes={**moved, "stayed_on_recording": stayed, "pages_that_stayed": pages_that_stayed},
         source="sources",
     )
     announce(db, db.get_one(Content, entry.content_id), entry)
@@ -158,17 +204,8 @@ def undo_carry_over(
 ) -> list[FileVersion]:
     """Takes back the last carry-over of this file that was not undone yet."""
     entry = _file(db, entry_id)
-    undone = aliased(ActivityEvent)
     event = db.scalars(
-        select(ActivityEvent)
-        .where(
-            ActivityEvent.target_type == "entry",
-            ActivityEvent.target_id == str(entry_id),
-            ActivityEvent.action == CARRIED_OVER,
-            ~select(undone.id)
-            .where(undone.corrects_event_id == ActivityEvent.id, undone.action == CARRY_OVER_UNDONE)
-            .exists(),
-        )
+        _standing_carry_overs(entry_id)
         .order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
         .limit(1)
     ).one_or_none()
@@ -182,7 +219,11 @@ def undo_carry_over(
         raise Conflict("This file changed again since, so this cannot be undone.", code="cannot_undo")
 
     kept = owner_data.undo_move_between_contents(db, changes)
-    summary = f"Moved your marks and notes back to the earlier version of {entry.name}"
+    summary = (
+        f"Moved your marks and notes back to the earlier version of {entry.name}"
+        if any(changes["moved"].values())
+        else f"Took back that you left your marks and notes with the earlier version of {entry.name}"
+    )
 
     if kept:
         summary += f". What you changed since stayed with the new version: {', '.join(kept)}"

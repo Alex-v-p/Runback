@@ -17,10 +17,11 @@ from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
-from runback.media import service
+from runback.media import processing, service
 from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.jobs import RETRY_JOB, RetryPayload
+from runback.media.pictures import sheet_key
 from runback.media.ranges import Span
 from runback.sources.local import LocalFileSource
 from tests.media.conftest import RUN_2, make_recording, overwrite
@@ -138,6 +139,40 @@ def test_a_place_that_took_too_long_is_not_called_damaged(
 
     [sheet] = service.get_assets(db, content_id, "seek_sheet")
     assert None not in (sheet.detail or {})["frames"]
+
+
+def test_a_place_that_takes_too_long_does_not_stop_the_other_sheets(
+    db: Session, add_video, run_jobs, tmp_path: Path, monkeypatch
+):
+    """Every way to find the picture of one place hangs, on the first of two sheets."""
+    extract = FFmpegTools.extract_frame
+    find_held_picture = service.extract_frame
+    places: list[float] = []
+
+    def hang_at_5_s(tools: FFmpegTools, video, at_ms: float, *arguments, **options) -> FrameImage:
+        places.append(at_ms)
+
+        if at_ms == 5000:
+            raise MediaToolError("tool_timeout", "Too slow.")
+
+        return extract(tools, video, at_ms, *arguments, **options)
+
+    def hang_after_5_s(*arguments, **options) -> FrameImage:
+        if places[-1] == 5000:
+            raise MediaToolError("tool_timeout", "Too slow.")
+
+        return find_held_picture(*arguments, **options)
+
+    monkeypatch.setattr(FFmpegTools, "extract_frame", hang_at_5_s)
+    monkeypatch.setattr(service, "extract_frame", hang_after_5_s)
+    content_id = add_video(make_recording(tmp_path, "clip.mkv", 120))
+    run_jobs()
+
+    assert places.count(5000) == 1
+    job = job_of(db, content_id, service.PICTURES_JOB)
+    assert (job.state, job.error_code) == ("queued", "tool_timeout")
+    states = {sheet.config_key: sheet.state for sheet in service.get_assets(db, content_id, "seek_sheet")}
+    assert states == {sheet_key(0): "pending", sheet_key(1): "ready"}
 
 
 # ---------------------------------------------------------------- a share with trouble
@@ -380,12 +415,55 @@ def test_a_version_that_misses_footage_is_tried_again(
         assert make_version(signed_in_client, content_id, run_jobs)["state"] != "ready"
 
     job = job_of(db, content_id, service.PREVIEW_JOB)
-    assert (job.state, job.error_code) == ("queued", "source_unreadable")
+    assert (job.state, job.error_code) == ("queued", "tool_failed")
 
     job.run_after = None
     db.commit()
     run_jobs()
     assert default_version(signed_in_client, content_id)["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("is_readable", "error_code", "asset_state"),
+    [(True, "tool_failed", "failed"), (False, "source_unreadable", "pending")],
+)
+def test_a_version_that_is_always_too_short_blames_the_source_only_when_it_cannot_be_read(
+    db: Session,
+    signed_in_client: TestClient,
+    add_video,
+    run_jobs,
+    tmp_path: Path,
+    monkeypatch,
+    is_readable: bool,
+    error_code: str,
+    asset_state: str,
+):
+    make_preview = FFmpegTools.make_preview
+
+    def stop_early(tools: FFmpegTools, video, output, plan: PreviewPlan, **limits) -> None:
+        make_preview(tools, video, output, PreviewPlan(None, 1, False, end_ms=6000), **limits)
+
+    def fail_to_read(*_arguments: object) -> int:
+        raise MediaToolError("source_unreadable", "Gone.")
+
+    content_id = add_video(make_recording(tmp_path, "clip.mkv", 15))
+    run_jobs()
+    monkeypatch.setattr(FFmpegTools, "make_preview", stop_early)
+
+    if not is_readable:
+        monkeypatch.setattr(processing, "read_directly", fail_to_read)
+
+    make_version(signed_in_client, content_id, run_jobs)
+
+    while (job := job_of(db, content_id, service.PREVIEW_JOB)).state == "queued":
+        job.run_after = None
+        db.commit()
+        run_jobs()
+
+    [asset] = service.get_assets(db, content_id, "preview")
+    assert (job.state, job.attempts, job.error_code) == ("failed", job.max_attempts, error_code)
+    assert asset.state == asset_state
+    assert ("offline" in (job.error_detail or "")) is not is_readable
 
 
 @pytest.mark.parametrize(

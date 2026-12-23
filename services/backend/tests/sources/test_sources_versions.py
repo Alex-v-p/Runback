@@ -9,7 +9,6 @@ import pytest
 from runback.core.errors import Conflict
 from runback.documents.models import DocumentInfo
 from runback.games.models import Game, GameRule, Recording, Rendition
-from runback.library.inputs import NOTE_LENGTH
 from runback.library.models import Bookmark, Note, PlaybackPosition
 from runback.media.models import MediaProbe
 from runback.moments.models import Moment
@@ -225,56 +224,44 @@ def mark_page_in_both_versions(library: Library, earlier: dict, newer: dict) -> 
     return TwiceMarked(entry.id, old_content_id, old_page, new_page)
 
 
-def test_a_note_on_a_page_that_was_marked_again_is_not_lost_from_sight(library: Library):
+def test_two_bookmarks_on_one_page_both_stay_as_they_are(library: Library):
     db = library.db
-    marked = mark_page_in_both_versions(
-        library,
-        {"title": "The map", "note": "The cave is behind the waterfall"},
-        {"title": "Map", "note": "Better scan"},
-    )
+    earlier = {"title": "The map", "note": "The cave is behind the waterfall"}
+    newer = {"title": "Map", "note": "Better scan"}
+    marked = mark_page_in_both_versions(library, earlier, newer)
+    new_content_id = marked.new_page.content_id
     [changed] = versions.changed_files(db)
     assert [version.owner_data.bookmarks for version in changed.versions] == [1, 1]
 
-    versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
+    after = versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
     db.expire_all()
 
-    assert marked.new_page.title == "Map"
-    assert marked.new_page.note == "Better scan\n\nThe map\n\nThe cave is behind the waterfall"
-    assert marked.old_page.note == "The cave is behind the waterfall"
+    old_page, new_page = marked.old_page, marked.new_page
+    assert (old_page.content_id, new_page.content_id) == (marked.old_content_id, new_content_id)
+    assert {"title": old_page.title, "note": old_page.note} == earlier
+    assert {"title": new_page.title, "note": new_page.note} == newer
+    # The earlier one is still counted, but there is nothing left to do for this file.
+    assert [version.owner_data.bookmarks for version in after] == [1, 1]
+    assert library.changes(versions.CARRIED_OVER)["pages_that_stayed"] == 1
     assert versions.changed_files(db) == []
 
     versions.undo_carry_over(db, marked.entry_id, ignore)
     db.expire_all()
 
-    assert (marked.new_page.title, marked.new_page.note) == ("Map", "Better scan")
-    assert len(versions.changed_files(db)) == 1
+    assert {"title": new_page.title, "note": new_page.note} == newer
+    assert [file.entry.id for file in versions.changed_files(db)] == [marked.entry_id]
 
 
-def test_undoing_keeps_a_page_note_that_was_changed_since(library: Library):
+def test_a_bookmark_that_stayed_is_looked_at_again_for_a_third_version(library: Library):
     db = library.db
     marked = mark_page_in_both_versions(library, {"note": "Behind the waterfall"}, {})
     versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
-    db.expire_all()
-    marked.new_page.note = "Behind the second waterfall"
-    db.flush()
+    assert versions.changed_files(db) == []
 
-    versions.undo_carry_over(db, marked.entry_id, ignore)
-    db.expire_all()
+    library.write(NOTES_PDF, b"%PDF-1.4 a third version")
+    library.scan()
 
-    assert marked.new_page.note == "Behind the second waterfall"
-    kept = library.changes(versions.CARRY_OVER_UNDONE)["kept_on_new_version"]
-    assert kept == ["page bookmarks"]
-
-
-def test_a_page_note_that_does_not_fit_stays_listed(library: Library):
-    db = library.db
-    marked = mark_page_in_both_versions(library, {"note": "a" * NOTE_LENGTH}, {"note": "Better scan"})
-
-    versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
-    db.expire_all()
-
-    assert marked.new_page.note == "Better scan"
-    assert len(versions.changed_files(db)) == 1
+    assert [file.entry.id for file in versions.changed_files(db)] == [marked.entry_id]
 
 
 # ---------------------------------------------------------------- what is really left behind
