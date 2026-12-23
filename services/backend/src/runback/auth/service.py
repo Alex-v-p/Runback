@@ -1,18 +1,44 @@
-"""Server-side sessions. Signing in, setup, rate limits and revocation arrive with the auth slice."""
+"""The single account and its server-side sessions: setup, sign-in, sign-out and password changes."""
 
 import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from runback.auth.models import AuthSession
+from runback.activity import service as activity
+from runback.auth import known_devices, limits, passwords
+from runback.auth.models import OWNER_ID, AuthSession, Owner
 from runback.core import clock
+from runback.core.config import get_settings
+from runback.core.db import session_scope
+from runback.core.errors import AppError, Conflict, Forbidden, InvalidRequest, NotFound
+from runback.core.models import AppSetting
 
 TOKEN_BYTES = 32
+
+# How stale `last_seen_at` may get, so that media range requests do not each write a row.
+SEEN_INTERVAL = timedelta(minutes=5)
+
+# The value in `.env.example`, which anyone can read.
+PLACEHOLDER_SETUP_TOKEN = "demo-placeholder-setup-token"
+
+RESET_CODE_KEY = "password_reset_code"
+RESET_CODE_LIFETIME = timedelta(minutes=15)
+# No 0, 1, I or O: the owner copies the code by hand.
+RESET_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+RESET_CODE_LENGTH = 16
+
+
+class SignInFailed(AppError):
+    status = 401
+    code = "sign_in_failed"
+    title = "Sign-in did not work"
 
 
 @dataclass(frozen=True)
@@ -22,6 +48,17 @@ class IssuedSession:
     session: AuthSession
     token: str = field(repr=False)
     csrf_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    """What a browser gets when its owner signs in."""
+
+    issued: IssuedSession
+    device_token: str = field(repr=False)
+
+
+# ---------------------------------------------------------------- sessions
 
 
 def start_session(db: Session, *, lifetime: timedelta, client_label: str | None = None) -> IssuedSession:
@@ -44,14 +81,40 @@ def start_session(db: Session, *, lifetime: timedelta, client_label: str | None 
 
 
 def find_active_session(db: Session, token: str) -> AuthSession | None:
-    """The session of this token, unless it is unknown, expired or revoked."""
-    return db.scalars(
-        select(AuthSession).where(
-            AuthSession.token_hash == hash_token(token),
-            AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > clock.now(),
-        )
+    """The session of this token, unless it is unknown, expired or revoked. Using it keeps it alive."""
+    session = db.scalars(
+        select(AuthSession).where(AuthSession.token_hash == hash_token(token), *_still_active())
     ).one_or_none()
+
+    if session is not None and clock.now() - session.last_seen_at >= SEEN_INTERVAL:
+        _mark_seen(db, session)
+
+    return session
+
+
+def list_sessions(db: Session) -> list[AuthSession]:
+    statement = select(AuthSession).where(*_still_active()).order_by(AuthSession.last_seen_at.desc())
+
+    return list(db.scalars(statement))
+
+
+def sign_out(db: Session, session: AuthSession) -> None:
+    session.revoked_at = clock.now()
+
+    _record(db, "auth.sign_out", "Signed out.")
+
+
+def end_session(db: Session, session_id: UUID) -> None:
+    session = db.scalars(
+        select(AuthSession).where(AuthSession.id == session_id, *_still_active())
+    ).one_or_none()
+
+    if session is None:
+        raise NotFound("That device is already signed out.")
+
+    session.revoked_at = clock.now()
+
+    _record(db, "auth.session_ended", "Signed out a device.")
 
 
 def csrf_token_matches(session: AuthSession, csrf_token: str) -> bool:
@@ -60,4 +123,282 @@ def csrf_token_matches(session: AuthSession, csrf_token: str) -> bool:
 
 def hash_token(token: str) -> str:
     # A fast hash is enough here: the token is 256 random bits, not a password.
-    return hashlib.sha256(token.encode("utf-8", "surrogateescape")).hexdigest()
+    # surrogatepass: typed secrets can hold half a character, which must not end in a server error.
+    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _still_active() -> tuple[ColumnElement[bool], ...]:
+    now = clock.now()
+    oldest_allowed = now - timedelta(days=get_settings().session_max_days)
+
+    return (
+        AuthSession.revoked_at.is_(None),
+        AuthSession.expires_at > now,
+        AuthSession.created_at > oldest_allowed,
+    )
+
+
+def _mark_seen(db: Session, session: AuthSession) -> None:
+    now = clock.now()
+    settings = get_settings()
+    expires_at = min(
+        now + timedelta(days=settings.session_idle_days),
+        session.created_at + timedelta(days=settings.session_max_days),
+    )
+
+    # SKIP LOCKED: parallel requests of one browser must not wait for each other to write this.
+    free_row = select(AuthSession.id).where(AuthSession.id == session.id).with_for_update(skip_locked=True)
+
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.id.in_(free_row))
+        .values(last_seen_at=now, expires_at=expires_at)
+    )
+
+
+def _sign_in_browser(db: Session, client_label: str | None, device_token: str | None) -> SignedIn:
+    settings = get_settings()
+    days = min(settings.session_idle_days, settings.session_max_days)
+
+    return SignedIn(
+        issued=start_session(db, lifetime=timedelta(days=days), client_label=client_label),
+        device_token=known_devices.remember(db, device_token),
+    )
+
+
+def _end_all_sessions(db: Session) -> None:
+    db.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=clock.now()))
+
+
+# ---------------------------------------------------------------- first setup
+
+
+def is_set_up(db: Session) -> bool:
+    return db.scalar(select(Owner.id)) is not None
+
+
+def setup_problem() -> str | None:
+    """Why the deployment's settings do not allow a first setup, in words for the owner."""
+    settings = get_settings()
+    token = settings.setup_token.get_secret_value() if settings.setup_token else None
+
+    if token is None:
+        return "Set RUNBACK_SETUP_TOKEN to a long random value on the server, then restart Runback."
+
+    if settings.mode != "demo" and token == PLACEHOLDER_SETUP_TOKEN:
+        return (
+            "RUNBACK_SETUP_TOKEN still holds the example value. Set a long random value on the server, "
+            "then restart Runback."
+        )
+
+    return None
+
+
+def set_up(
+    *,
+    setup_token: str,
+    password: str,
+    client_key: str,
+    client_label: str | None,
+    device_token: str | None = None,
+) -> SignedIn:
+    """Creates the owner and signs them in. Manages its own transactions, like `sign_in`."""
+    with session_scope() as db:
+        if is_set_up(db):
+            raise _already_set_up()
+
+    problem = setup_problem()
+
+    if problem is not None:
+        raise Forbidden(problem, code="setup_unavailable")
+
+    passwords.require_acceptable(password)
+    attempt_id = limits.begin_attempt("setup", client_key)
+    expected = get_settings().setup_token
+
+    if expected is None or not _same_secret(setup_token, expected.get_secret_value()):
+        _record_refusal("auth.setup", "A first setup with a wrong setup token was refused.")
+
+        raise Forbidden("That setup token is not right.", code="wrong_setup_token")
+
+    password_hash = passwords.hash_password(password)
+
+    with session_scope() as db:
+        # Of two setups at the same moment, the second waits here and then inserts nothing.
+        created = db.execute(
+            insert(Owner)
+            .values(id=OWNER_ID, password_hash=password_hash)
+            .on_conflict_do_nothing()
+            .returning(Owner.id)
+        ).one_or_none()
+
+        if created is None:
+            raise _already_set_up()
+
+        limits.attempt_succeeded(db, attempt_id)
+        _record(db, "auth.setup", "Set up Runback and chose a password.")
+
+        return _sign_in_browser(db, client_label, device_token)
+
+
+def _already_set_up() -> Conflict:
+    return Conflict("Runback is already set up. Sign in instead.", code="already_set_up")
+
+
+# ---------------------------------------------------------------- sign-in
+
+
+def sign_in(
+    *, password: str, client_key: str, client_label: str | None, device_token: str | None = None
+) -> SignedIn:
+    with session_scope() as db:
+        password_hash = db.scalar(select(Owner.password_hash))
+        device_id = known_devices.find(db, device_token) if device_token else None
+
+    if device_id is None:
+        attempt_id = limits.begin_attempt("sign_in", client_key)
+    else:
+        # Its own budget: guessing from elsewhere, also behind the same address, cannot use it up.
+        attempt_id = limits.begin_attempt("known_device", str(device_id))
+
+    # Without an account the answer is the same as for a wrong password.
+    if password_hash is not None and passwords.password_matches(password_hash, password):
+        with session_scope() as db:
+            # The password may have been changed while this one was being checked.
+            current_hash = db.scalar(select(Owner.password_hash).with_for_update(read=True))
+
+            if current_hash == password_hash:
+                limits.attempt_succeeded(db, attempt_id)
+                _record(db, "auth.sign_in", "Signed in.")
+
+                return _sign_in_browser(db, client_label, device_token)
+
+    _record_refusal("auth.sign_in", "A sign-in with a wrong password was refused.")
+
+    raise SignInFailed("That password is not right.")
+
+
+# ---------------------------------------------------------------- password
+
+
+def change_password(db: Session, *, current_password: str, new_password: str, client_key: str) -> None:
+    """Ends every session, the caller's included."""
+    passwords.require_acceptable(new_password)
+
+    # A stolen session must not allow unlimited guessing of the password.
+    attempt_id = limits.begin_attempt("password_change", client_key)
+    owner = db.get_one(Owner, OWNER_ID, with_for_update=True)
+
+    if not passwords.password_matches(owner.password_hash, current_password):
+        _record_refusal("auth.password_changed", "A password change with a wrong password was refused.")
+
+        # Not a 401: the session is still good.
+        raise InvalidRequest("Your current password is not right.", code="wrong_password")
+
+    limits.attempt_succeeded(db, attempt_id)
+    _replace_password(db, owner, new_password)
+    _record(db, "auth.password_changed", "Changed the password and signed out all devices.")
+
+
+def create_reset_code(db: Session) -> str:
+    """For the command on the server. Replaces an earlier code and lifts a block on guessing."""
+    code = "".join(secrets.choice(RESET_CODE_ALPHABET) for _ in range(RESET_CODE_LENGTH))
+    value = {
+        "code_hash": hash_token(code),
+        "expires_at": (clock.now() + RESET_CODE_LIFETIME).isoformat(),
+    }
+
+    db.execute(
+        insert(AppSetting)
+        .values(key=RESET_CODE_KEY, value=value)
+        .on_conflict_do_update(index_elements=[AppSetting.key], set_={"value": value})
+    )
+    limits.clear_attempts(db)
+    _record(db, "auth.reset_code_created", "Created a password reset code on the server.", source="command")
+
+    return "-".join(code[start : start + 4] for start in range(0, len(code), 4))
+
+
+def reset_password(
+    *,
+    code: str,
+    new_password: str,
+    client_key: str,
+    client_label: str | None,
+    device_token: str | None = None,
+) -> SignedIn:
+    """Ends every session and signs in the browser that sent the code, which needs no free try for it."""
+    # First, so that a password that is too short does not use up the code.
+    passwords.require_acceptable(new_password)
+
+    # A right code works whatever the limits say, or somebody else's guessing could keep the owner out.
+    # That gives a guesser nothing: a code has 80 random bits and lives for minutes.
+    with session_scope() as db:
+        # Locked, so that one code cannot be used twice at the same moment.
+        stored = db.get(AppSetting, RESET_CODE_KEY, with_for_update=True)
+        typed = "".join(character for character in code.upper() if character.isalnum())
+
+        if (
+            stored is not None
+            and hmac.compare_digest(stored.value["code_hash"], hash_token(typed))
+            and datetime.fromisoformat(stored.value["expires_at"]) > clock.now()
+        ):
+            db.delete(stored)
+            _replace_password(db, db.get_one(Owner, OWNER_ID, with_for_update=True), new_password)
+            _record(db, "auth.password_reset", "Reset the password and signed out all devices.")
+
+            return _sign_in_browser(db, client_label, device_token)
+
+    limits.begin_attempt("password_reset", client_key)
+
+    _record_refusal("auth.password_reset", "A password reset with a wrong or old code was refused.")
+
+    raise InvalidRequest(
+        "That code is not right or no longer valid. Create a new one on the server.", code="wrong_reset_code"
+    )
+
+
+def _replace_password(db: Session, owner: Owner, new_password: str) -> None:
+    owner.password_hash = passwords.hash_password(new_password)
+    owner.password_changed_at = clock.now()
+
+    _end_all_sessions(db)
+
+    # A code asked for before this change must not undo it.
+    stored = db.get(AppSetting, RESET_CODE_KEY)
+
+    if stored is not None:
+        db.delete(stored)
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _same_secret(given: str, expected: str) -> bool:
+    # Hashes have one length, so the comparison does not reveal how long the secret is.
+    return hmac.compare_digest(hash_token(given), hash_token(expected))
+
+
+def _record(db: Session, action: str, summary: str, *, source: str = "api") -> None:
+    activity.record(
+        db,
+        actor=activity.OWNER,
+        action=action,
+        target_type="account",
+        summary=summary,
+        source=source,
+    )
+
+
+def _record_refusal(action: str, summary: str) -> None:
+    # Its own transaction: the error that follows rolls the request back.
+    with session_scope() as db:
+        activity.record(
+            db,
+            actor=activity.APP,
+            action=action,
+            target_type="account",
+            outcome="rejected",
+            summary=summary,
+            source="api",
+        )

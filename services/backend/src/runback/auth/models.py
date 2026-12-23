@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, Index, SmallInteger, Text
@@ -6,9 +7,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from runback.core import clock
 from runback.core.db import Base
+from runback.core.enums import one_of
 from runback.core.ids import new_id
 
 OWNER_ID = 1
+
+# What was tried. Each purpose has its own budget of wrong tries.
+AttemptPurpose = Literal["setup", "sign_in", "known_device", "password_change", "password_reset"]
 
 
 class Owner(Base):
@@ -39,12 +44,24 @@ class AuthSession(Base):
     client_label: Mapped[str | None] = mapped_column(Text)
 
 
+class KnownDevice(Base):
+    """A browser in which the owner signed in before. It gives no access, only its own budget of tries."""
+
+    __tablename__ = "known_device"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    last_signed_in_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+
 class LoginAttempt(Base):
     __tablename__ = "login_attempt"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    purpose: Mapped[AttemptPurpose] = mapped_column(Text)
+    # The address, or the id of a known device.
     client_key: Mapped[str] = mapped_column(Text)
     attempted_at: Mapped[datetime] = mapped_column(default=clock.now)
     succeeded: Mapped[bool]
 
-    __table_args__ = (Index(None, "client_key", "attempted_at"),)
+    __table_args__ = (one_of("purpose", AttemptPurpose), Index(None, "client_key", "attempted_at"))

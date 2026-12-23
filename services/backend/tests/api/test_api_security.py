@@ -19,6 +19,10 @@ from runback.core import clock
 # Everything that may answer without a session. Adding a line here is a security decision.
 PUBLIC_ROUTES = {
     ("GET", "/api/health"),
+    ("GET", "/api/auth/status"),
+    ("POST", "/api/auth/setup"),
+    ("POST", "/api/auth/sign-in"),
+    ("POST", "/api/auth/reset-password"),
 }
 
 

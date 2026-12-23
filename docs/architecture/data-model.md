@@ -1,11 +1,11 @@
 # Data model
 
-One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns are in the `models.py` of its package under `services/backend/src/runback/`; this page gives the overview and the rules that the columns alone do not show.
+One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each table's columns are in the `models.py` of its package under `services/backend/src/runback/`; this page gives the overview and the rules that the columns alone do not show.
 
 | Package | Tables | Holds |
 | --- | --- | --- |
 | `core` | `app_setting` | Settings and the `library_mode` stamp |
-| `auth` | `owner`, `auth_session`, `login_attempt` | The single account, signed-in browsers (token hashes only), login attempts |
+| `auth` | `owner`, `auth_session`, `known_device`, `login_attempt` | The single account, signed-in browsers and browsers that signed in before (token hashes only), login attempts per purpose |
 | `activity` | `activity_event` | What changed, when and by whom |
 | `jobs` | `job`, `job_attempt`, `job_checkpoint` | Background work, each try, and finished parts |
 | `sources` | `source`, `dataset`, `entry`, `scan_run`, `scan_error` | Physical location: roots, year folders, files and folders, scans |
