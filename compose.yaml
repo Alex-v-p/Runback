@@ -110,6 +110,13 @@ services:
   worker:
     <<: *backend
     command: [python, -m, runback.worker]
+    environment:
+      <<: *backend-environment
+      RUNBACK_WORKER_SCAN: ${RUNBACK_WORKER_SCAN:-1}
+      RUNBACK_WORKER_MEDIA: ${RUNBACK_WORKER_MEDIA:-2}
+      RUNBACK_WORKER_CPU: ${RUNBACK_WORKER_CPU:-2}
+      RUNBACK_WORKER_AI: ${RUNBACK_WORKER_AI:-1}
+      RUNBACK_WORKER_RENDER: ${RUNBACK_WORKER_RENDER:-1}
     # Reaps the FFmpeg processes of an interrupted job.
     init: true
     depends_on: *after-setup

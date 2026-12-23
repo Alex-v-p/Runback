@@ -8,3 +8,9 @@ def find_handler(kind: str) -> JobHandler | None:
     from runback.features import JOB_HANDLERS
 
     return next((handler for handler in JOB_HANDLERS if handler.kind == kind), None)
+
+
+def is_periodic(kind: str) -> bool:
+    from runback.features import PERIODIC_JOBS
+
+    return any(periodic.kind == kind for periodic in PERIODIC_JOBS)

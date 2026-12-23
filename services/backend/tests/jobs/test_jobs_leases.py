@@ -1,20 +1,31 @@
 """Two workers and one job. Needs real commits, because the workers use their own connections."""
 
+import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.exc import OperationalError
 
-from runback.activity.service import OWNER
+from runback.activity.models import ActivityEvent
+from runback.activity.service import APP, OWNER
 from runback.core.db import session_scope
 from runback.core.models import AppSetting
-from runback.jobs import service
+from runback.jobs import runner, service
 from runback.jobs.contracts import JobHandler, LeaseLost
-from runback.jobs.leases import ClaimedJob, claim_next, finish_stopped, finish_succeeded
+from runback.jobs.leases import (
+    ClaimedJob,
+    claim_next,
+    finish_failed,
+    finish_stopped,
+    finish_succeeded,
+    recover_lost_jobs,
+)
 from runback.jobs.models import Job, JobAttempt
 from runback.jobs.runner import LeasedJobContext, remove_abandoned_scratch, run_claimed_job
 
@@ -199,6 +210,32 @@ def test_a_request_during_the_last_moments_of_a_job_is_not_lost():
     assert claim("third", LONG) is None
 
 
+def test_a_rerun_belongs_to_whoever_asked_for_it():
+    claimed = claim("first", LONG)
+    assert claimed
+    request_id = uuid4()
+
+    with session_scope() as session:
+        for actor, priority in ((APP, 10), (OWNER, 50)):
+            service.enqueue(
+                session,
+                "test.work",
+                Work(),
+                dedupe_key="one",
+                requested_by=actor,
+                priority=priority,
+                correlation_id=request_id,
+            )
+
+    with session_scope() as session:
+        finish_succeeded(session, claimed, None)
+
+    with session_scope() as session:
+        rerun = session.scalars(select(Job).where(Job.state == "queued")).one()
+        # The most urgent of the two requests, and the last one to ask.
+        assert (rerun.requested_by, rerun.correlation_id, rerun.priority) == ("owner", request_id, 10)
+
+
 def test_only_the_scratch_folders_of_running_attempts_are_kept(stores: Path):
     lost = claim("first", EXPIRED)
     running = claim("second", LONG)
@@ -219,3 +256,162 @@ def test_only_the_scratch_folders_of_running_attempts_are_kept(stores: Path):
         f"{running.id}_{running.lease_token}",
         "other-files",
     }
+
+
+def test_a_lost_job_of_a_resource_that_nobody_serves_is_taken_back():
+    assert claim("first", EXPIRED)
+
+    with session_scope() as session:
+        assert recover_lost_jobs(session) == 1
+
+    with session_scope() as session:
+        job = session.scalars(select(Job)).one()
+        assert (job.state, job.lease_token, job.error_code) == ("queued", None, "worker_lost")
+
+
+def test_restarts_do_not_make_the_next_retry_wait_longer():
+    for _ in range(80):
+        interrupted = claim("first", LONG)
+        assert interrupted
+
+        with session_scope() as session:
+            finish_stopped(session, interrupted, "interrupted")
+
+    failing = claim("first", LONG)
+    assert failing
+
+    with session_scope() as session:
+        finish_failed(session, failing, code="busy", detail="Busy.", retryable=True)
+
+    with session_scope() as session:
+        run_after = session.scalars(select(Job.run_after)).one()
+        assert run_after is not None
+        wait = run_after - session.scalars(select(func.now())).one()
+        assert timedelta(0) < wait <= timedelta(seconds=10)
+
+
+def test_progress_does_not_go_back_within_a_stage(tmp_path: Path):
+    claimed = claim("first", LONG)
+    assert claimed
+    context = LeasedJobContext(claimed, tmp_path)
+
+    def reported() -> float | None:
+        with session_scope() as session:
+            return session.scalars(select(Job.progress_done)).one()
+
+    context.progress(5, 10, unit="files", stage="reading")
+    context.progress(3, 10, unit="files", stage="reading")
+    assert reported() == 5
+
+    context.progress(1, 10, unit="files", stage="saving")
+    assert reported() == 1
+
+
+def test_a_handler_that_waits_for_its_own_lock_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(runner, "LONGEST_LOCK_WAIT", timedelta(milliseconds=100))
+    claimed = claim("first", LONG)
+    assert claimed
+    context = LeasedJobContext(claimed, tmp_path)
+
+    with pytest.raises(OperationalError), context.db() as session:
+        # Asks for the job that is running now, which locks its row.
+        service.enqueue(session, "test.work", Work(), dedupe_key="one", requested_by=OWNER)
+        context.progress(1, unit="files", stage="reading")
+
+
+def test_a_finished_job_is_saved_once_the_database_is_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(runner, "SAVE_AGAIN_SECONDS", 0)
+    save = finish_succeeded
+    failures = iter([True, True])
+
+    def fail_twice(*arguments) -> None:
+        if next(failures, False):
+            raise OperationalError("COMMIT", {}, Exception("the database is restarting"))
+
+        save(*arguments)
+
+    monkeypatch.setattr("runback.jobs.leases.finish_succeeded", fail_twice)
+    claimed = claim("first", LONG)
+    assert claimed
+
+    run_claimed_job(claimed, scratch_root=tmp_path, lease=LONG)
+
+    with session_scope() as session:
+        job = session.scalars(select(Job)).one()
+        assert (job.state, job.attempts) == ("succeeded", 1)
+
+
+@pytest.fixture
+def two_exclusive_jobs(add_job_handler) -> None:
+    """Two jobs about the same dataset, ahead of the job that every test here starts with."""
+    add_job_handler(
+        JobHandler(
+            kind="test.exclusive",
+            payload=Work,
+            resource="scan",
+            run=lambda _context, _work: None,
+            exclusive=lambda _work: "dataset:1",
+        )
+    )
+
+    with session_scope() as session:
+        for key in ("this slot", "next slot"):
+            service.enqueue(session, "test.exclusive", Work(), dedupe_key=key, requested_by=OWNER)
+
+
+def claim_scan(worker: str) -> ClaimedJob | None:
+    with session_scope() as session:
+        return claim_next(session, worker=worker, resources=["scan"], lease=LONG)
+
+
+def test_jobs_with_the_same_exclusive_key_run_after_each_other(two_exclusive_jobs):
+    first = claim_scan("first")
+    assert first
+    assert claim_scan("second") is None
+
+    with session_scope() as session:
+        finish_succeeded(session, first, None)
+
+    second = claim_scan("second")
+    assert second and second.id != first.id
+
+
+def test_two_workers_cannot_start_exclusive_jobs_at_the_same_moment(two_exclusive_jobs):
+    claims: list[ClaimedJob | None] = []
+
+    with session_scope() as session:
+        first = claim_next(session, worker="first", resources=["scan"], lease=LONG)
+        assert first
+
+        # It cannot see the first claim yet, so only the unique index can stop it.
+        second_worker = threading.Thread(target=lambda: claims.append(claim_scan("second")))
+        second_worker.start()
+        second_worker.join(timeout=0.5)
+        assert second_worker.is_alive()
+
+    second_worker.join()
+    assert claims == [None]
+
+
+def test_two_clicks_at_once_are_one_retry():
+    with session_scope() as session:
+        session.execute(update(Job).values(state="failed", error_code="busy"))
+        job_id = session.scalars(select(Job.id)).one()
+
+    results: list[str] = []
+
+    def click() -> None:
+        with session_scope() as session:
+            results.append(service.retry(session, job_id).state)
+
+    clicks = [threading.Thread(target=click) for _ in range(2)]
+
+    for thread in clicks:
+        thread.start()
+
+    for thread in clicks:
+        thread.join()
+
+    with session_scope() as session:
+        assert results == ["queued", "queued"]
+        assert session.scalar(select(func.count()).select_from(ActivityEvent)) == 1

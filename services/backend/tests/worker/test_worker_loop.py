@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel
@@ -103,6 +103,49 @@ def test_a_permanent_error_is_not_retried(run_work, db: Session):
     assert outcomes(db) == ["failed"]
 
 
+def test_an_error_about_a_name_that_is_not_utf8_keeps_its_reason(run_work, db: Session):
+    name = b"Run \xe9.mp4".decode("utf-8", "surrogateescape")
+
+    def work(_context: JobContext, _work: Work) -> None:
+        raise PermanentJobError("damaged", f"{name}\0 is damaged.")
+
+    job = run_work(work)
+
+    assert (job.state, job.error_code, job.error_detail) == ("failed", "damaged", "Run ?.mp4 is damaged.")
+    assert outcomes(db) == ["failed"]
+
+
+def test_a_result_is_made_storable(run_work):
+    name = b"Run \xe9.mp4".decode("utf-8", "surrogateescape")
+
+    def work(_context: JobContext, _work: Work) -> dict:
+        return {"id": UUID(int=1), "names": [name, "tag\0"]}
+
+    job = run_work(work)
+
+    assert (job.state, job.result) == ("succeeded", {"id": str(UUID(int=1)), "names": ["Run ?.mp4", "tag"]})
+
+
+@pytest.mark.parametrize("value", [object(), float("nan")], ids=["not JSON", "refused by PostgreSQL"])
+def test_a_result_that_cannot_be_stored_fails_once_with_that_reason(run_work, db: Session, value: object):
+    job = run_work(lambda _context, _work: {"value": value})
+
+    assert (job.state, job.error_code, job.result) == ("failed", "result_not_saved", None)
+    assert outcomes(db) == ["failed"]
+
+
+def test_without_scratch_space_a_job_is_tried_again_later(run_work, db: Session, stores: Path):
+    (stores / "scratch").rmdir()
+    # A file in its place: a folder without write permission would not stop a test that runs as root.
+    (stores / "scratch").touch()
+
+    job = run_work(lambda _context, _work: None)
+
+    assert (job.state, job.error_code) == ("queued", "scratch_unavailable")
+    assert job.run_after is not None
+    assert outcomes(db) == ["retrying"]
+
+
 def test_an_unexpected_error_does_not_show_its_text(run_work):
     def work(_context: JobContext, _work: Work) -> None:
         raise RuntimeError("/private/path")
@@ -150,6 +193,13 @@ def test_a_paused_job_continues_from_its_checkpoint(run_work, run_jobs, db: Sess
     db.refresh(job)
 
     assert (job.state, job.result) == ("succeeded", {"frames": 12})
+
+
+def test_a_library_that_exits_only_fails_its_job(run_work):
+    def work(_context: JobContext, _work: Work) -> None:
+        raise SystemExit(1)
+
+    assert run_work(work).error_code == "unexpected_error"
 
 
 def test_urgent_jobs_run_first(db: Session, add_job_handler, run_jobs):

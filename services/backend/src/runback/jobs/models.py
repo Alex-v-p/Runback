@@ -17,6 +17,7 @@ AttemptOutcome = Literal["succeeded", "failed", "retrying", "cancelled", "paused
 # While a job is in one of these states, no second job with the same kind and dedupe key exists.
 ACTIVE_STATES: tuple[JobState, ...] = ("queued", "running", "paused")
 ACTIVE_JOB_PREDICATE = text("state IN ('queued', 'running', 'paused')")
+RUNNING_JOB_PREDICATE = text("state = 'running'")
 
 DEFAULT_PRIORITY = 100
 
@@ -28,6 +29,8 @@ class Job(Base):
     kind: Mapped[str] = mapped_column(Text)
     payload: Mapped[Json]
     dedupe_key: Mapped[str] = mapped_column(Text)
+    # Of the jobs that share this key, only one runs at a time.
+    exclusive_key: Mapped[str | None] = mapped_column(Text, index=True)
     state: Mapped[JobState] = mapped_column(Text, default="queued")
     resource: Mapped[JobResource] = mapped_column(Text)
     # Lower runs first.
@@ -43,6 +46,8 @@ class Job(Base):
     pause_requested_at: Mapped[datetime | None]
     # The same work was asked for after this job had started: it is queued again when this job ends.
     rerun_requested_at: Mapped[datetime | None]
+    # Who asked for that: the `requested_by`, `correlation_id` and `priority` of the next job.
+    rerun_request: Mapped[Json | None]
 
     progress_done: Mapped[float | None]
     progress_total: Mapped[float | None]
@@ -73,6 +78,13 @@ class Job(Base):
             unique=True,
             postgresql_where=ACTIVE_JOB_PREDICATE,
         ),
+        Index(
+            "uq_job_running_exclusive_key",
+            "exclusive_key",
+            unique=True,
+            postgresql_where=RUNNING_JOB_PREDICATE,
+        ),
+        Index(None, "kind", "dedupe_key"),
         Index(None, "state", "resource", "priority", "created_at"),
         Index(None, "source_id", "state"),
         Index(None, "target_type", "target_id"),
@@ -102,3 +114,16 @@ class JobCheckpoint(Base):
     key: Mapped[str] = mapped_column(Text, primary_key=True)
     data: Mapped[Json]
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+
+class PeriodicSlot(Base):
+    """The last time slot in which a periodic job was started for a target.
+
+    Kept apart from the jobs: a slot stays used after its job has finished, failed or been paused.
+    """
+
+    __tablename__ = "periodic_slot"
+
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    target_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    slot_start: Mapped[datetime]

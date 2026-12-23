@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
@@ -5,7 +6,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER, Actor
+from runback.core import clock
 from runback.core.errors import Conflict, NotFound
 from runback.jobs import service
 from runback.jobs.contracts import JobHandler
@@ -43,6 +46,11 @@ def test_the_same_work_is_queued_once_while_it_is_active(db: Session):
     service.request_cancel(db, first.id)
     assert enqueue(db).id != first.id
     assert db.scalar(select(func.count()).select_from(Job)) == 3
+
+
+def test_an_exclusive_key_can_be_given_per_job(db: Session):
+    assert enqueue(db, exclusive_key="scan:1").exclusive_key == "scan:1"
+    assert enqueue(db, "two").exclusive_key is None
 
 
 def test_a_job_takes_its_limits_from_the_handler(db: Session):
@@ -106,6 +114,35 @@ def test_a_finished_job_cannot_be_paused_or_resumed(db: Session):
 def test_an_unknown_job_is_not_found(db: Session):
     with pytest.raises(NotFound):
         service.set_priority(db, uuid4(), 1)
+
+
+def test_a_retry_does_not_wait_for_the_next_automatic_try(db: Session):
+    job = enqueue(db, run_after=clock.now() + timedelta(hours=1))
+    job.error_code = "source_offline"
+
+    assert service.retry(db, job.id).run_after is None
+
+
+def test_repeated_steering_is_recorded_once(db: Session):
+    job = enqueue(db)
+
+    for _ in range(2):
+        service.request_pause(db, job.id)
+
+    for _ in range(2):
+        service.resume(db, job.id)
+
+    for _ in range(2):
+        service.set_priority(db, job.id, 5)
+
+    for _ in range(2):
+        service.request_cancel(db, job.id)
+
+    for _ in range(2):
+        service.retry(db, job.id)
+
+    actions = db.scalars(select(ActivityEvent.action).order_by(ActivityEvent.id)).all()
+    assert actions == ["job.pause", "job.resume", "job.priority", "job.cancel", "job.retry"]
 
 
 def test_only_a_job_that_has_started_is_marked_to_run_again(db: Session):

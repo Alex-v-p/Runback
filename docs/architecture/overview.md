@@ -11,6 +11,8 @@ One deployable app: a web UI, an API and a media worker over one PostgreSQL data
 
 The API and the worker run the same image with a different command. They share one Python package and one schema, and hand work over only through the job tables (PostgreSQL row locks with leases). There is no message broker: add one only when a measured need appears.
 
+The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WORKER_*`), and starts the periodic jobs that features list. The limits count per worker process. `python -m runback.worker.health` tells whether the worker is alive and reaches the database.
+
 ## Code placement
 
 - `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. One exception: `library` is the read side, so it may join other features' tables to *read* a list page. Foreign keys may point at another feature's tables.

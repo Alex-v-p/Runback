@@ -11,8 +11,9 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
 
 from runback.core.config import JobResource
 from runback.core.db import Json
@@ -22,6 +23,9 @@ from runback.jobs.registry import find_handler
 
 FIRST_RETRY_DELAY = timedelta(seconds=10)
 LONGEST_RETRY_DELAY = timedelta(hours=1)
+
+WORKER_LOST = "worker_lost"
+WORKER_LOST_DETAIL = "The worker stopped before the job was finished."
 
 
 @dataclass(frozen=True)
@@ -46,22 +50,48 @@ def claim_next(
         if job.state == "running" and not _take_from_lost_worker(db, job):
             continue
 
-        job.state = "running"
-        job.attempts += 1
-        job.lease_owner = worker
-        job.lease_token = uuid4()
-        job.lease_expires_at = func.clock_timestamp() + lease
-        job.started_at = job.started_at or func.clock_timestamp()
-        db.add(JobAttempt(job_id=job.id, number=job.attempts, worker=worker))
-        db.flush()
+        lease_token = uuid4()
+
+        try:
+            with db.begin_nested():
+                job.state = "running"
+                job.attempts += 1
+                job.lease_owner = worker
+                job.lease_token = lease_token
+                job.lease_expires_at = func.clock_timestamp() + lease
+                job.started_at = job.started_at or func.clock_timestamp()
+                db.add(JobAttempt(job_id=job.id, number=job.attempts, worker=worker))
+        except IntegrityError:
+            # Another worker just started a job with the same exclusive key. The next look sees it.
+            continue
 
         return ClaimedJob(
             id=job.id,
             kind=job.kind,
             payload=job.payload,
             correlation_id=job.correlation_id,
-            lease_token=job.lease_token,
+            lease_token=lease_token,
         )
+
+
+def recover_lost_jobs(db: Session) -> int:
+    """Takes every job from a worker that stopped renewing, and returns how many there were.
+
+    `claim_next` does this too, but only for the resources of its own worker. Without this, a job
+    whose resource class was switched off after a crash would look as if it runs forever.
+    """
+    lost = db.scalars(
+        select(Job)
+        .where(_lost_its_worker())
+        .order_by(Job.id)
+        .with_for_update(skip_locked=True, key_share=True)
+        .execution_options(populate_existing=True)
+    ).all()
+
+    for job in lost:
+        _take_from_lost_worker(db, job)
+
+    return len(lost)
 
 
 def renew(db: Session, claimed: ClaimedJob, lease: timedelta) -> None:
@@ -129,7 +159,7 @@ def finish_failed(
     if retryable and job.cancel_requested_at is not None:
         _release(db, job, "cancelled", "cancelled", code, detail)
     elif retryable and job.attempts < job.max_attempts:
-        job.run_after = func.clock_timestamp() + (retry_after or _backoff(job.attempts))
+        job.run_after = func.clock_timestamp() + (retry_after or _backoff(_attempts_used(job)))
         next_state: JobState = "paused" if job.pause_requested_at is not None else "queued"
         _release(db, job, next_state, "retrying", code, detail)
     else:
@@ -137,13 +167,17 @@ def finish_failed(
 
 
 def _lock_next_claimable(db: Session, resources: Sequence[JobResource]) -> Job | None:
-    now = func.clock_timestamp()
-    is_due = and_(Job.state == "queued", or_(Job.run_after.is_(None), Job.run_after <= now))
-    lost_its_worker = and_(Job.state == "running", Job.lease_expires_at < now)
+    other = aliased(Job)
+    must_wait_for_other = exists().where(other.exclusive_key == Job.exclusive_key, other.state == "running")
+    is_due = and_(
+        Job.state == "queued",
+        or_(Job.run_after.is_(None), Job.run_after <= func.clock_timestamp()),
+        ~must_wait_for_other,
+    )
 
     return db.scalars(
         select(Job)
-        .where(Job.resource.in_(resources), or_(is_due, lost_its_worker))
+        .where(Job.resource.in_(resources), or_(is_due, _lost_its_worker()))
         .order_by(Job.priority, Job.created_at, Job.id)
         .limit(1)
         .with_for_update(skip_locked=True, key_share=True)
@@ -151,25 +185,25 @@ def _lock_next_claimable(db: Session, resources: Sequence[JobResource]) -> Job |
     ).one_or_none()
 
 
+def _lost_its_worker() -> ColumnElement[bool]:
+    return and_(Job.state == "running", Job.lease_expires_at < func.clock_timestamp())
+
+
 def _take_from_lost_worker(db: Session, job: Job) -> bool:
     """Closes the attempt of a worker that disappeared. False when the job must not run again."""
-    detail = "The worker stopped before the job was finished."
+    next_state: JobState = "queued"
 
     if job.cancel_requested_at is not None:
-        _release(db, job, "cancelled", "lost", "worker_lost", detail)
-        return False
-
-    if job.pause_requested_at is not None:
+        next_state = "cancelled"
+    elif job.pause_requested_at is not None:
         job.max_attempts += 1
-        _release(db, job, "paused", "lost", "worker_lost", detail)
-        return False
+        next_state = "paused"
+    elif job.attempts >= job.max_attempts:
+        next_state = "failed"
 
-    if job.attempts >= job.max_attempts:
-        _release(db, job, "failed", "lost", "worker_lost", detail)
-        return False
+    _release(db, job, next_state, "lost", WORKER_LOST, WORKER_LOST_DETAIL)
 
-    _close_attempt(db, job, "lost", "worker_lost", detail)
-    return True
+    return next_state == "queued"
 
 
 def _release(
@@ -204,18 +238,25 @@ def _release(
 def _queue_again(db: Session, job: Job) -> None:
     """A fresh job for the same work, because its input may have changed after `job` read it."""
     handler = find_handler(job.kind)
+    request = job.rerun_request
+    correlation_id = job.correlation_id
+
+    if request is not None:
+        correlation_id = UUID(request["correlation_id"]) if request["correlation_id"] else None
 
     job.rerun_requested_at = None
+    job.rerun_request = None
     db.add(
         Job(
             kind=job.kind,
             payload=job.payload,
             dedupe_key=job.dedupe_key,
+            exclusive_key=job.exclusive_key,
             resource=job.resource,
-            priority=job.priority,
+            priority=request["priority"] if request else job.priority,
             max_attempts=handler.max_attempts if handler else 1,
-            correlation_id=job.correlation_id,
-            requested_by=job.requested_by,
+            correlation_id=correlation_id,
+            requested_by=request["requested_by"] if request else job.requested_by,
             parent_id=job.parent_id,
             source_id=job.source_id,
             target_type=job.target_type,
@@ -244,5 +285,21 @@ def _owned_by(claimed: ClaimedJob) -> tuple[ColumnElement[bool], ...]:
     return (Job.id == claimed.id, Job.lease_token == claimed.lease_token, Job.state == "running")
 
 
-def _backoff(attempts: int) -> timedelta:
-    return min(FIRST_RETRY_DELAY * 2 ** (attempts - 1), LONGEST_RETRY_DELAY)
+def _attempts_used(job: Job) -> int:
+    """How many tries failed since the job was queued or retried by hand, this one included.
+
+    `attempts` itself also counts the times a pause or a restart broke the job off.
+    """
+    handler = find_handler(job.kind)
+    allowed = handler.max_attempts if handler else job.max_attempts
+
+    return max(1, allowed - (job.max_attempts - job.attempts))
+
+
+def _backoff(attempts_used: int) -> timedelta:
+    delay = FIRST_RETRY_DELAY
+
+    for _ in range(attempts_used - 1):
+        delay = min(delay * 2, LONGEST_RETRY_DELAY)
+
+    return delay

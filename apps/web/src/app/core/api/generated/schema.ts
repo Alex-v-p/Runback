@@ -228,6 +228,157 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/jobs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Jobs
+     * @description The newest jobs first.
+     */
+    get: operations['list_jobs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/retry-failed': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Retry Failed Jobs
+     * @description Tries all failed work of a source again, or one kind of it.
+     */
+    post: operations['retry_failed_jobs'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Job */
+    get: operations['get_job'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel Job
+     * @description A running job stops soon after. A finished job stays as it is.
+     */
+    post: operations['cancel_job'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pause Job
+     * @description A running job finishes the part it is working on first.
+     */
+    post: operations['pause_job'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}/priority': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set Job Priority */
+    put: operations['set_job_priority'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}/resume': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resume Job */
+    post: operations['resume_job'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/jobs/{job_id}/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Retry Job
+     * @description Starts a failed or cancelled job again. Parts that were finished are kept.
+     */
+    post: operations['retry_job'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/preferences': {
     parameters: {
       query?: never;
@@ -444,6 +595,19 @@ export interface components {
       /** Setup Required */
       setup_required: boolean;
     };
+    /** FailedWork */
+    FailedWork: {
+      /**
+       * Kind
+       * @description Only this kind of work; all kinds when left out.
+       */
+      kind?: string | null;
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+    };
     /** Health */
     Health: {
       /**
@@ -453,10 +617,133 @@ export interface components {
        */
       status: 'ok';
     };
+    /** JobAttemptView */
+    JobAttemptView: {
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Number */
+      number: number;
+      /** Outcome */
+      outcome:
+        | ('succeeded' | 'failed' | 'retrying' | 'cancelled' | 'paused' | 'interrupted' | 'lost')
+        | null;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+    };
+    /** JobDetail */
+    JobDetail: {
+      /** Attempts */
+      attempts: components['schemas']['JobAttemptView'][];
+      job: components['schemas']['JobSummary'];
+      /** Result */
+      result: {
+        [key: string]: unknown;
+      } | null;
+    };
+    /** JobPriority */
+    JobPriority: {
+      /**
+       * Priority
+       * @description Lower runs first.
+       */
+      priority: number;
+    };
+    /** JobSummary */
+    JobSummary: {
+      /** Attempts */
+      attempts: number;
+      /**
+       * Cancel Requested At
+       * @description Set until a running job reaches a point where it can stop.
+       */
+      cancel_requested_at: string | null;
+      /** Correlation Id */
+      correlation_id: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Error Code
+       * @description Why the last attempt failed; also set while a next one waits.
+       */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Kind */
+      kind: string;
+      /** Parent Id */
+      parent_id: string | null;
+      /**
+       * Pause Requested At
+       * @description Set until a running job reaches a point where it can pause.
+       */
+      pause_requested_at: string | null;
+      /**
+       * Priority
+       * @description Lower runs first.
+       */
+      priority: number;
+      /** Progress Done */
+      progress_done: number | null;
+      /**
+       * Progress Total
+       * @description Null while the total is not known.
+       */
+      progress_total: number | null;
+      /** Progress Unit */
+      progress_unit: string | null;
+      /** Requested By */
+      requested_by: string;
+      /**
+       * Run After
+       * @description A queued job does not start before this, such as the next try.
+       */
+      run_after: string | null;
+      /** Source Id */
+      source_id: string | null;
+      /** Stage */
+      stage: string | null;
+      /** Started At */
+      started_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'queued' | 'running' | 'paused' | 'succeeded' | 'failed' | 'cancelled';
+      /** Target Id */
+      target_id: string | null;
+      /** Target Type */
+      target_type: string | null;
+    };
     /** Page[ActivityListItem] */
     Page_ActivityListItem_: {
       /** Items */
       items: components['schemas']['ActivityListItem'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[JobSummary] */
+    Page_JobSummary_: {
+      /** Items */
+      items: components['schemas']['JobSummary'][];
       /** Next Cursor */
       next_cursor?: string | null;
       /** Total */
@@ -517,6 +804,11 @@ export interface components {
       code: string;
       /** New Password */
       new_password: string;
+    };
+    /** RetriedJobs */
+    RetriedJobs: {
+      /** Jobs */
+      jobs: number;
     };
     /** SetupRequest */
     SetupRequest: {
@@ -997,6 +1289,271 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Health'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_jobs: {
+    parameters: {
+      query?: {
+        /** @description Any of these states. */
+        state?: ('queued' | 'running' | 'paused' | 'succeeded' | 'failed' | 'cancelled')[] | null;
+        kind?: string | null;
+        source_id?: string | null;
+        target_type?: string | null;
+        target_id?: string | null;
+        /** @description Only failed jobs whose work was not started again since. */
+        needs_attention?: boolean;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_JobSummary_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  retry_failed_jobs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FailedWork'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RetriedJobs'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  cancel_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobSummary'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  pause_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobSummary'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  set_job_priority: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['JobPriority'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobSummary'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  resume_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobSummary'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  retry_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobSummary'];
         };
       };
       /** @description The request failed. */

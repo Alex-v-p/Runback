@@ -7,7 +7,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 | `core` | `app_setting` | Settings and the `library_mode` stamp |
 | `auth` | `owner`, `auth_session`, `known_device`, `login_attempt` | The single account, signed-in browsers and browsers that signed in before (token hashes only), login attempts per purpose |
 | `activity` | `activity_event` | What changed, when and by whom |
-| `jobs` | `job`, `job_attempt`, `job_checkpoint` | Background work, each try, and finished parts |
+| `jobs` | `job`, `job_attempt`, `job_checkpoint`, `periodic_slot` | Background work, each try, finished parts, and the last time slot in which each periodic job was started |
 | `sources` | `source`, `dataset`, `entry`, `scan_run`, `scan_error` | Physical location: roots, year folders, files and folders, scans |
 | `sources` | `content`, `content_match`, `entry_content` | Content identity: which bytes, possible matches that wait for a decision, and which entry held them when |
 | `media` | `media_probe`, `readable_range`, `derived_asset` | Facts about a video, and the files made from it |
@@ -51,7 +51,10 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 - `activity_event` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. A correction is a new event that refers to the old one.
 - An event is written in the same transaction as the change. A repeated `idempotency_key` adds nothing.
-- At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index). Asking for the same work after the job started sets `rerun_requested_at`: when the job ends, a fresh one is queued, so a change that the job did not see is not lost.
+- At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index). Asking for the same work after the job started sets `rerun_requested_at`: when the job ends, a fresh one is queued, so a change that the job did not see is not lost. `rerun_request` keeps who asked for it, the correlation id and the priority.
+- Of the jobs that share an `exclusive_key`, whatever their kinds, only one is `running` (partial unique index). The others stay queued.
+- A periodic job is started once per target and time slot, in the transaction that updates `periodic_slot`, however many workers there are. Slots that passed while no worker ran are not made up for.
+- A failed job needs attention until the same work is queued, running or ended again. The same work is an equal `kind` and `dedupe_key`, or an equal `kind`, `exclusive_key` and `payload`.
 - A worker owns a job only while the row carries its `lease_token`. Every commit of a handler checks this, so a worker that lost its lease cannot save late results.
 - A job about a file carries `source_id` and its target, so work can be counted and retried per source.
 - A pause or a worker that shuts down does not use up an attempt. A worker that is killed does.
