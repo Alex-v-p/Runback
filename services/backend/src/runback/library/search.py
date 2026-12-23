@@ -35,7 +35,7 @@ from runback.library.filters import (
     sort_columns,
 )
 from runback.library.game_titles import current_games
-from runback.library.games import LibraryGame, load_games
+from runback.library.games import LibraryGame, find_shown_games, load_games
 from runback.library.inputs import SearchText
 from runback.library.items import LibraryItem, count_items, load_items, page_of_ids
 from runback.library.models import Bookmark, Note, SavedSearch
@@ -256,18 +256,13 @@ def _search_games(
 ) -> SearchHitPage:
     """Filters are about files, so they do not apply to games."""
     ranked = _rank_games(db, words)
-    games = load_games(db, [game_id for game_id, _, _ in ranked])
-    hits = [
-        (rank, SearchHit(kind="game", game=games[game_id], matched_name=matched_name))
-        for game_id, rank, matched_name in ranked
-        if game_id in games
-    ]
+    games = find_shown_games(db, [game_id for game_id, _, _ in ranked])
+    hits = [hit for hit in ranked if hit[0] in games]
 
-    def order(hit: tuple[int, SearchHit]) -> tuple[int, str, str]:
-        rank, found = hit
-        assert found.game is not None
+    def order(hit: tuple[UUID, int, str | None]) -> tuple[int, str, str]:
+        game_id, rank, _ = hit
 
-        return rank, natural_sort_key(found.game.title), str(found.game.id)
+        return rank, natural_sort_key(games[game_id].title), str(game_id)
 
     hits.sort(key=order)
     total = len(hits)
@@ -276,9 +271,15 @@ def _search_games(
         last = tuple(read_cursor_values("games", [read_integer, read_text, read_text], cursor))
         hits = [hit for hit in hits if order(hit) > last]
 
+    page = hits[:limit]
+    views = load_games(db, [game_id for game_id, _, _ in page])
+
     return SearchHitPage(
-        items=[hit for _, hit in hits[:limit]],
-        next_cursor=make_cursor("games", order(hits[limit - 1])) if len(hits) > limit else None,
+        items=[
+            SearchHit(kind="game", game=views[game_id], matched_name=matched_name)
+            for game_id, _, matched_name in page
+        ],
+        next_cursor=make_cursor("games", order(page[-1])) if len(hits) > limit else None,
         total=total,
     )
 
@@ -420,7 +421,7 @@ def _quick_games(db: Session, words: SearchWords) -> list[RankedHit]:
 
     return [
         (ranks[game_id], QuickOpenHit(kind="game", id=game_id, title=game.title, path=None, source_name=None))
-        for game_id, game in load_games(db, ranks).items()
+        for game_id, game in find_shown_games(db, ranks).items()
     ]
 
 

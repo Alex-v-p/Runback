@@ -8,7 +8,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from runback.core.enums import Origin, ReviewState
@@ -133,19 +133,44 @@ def open_game(db: Session, game_id: UUID) -> LibraryGameDetail:
     )
 
 
+def find_shown_games(db: Session, game_ids: Collection[UUID]) -> dict[UUID, Game]:
+    """By current id, without the games whose files are all hidden or gone. Counts nothing, so it is fast."""
+    games = {game.id: game for game in current_games(db, game_ids).values()}
+    members = with_merged_games(db, games)
+    belongs = GameAssignment.game_id == Game.id
+    shown_entry = (
+        select(GameAssignment.entry_id)
+        .join(Entry, Entry.id == GameAssignment.entry_id)
+        .where(belongs, Entry.presence == "present", is_shown())
+    )
+    rows = db.execute(
+        select(
+            Game.id,
+            exists(select(GameAssignment.entry_id).where(belongs)).label("has_entries"),
+            exists(shown_entry).label("has_shown"),
+        ).where(Game.id.in_(members))
+    ).all()
+    current = current_games(db, members)
+    with_entries = {current[row.id].id for row in rows if row.has_entries}
+    with_shown = {current[row.id].id for row in rows if row.has_shown}
+
+    return {
+        game_id: game
+        for game_id, game in games.items()
+        if game.origin == "owner" or game_id in with_shown or game_id not in with_entries
+    }
+
+
 def load_games(db: Session, game_ids: Collection[UUID]) -> dict[UUID, LibraryGame]:
-    """By current id, without the games whose files are all hidden or gone."""
+    """By current id, with their counts."""
     games = {game.id: game for game in current_games(db, game_ids).values()}
 
     if not games:
         return {}
 
-    all_ids = with_merged_games(db, games)
-    collected = _collect(db, all_ids)
-    emptied = _games_with_files(db, all_ids) - collected.keys()
-    shown = [game for game in games.values() if game.origin == "owner" or game.id not in emptied]
+    collected = _collect(db, with_merged_games(db, games))
 
-    return {view.id: view for view in _to_views(db, shown, collected)}
+    return {view.id: view for view in _to_views(db, games.values(), collected)}
 
 
 def _order(game: Game) -> tuple[str, str]:
@@ -207,12 +232,9 @@ def _add[Counts: GameCounts](total: Counts, more: GameCounts) -> Counts:
     return total.model_copy(update=summed)
 
 
-def _games_with_files(db: Session, game_ids: Collection[UUID] | None = None) -> set[UUID]:
+def _games_with_files(db: Session) -> set[UUID]:
     """Current ids of games that any entry belongs to, hidden and missing ones included."""
     statement = select(GameAssignment.game_id).where(GameAssignment.game_id.is_not(None)).distinct()
-
-    if game_ids is not None:
-        statement = statement.where(GameAssignment.game_id.in_(game_ids))
 
     return {game.id for game in current_games(db, db.scalars(statement).all()).values()}
 

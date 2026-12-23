@@ -57,6 +57,17 @@ def test_a_game_without_files_stays_but_a_hidden_one_goes(api, share, build):
     assert api.get("/games")["items"] == []
 
 
+def test_a_game_with_only_hidden_files_is_not_found_by_name(api, share, build):
+    for source in share.sources.values():
+        source.removed_at = clock.now()
+
+    build.game("Terra Nova")
+    build.db.flush()
+
+    assert [hit["game"]["title"] for hit in api.get("/search/games", q="terra")["items"]] == ["Terra Nova"]
+    assert [hit["title"] for hit in api.get("/quick-open", q="terra")] == ["Terra Nova"]
+
+
 def test_games_are_paged_in_natural_order(api, build):
     source = build.source("Clips")
 
