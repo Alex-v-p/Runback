@@ -52,6 +52,9 @@ export class ServerStatus {
   check(): void {
     clearTimeout(this.nextCheck);
 
+    // No countdown while a try is running.
+    this.nextTry.set(null);
+
     // A server that hangs must not collect open requests: a browser allows only a few at a time.
     this.pendingCheck?.unsubscribe();
 
@@ -64,7 +67,6 @@ export class ServerStatus {
           this.state.set('reachable');
           this.lastAnswer.set(new Date());
           this.successCount.update((count) => count + 1);
-          this.nextTry.set(null);
           this.checkAfter(CHECK_INTERVAL_MS);
         },
         error: (error: unknown) => {

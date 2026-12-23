@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 
 import { formatClock } from '../core/format/dates';
+import { SharedLook } from '../core/refresh/shared-look';
 import { ServerStatus } from '../core/server/server-status';
 import { Button } from '../shared/ui/button';
 import { PageLine } from '../shared/ui/page-line';
@@ -44,6 +45,8 @@ export class ServerTrouble {
 
   private readonly serverStatus = inject(ServerStatus);
 
+  private readonly sharedLook = inject(SharedLook);
+
   private readonly now = signal(Date.now());
 
   private readonly tryingIn = computed(() => {
@@ -62,7 +65,8 @@ export class ServerTrouble {
   );
 
   protected readonly lineText = computed(() => {
-    const loaded = this.serverStatus.lastReachedAt();
+    // The age of what is on screen; the last good check only where nothing was loaded.
+    const loaded = this.sharedLook.oldestLoadedAt() ?? this.serverStatus.lastReachedAt();
     const since = loaded ? `You’re looking at what was loaded at ${formatClock(loaded)}. ` : '';
 
     return since + this.tryingIn();
