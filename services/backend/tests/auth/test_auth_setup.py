@@ -1,0 +1,114 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from runback.activity.models import ActivityEvent
+from runback.auth.models import Owner
+from runback.auth.service import PLACEHOLDER_SETUP_TOKEN, setup_problem
+from runback.core.config import get_settings
+from runback.core.db import session_scope
+from tests.auth.conftest import PASSWORD, SETUP_TOKEN
+
+
+def set_up(client: TestClient, *, token: str = SETUP_TOKEN, password: str = PASSWORD):
+    return client.post("/api/auth/setup", json={"setup_token": token, "password": password})
+
+
+def test_setup_creates_the_owner_once_and_signs_them_in(client: TestClient, db: Session):
+    assert client.get("/api/auth/status").json()["setup_required"]
+
+    assert set_up(client).status_code == 204
+
+    assert client.get("/api/app-info").status_code == 200
+    assert not client.get("/api/auth/status").json()["setup_required"]
+    assert set_up(client, password="another long password").json()["code"] == "already_set_up"
+    assert db.scalars(select(Owner.password_hash)).one().startswith("$argon2id$")
+
+
+@pytest.mark.parametrize("token", ["", "wrong-token", PLACEHOLDER_SETUP_TOKEN])
+def test_setup_needs_the_setup_token(client: TestClient, db: Session, token: str):
+    assert set_up(client, token=token).json()["code"] == "wrong_setup_token"
+    assert db.scalar(select(func.count()).select_from(Owner)) == 0
+
+
+@pytest.mark.parametrize(
+    ("mode", "token", "open_for_setup"),
+    [
+        ("demo", "", False),
+        ("demo", PLACEHOLDER_SETUP_TOKEN, True),
+        ("real", "", False),
+        ("real", PLACEHOLDER_SETUP_TOKEN, False),
+        ("real", SETUP_TOKEN, True),
+    ],
+)
+def test_which_configured_tokens_open_setup(
+    monkeypatch: pytest.MonkeyPatch, mode: str, token: str, open_for_setup: bool
+):
+    monkeypatch.setenv("RUNBACK_MODE", mode)
+    monkeypatch.setenv("RUNBACK_SETUP_TOKEN", token)
+    get_settings.cache_clear()
+
+    assert (setup_problem() is None) == open_for_setup
+
+
+def test_the_password_needs_twelve_characters(client: TestClient, db: Session):
+    assert set_up(client, password="x" * 11).json()["code"] == "password_too_short"
+    assert set_up(client, password="x" * 12).status_code == 204
+
+
+@pytest.mark.parametrize("password", ["x" * 10_000, "\ud800" * 12, "wachtwoord-ëè-密码密码"])
+def test_unusual_passwords_are_handled_without_an_error(client: TestClient, db: Session, password: str):
+    response = client.post(
+        "/api/auth/sign-in",
+        # Escaped by hand: half a character cannot be sent as UTF-8.
+        content=json.dumps({"password": password}).encode("ascii"),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code in (401, 422)
+    assert password not in response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/auth/setup", {"setup_token": "\ud800", "password": PASSWORD}),
+        ("/api/auth/reset-password", {"code": "\ud800", "new_password": PASSWORD}),
+    ],
+)
+def test_half_a_character_in_a_secret_is_not_a_server_error(
+    client: TestClient, db: Session, path: str, body: dict[str, str]
+):
+    response = client.post(
+        path, content=json.dumps(body).encode("ascii"), headers={"Content-Type": "application/json"}
+    )
+
+    assert response.status_code in (400, 403, 422)
+
+
+def test_two_setups_at_once_make_one_owner(committed_database: Engine, client: TestClient):
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(response.status_code for response in pool.map(set_up, [client, client]))
+
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(Owner)) == 1
+
+    assert codes == [204, 409]
+
+
+def test_setup_is_recorded_without_secrets(client: TestClient, db: Session):
+    set_up(client, token="wrong-token")
+    set_up(client)
+
+    events = db.scalars(select(ActivityEvent).order_by(ActivityEvent.id)).all()
+    written = " ".join(f"{event.summary} {event.changes} {event.target_label}" for event in events)
+
+    assert [(event.action, event.outcome) for event in events] == [
+        ("auth.setup", "rejected"),
+        ("auth.setup", "succeeded"),
+    ]
+    assert PASSWORD not in written and SETUP_TOKEN not in written and "wrong-token" not in written
