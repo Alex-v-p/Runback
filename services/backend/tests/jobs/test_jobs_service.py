@@ -48,6 +48,11 @@ def test_the_same_work_is_queued_once_while_it_is_active(db: Session):
     assert db.scalar(select(func.count()).select_from(Job)) == 3
 
 
+def test_an_exclusive_key_can_be_given_per_job(db: Session):
+    assert enqueue(db, exclusive_key="scan:1").exclusive_key == "scan:1"
+    assert enqueue(db, "two").exclusive_key is None
+
+
 def test_a_job_takes_its_limits_from_the_handler(db: Session):
     job = service.enqueue(
         db, "test.work", Work(size=5), dedupe_key="x", requested_by=Actor("ai", "titles"), priority=10

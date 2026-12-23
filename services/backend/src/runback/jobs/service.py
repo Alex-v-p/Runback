@@ -44,13 +44,15 @@ def enqueue(
     source_id: UUID | None = None,
     target_type: str | None = None,
     target_id: str | None = None,
+    exclusive_key: str | None = None,
     exclusive_target: str | None = None,
 ) -> Job:
     """Adds a job in the caller's transaction, or returns the active one with this dedupe key.
 
     An active job that has already started may have read its input before the caller changed it. The
     same work then runs once more, as a new job after this one ends. That job repeats the first
-    payload, so the dedupe key must cover everything in the payload that matters.
+    payload, so the dedupe key must cover everything in the payload that matters. It carries the
+    requester and correlation id of the latest request, and the most urgent priority asked for.
 
     Call it last in the transaction: it locks an existing job until the transaction ends. A handler
     must not use its own `progress`, `checkpoint` or `check_stop` after this in the same `db()` block.
@@ -59,7 +61,8 @@ def enqueue(
 
     A job about a file names its source and its target. A kind that is also started periodically never
     runs twice at the same time on one target, even with different dedupe keys. `exclusive_target`
-    names that target when it is not `target_id`.
+    names that target when it is not `target_id`. `exclusive_key` replaces both this and the handler's
+    `exclusive`: jobs with the same key, of any kind, never run at the same time.
     """
     handler = find_handler(kind)
 
@@ -75,7 +78,8 @@ def enqueue(
             kind=kind,
             payload=payload.model_dump(mode="json"),
             dedupe_key=dedupe_key,
-            exclusive_key=_exclusive_key(handler, payload, exclusive_target or target_id or dedupe_key),
+            exclusive_key=exclusive_key
+            or _exclusive_key(handler, payload, exclusive_target or target_id or dedupe_key),
             resource=handler.resource,
             priority=priority,
             max_attempts=handler.max_attempts,
@@ -109,7 +113,15 @@ def enqueue(
             continue
 
         if active.attempts > 0:
+            earlier_request = active.rerun_request or {}
+            asked_by = correlation_id or current_correlation_id()
+
             active.rerun_requested_at = clock.now()
+            active.rerun_request = {
+                "requested_by": _requester(requested_by),
+                "correlation_id": str(asked_by) if asked_by else None,
+                "priority": min(priority, earlier_request.get("priority", priority)),
+            }
             db.flush()
 
         return active
@@ -132,6 +144,7 @@ def request_cancel(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     job = _lock_job(db, job_id)
     # Also takes back a rerun that was asked for before.
     job.rerun_requested_at = None
+    job.rerun_request = None
 
     if job.state in ("queued", "paused"):
         job.state = "cancelled"
@@ -218,13 +231,9 @@ def retry_failed(db: Session, source_id: UUID, *, kind: str | None = None, actor
 
     These are the same jobs that `work_by_source` counts as failed.
     """
-    active = aliased(Job)
-    has_active_twin = exists().where(
-        active.kind == Job.kind, active.dedupe_key == Job.dedupe_key, active.state.in_(ACTIVE_STATES)
-    )
     statement = (
         select(Job)
-        .where(Job.source_id == source_id, needs_attention(), ~has_active_twin)
+        .where(Job.source_id == source_id, needs_attention())
         .order_by(Job.id)
         .with_for_update(key_share=True, of=Job)
         .execution_options(populate_existing=True)
@@ -334,19 +343,27 @@ class KindOfWork:
 
 
 def needs_attention() -> ColumnElement[bool]:
-    """A failed job, unless the same work was started again later: then only the newest one counts."""
-    newer = aliased(Job)
-    is_newer = and_(
-        newer.kind == Job.kind,
-        tuple_(newer.created_at, newer.id) > tuple_(Job.created_at, Job.id),
-        newer.state != "cancelled",
+    """A failed job, unless the same work is being done again or has ended again since.
+
+    So of several failures of the same work, only the one that ended last counts.
+    """
+    other = aliased(Job)
+    ended_later = and_(
+        other.state.in_(("succeeded", "failed")),
+        # Not `created_at`: trying an old job again reuses its row.
+        tuple_(other.finished_at, other.id) > tuple_(Job.finished_at, Job.id),
     )
+    comes_again = other.state.in_(("queued", "running"))
+    is_repeated = and_(other.kind == Job.kind, other.id != Job.id, or_(comes_again, ended_later))
 
     return and_(
         Job.state == "failed",
-        ~exists().where(is_newer, newer.dedupe_key == Job.dedupe_key),
-        # Each run of a periodic job has its own dedupe key; what they share is this one.
-        ~exists().where(is_newer, newer.exclusive_key == Job.exclusive_key),
+        ~exists().where(is_repeated, other.dedupe_key == Job.dedupe_key),
+        # While this one is paused, the failed job cannot be queued: only one of them may be active.
+        ~exists().where(other.kind == Job.kind, other.dedupe_key == Job.dedupe_key, other.state == "paused"),
+        # Each run of a periodic job has its own dedupe key. The exclusive key alone does not mean the
+        # same work: different work on one dataset may share it.
+        ~exists().where(is_repeated, other.exclusive_key == Job.exclusive_key, other.payload == Job.payload),
     )
 
 

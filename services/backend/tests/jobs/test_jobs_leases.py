@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
@@ -12,7 +13,7 @@ from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import OperationalError
 
 from runback.activity.models import ActivityEvent
-from runback.activity.service import OWNER
+from runback.activity.service import APP, OWNER
 from runback.core.db import session_scope
 from runback.core.models import AppSetting
 from runback.jobs import runner, service
@@ -207,6 +208,32 @@ def test_a_request_during_the_last_moments_of_a_job_is_not_lost():
 
     # Once: nobody asked for it again while the second one ran.
     assert claim("third", LONG) is None
+
+
+def test_a_rerun_belongs_to_whoever_asked_for_it():
+    claimed = claim("first", LONG)
+    assert claimed
+    request_id = uuid4()
+
+    with session_scope() as session:
+        for actor, priority in ((APP, 10), (OWNER, 50)):
+            service.enqueue(
+                session,
+                "test.work",
+                Work(),
+                dedupe_key="one",
+                requested_by=actor,
+                priority=priority,
+                correlation_id=request_id,
+            )
+
+    with session_scope() as session:
+        finish_succeeded(session, claimed, None)
+
+    with session_scope() as session:
+        rerun = session.scalars(select(Job).where(Job.state == "queued")).one()
+        # The most urgent of the two requests, and the last one to ask.
+        assert (rerun.requested_by, rerun.correlation_id, rerun.priority) == ("owner", request_id, 10)
 
 
 def test_only_the_scratch_folders_of_running_attempts_are_kept(stores: Path):

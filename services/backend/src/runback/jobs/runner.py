@@ -8,12 +8,15 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError
+from pydantic_core import to_jsonable_python
 from sqlalchemy import event, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as NoFreeConnection
 from sqlalchemy.orm import Session
 
 from runback.core import clock
@@ -40,6 +43,9 @@ UUID_LENGTH = 36
 # The job's row is only locked for long by a handler that waits for itself: see `service.enqueue`.
 LONGEST_LOCK_WAIT = timedelta(seconds=30)
 SAVE_AGAIN_SECONDS = 1.0
+
+# These say nothing about what is being saved, so the same save may work a moment later.
+DATABASE_UNAVAILABLE = (OperationalError, InterfaceError, NoFreeConnection)
 
 
 class LeasedJobContext:
@@ -139,19 +145,35 @@ def run_claimed_job(
     worker_stopping: threading.Event | None = None,
 ) -> None:
     """Runs the job and saves how it ended. Only a database failure is raised."""
-    with correlation(claimed.correlation_id), _scratch_folder(scratch_root, claimed) as scratch_dir:
-        context = LeasedJobContext(claimed, scratch_dir, worker_stopping)
-
+    with correlation(claimed.correlation_id):
         try:
             with _keep_lease(claimed, lease):
-                _run_and_finish(claimed, context, lease)
+                _run_and_finish(claimed, scratch_root, lease, worker_stopping)
         except LeaseLost:
             logger.warning("Job %s (%s): another worker took over", claimed.id, claimed.kind)
 
 
-def _run_and_finish(claimed: ClaimedJob, context: LeasedJobContext, lease: timedelta) -> None:
+def _run_and_finish(
+    claimed: ClaimedJob, scratch_root: Path, lease: timedelta, worker_stopping: threading.Event | None
+) -> None:
     try:
-        result = _run_handler(claimed, context)
+        _run_and_save(claimed, scratch_root, lease, worker_stopping)
+    except (LeaseLost, *DATABASE_UNAVAILABLE):
+        raise
+    except Exception:
+        # The database refuses what the handler returned. Running it again would give the same.
+        logger.exception("Job %s (%s): could not save how it ended", claimed.id, claimed.kind)
+        not_saved = PermanentJobError(
+            "result_not_saved", "The work ended, but its result could not be saved. The log has the details."
+        )
+        _finish_failed(claimed, not_saved, lease)
+
+
+def _run_and_save(
+    claimed: ClaimedJob, scratch_root: Path, lease: timedelta, worker_stopping: threading.Event | None
+) -> None:
+    try:
+        result = _run_handler(claimed, scratch_root, worker_stopping)
     except LeaseLost:
         raise
     except JobCancelled:
@@ -171,7 +193,22 @@ def _run_and_finish(claimed: ClaimedJob, context: LeasedJobContext, lease: timed
         )
         _finish_failed(claimed, unexpected, lease)
     else:
-        _save_end(lambda session: leases.finish_succeeded(session, claimed, result), lease)
+        storable = None if result is None else to_jsonable_python(_without_unstorable_text(result))
+        _save_end(lambda session: leases.finish_succeeded(session, claimed, storable), lease)
+
+
+def _without_unstorable_text(value: Any) -> Any:
+    """Replaces what PostgreSQL refuses in text: NUL, and the surrogates of a name that is not UTF-8."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8").replace("\0", "")
+
+    if isinstance(value, dict):
+        return {_without_unstorable_text(key): _without_unstorable_text(item) for key, item in value.items()}
+
+    if isinstance(value, list | tuple):
+        return [_without_unstorable_text(item) for item in value]
+
+    return value
 
 
 def _save_end(save: Callable[[Session], None], lease: timedelta) -> None:
@@ -188,7 +225,7 @@ def _save_end(save: Callable[[Session], None], lease: timedelta) -> None:
                 save(session)
 
             return
-        except OperationalError:
+        except DATABASE_UNAVAILABLE:
             if time.monotonic() >= give_up_at:
                 raise
 
@@ -196,7 +233,9 @@ def _save_end(save: Callable[[Session], None], lease: timedelta) -> None:
             time.sleep(SAVE_AGAIN_SECONDS)
 
 
-def _run_handler(claimed: ClaimedJob, context: LeasedJobContext) -> Json | None:
+def _run_handler(
+    claimed: ClaimedJob, scratch_root: Path, worker_stopping: threading.Event | None
+) -> Json | None:
     handler = find_handler(claimed.kind)
 
     if handler is None:
@@ -207,7 +246,8 @@ def _run_handler(claimed: ClaimedJob, context: LeasedJobContext) -> Json | None:
     except ValidationError as error:
         raise PermanentJobError("invalid_payload", "The job was saved with unusable input.") from error
 
-    return handler.run(context, payload)
+    with _scratch_folder(scratch_root, claimed) as scratch_dir:
+        return handler.run(LeasedJobContext(claimed, scratch_dir, worker_stopping), payload)
 
 
 def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> None:
@@ -217,8 +257,8 @@ def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> No
         leases.finish_failed(
             session,
             claimed,
-            code=error.code,
-            detail=error.detail,
+            code=_without_unstorable_text(error.code),
+            detail=_without_unstorable_text(error.detail),
             retryable=isinstance(error, RetryableJobError),
             retry_after=retry_after,
         )
@@ -253,6 +293,22 @@ def _keep_lease(claimed: ClaimedJob, lease: timedelta) -> Iterator[None]:
 
 @contextmanager
 def _scratch_folder(scratch_root: Path, claimed: ClaimedJob) -> Iterator[Path]:
+    try:
+        folder = _make_scratch_folder(scratch_root, claimed)
+    except OSError as error:
+        logger.exception("Job %s (%s): could not make its scratch folder", claimed.id, claimed.kind)
+        raise RetryableJobError(
+            "scratch_unavailable",
+            "The app's own folder for temporary files cannot be used. It may be full or read-only.",
+        ) from error
+
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _make_scratch_folder(scratch_root: Path, claimed: ClaimedJob) -> Path:
     scratch_root.mkdir(parents=True, exist_ok=True)
 
     # An earlier attempt whose worker was killed could not clean up. Its lease is gone, so nothing of
@@ -263,10 +319,7 @@ def _scratch_folder(scratch_root: Path, claimed: ClaimedJob) -> Iterator[Path]:
     folder = scratch_root / f"{claimed.id}_{claimed.lease_token}"
     folder.mkdir()
 
-    try:
-        yield folder
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+    return folder
 
 
 def remove_abandoned_scratch(scratch_root: Path) -> None:
@@ -279,6 +332,9 @@ def remove_abandoned_scratch(scratch_root: Path) -> None:
     folders = {
         folder: token for folder in scratch_root.iterdir() if (token := _lease_token_of(folder)) is not None
     }
+
+    if not folders:
+        return
 
     with session_scope() as session:
         held = set(
@@ -293,7 +349,7 @@ def remove_abandoned_scratch(scratch_root: Path) -> None:
 
 
 def _lease_token_of(folder: Path) -> UUID | None:
-    """None for a folder that was not made by `_scratch_folder`."""
+    """None for a folder that was not made by `_make_scratch_folder`."""
     job_id, separator, token = folder.name.partition("_")
 
     if not separator or len(job_id) != UUID_LENGTH or len(token) != UUID_LENGTH:

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER
+from runback.core import clock
 from runback.jobs import service
 from runback.jobs.contracts import JobHandler
 from runback.jobs.models import Job, JobState
@@ -16,7 +17,7 @@ from runback.sources.models import Source
 
 
 class Work(BaseModel):
-    pass
+    path: str = ""
 
 
 @pytest.fixture
@@ -30,14 +31,23 @@ def sources(db: Session) -> tuple[Source, Source]:
     return first, second
 
 
+def end(job: Job, state: JobState) -> None:
+    job.state = state
+    job.finished_at = clock.now() if state in ("succeeded", "failed", "cancelled") else None
+
+
 @pytest.fixture
 def add_job(db: Session, add_job_handler) -> Callable[..., Job]:
     for kind in ("test.probe", "test.text"):
         add_job_handler(JobHandler(kind=kind, payload=Work, resource="cpu", run=lambda _context, _work: None))
 
-    def add(source: Source, kind: str, key: str, state: JobState, error: str | None = None) -> Job:
-        job = service.enqueue(db, kind, Work(), dedupe_key=key, requested_by=OWNER, source_id=source.id)
-        job.state = state
+    def add(
+        source: Source, kind: str, key: str, state: JobState, error: str | None = None, *, path: str = ""
+    ) -> Job:
+        job = service.enqueue(
+            db, kind, Work(path=path), dedupe_key=key, requested_by=OWNER, source_id=source.id
+        )
+        end(job, state)
         job.error_code = error
         job.error_detail = error and f"Reason: {error}"
         db.flush()
@@ -77,10 +87,77 @@ def test_a_failure_is_settled_by_a_later_run_of_the_same_work(db: Session, sourc
     repeated = add_job(source, "test.probe", "a", "cancelled")
     assert service.find_jobs(db, limit=9, only_needing_attention=True) == [failed]
 
-    repeated.state = "succeeded"
+    end(repeated, "succeeded")
     db.flush()
     assert service.find_jobs(db, limit=9, only_needing_attention=True) == []
     assert service.work_by_source(db) == {}
+
+
+@pytest.fixture
+def scans_of_one_dataset(add_job_handler, add_job) -> None:
+    """`test.scan` jobs share an exclusive key, whatever their payload. Needs `add_job` to add them."""
+    add_job_handler(
+        JobHandler(
+            kind="test.scan",
+            payload=Work,
+            resource="scan",
+            run=lambda _context, _work: None,
+            exclusive=lambda _work: "dataset:1",
+        )
+    )
+
+
+def test_other_work_with_the_same_exclusive_key_does_not_settle_a_failure(
+    db: Session, sources, add_job, scans_of_one_dataset
+):
+    source, _ = sources
+    failed = add_job(source, "test.scan", "a", "failed", "offline", path="a.mkv")
+    add_job(source, "test.scan", "b", "succeeded", path="b.mkv")
+    add_job(source, "test.scan", "c", "queued", path="c.mkv")
+
+    assert service.work_by_source(db)[source.id][0].failed == 1
+    assert service.retry_failed(db, source.id) == 1
+    assert failed.state == "queued"
+
+
+def test_trying_the_older_of_two_failed_runs_again_settles_both(
+    db: Session, sources, add_job, scans_of_one_dataset
+):
+    source, _ = sources
+    older = add_job(source, "test.scan", "10:00", "failed", "offline")
+    add_job(source, "test.scan", "11:00", "failed", "offline")
+
+    service.retry(db, older.id)
+    assert service.find_jobs(db, limit=9, only_needing_attention=True) == []
+
+    end(older, "succeeded")
+    db.flush()
+    assert service.find_jobs(db, limit=9, only_needing_attention=True) == []
+
+
+def test_an_older_run_that_fails_again_after_a_newer_one_succeeded_counts(
+    db: Session, sources, add_job, scans_of_one_dataset
+):
+    source, _ = sources
+    older = add_job(source, "test.scan", "10:00", "failed", "offline")
+    add_job(source, "test.scan", "11:00", "succeeded")
+    assert service.find_jobs(db, limit=9, only_needing_attention=True) == []
+
+    service.retry(db, older.id)
+    end(older, "failed")
+    db.flush()
+
+    assert service.find_jobs(db, limit=9, only_needing_attention=True) == [older]
+
+
+def test_a_paused_periodic_run_does_not_hide_a_later_failure(
+    db: Session, sources, add_job, scans_of_one_dataset
+):
+    source, _ = sources
+    add_job(source, "test.scan", "10:00", "paused")
+    failed = add_job(source, "test.scan", "11:00", "failed", "offline")
+
+    assert service.find_jobs(db, limit=9, only_needing_attention=True) == [failed]
 
 
 def test_only_the_chosen_failed_work_runs_again(db: Session, sources, add_job):

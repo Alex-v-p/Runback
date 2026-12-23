@@ -238,8 +238,14 @@ def _release(
 def _queue_again(db: Session, job: Job) -> None:
     """A fresh job for the same work, because its input may have changed after `job` read it."""
     handler = find_handler(job.kind)
+    request = job.rerun_request
+    correlation_id = job.correlation_id
+
+    if request is not None:
+        correlation_id = UUID(request["correlation_id"]) if request["correlation_id"] else None
 
     job.rerun_requested_at = None
+    job.rerun_request = None
     db.add(
         Job(
             kind=job.kind,
@@ -247,10 +253,10 @@ def _queue_again(db: Session, job: Job) -> None:
             dedupe_key=job.dedupe_key,
             exclusive_key=job.exclusive_key,
             resource=job.resource,
-            priority=job.priority,
+            priority=request["priority"] if request else job.priority,
             max_attempts=handler.max_attempts if handler else 1,
-            correlation_id=job.correlation_id,
-            requested_by=job.requested_by,
+            correlation_id=correlation_id,
+            requested_by=request["requested_by"] if request else job.requested_by,
             parent_id=job.parent_id,
             source_id=job.source_id,
             target_type=job.target_type,

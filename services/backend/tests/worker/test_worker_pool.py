@@ -20,6 +20,7 @@ from runback.core.config import JobResource, get_settings
 from runback.core.db import configure_database, session_scope
 from runback.jobs import service
 from runback.jobs.contracts import JobContext, JobHandler, PeriodicJob, RetryableJobError
+from runback.jobs.leases import claim_next
 from runback.jobs.models import Job, JobAttempt, JobCheckpoint
 from runback.worker import __main__ as worker_process
 from runback.worker import loop
@@ -253,6 +254,28 @@ def run_worker_process(database_url: str, scratch_root: Path, lease: timedelta) 
         lease=lease,
         heartbeat_file=scratch_root / "heartbeat",
     ).run()
+
+
+def test_the_scratch_files_of_a_lost_job_that_was_cancelled_are_removed(
+    add_job_handler, start_worker, stores: Path
+):
+    add_job_handler(
+        JobHandler(kind="test.work", payload=Work, resource="cpu", run=lambda _context, _work: None)
+    )
+    add_jobs("test.work", 1)
+
+    with session_scope() as session:
+        lost = claim_next(session, worker="killed", resources=["cpu"], lease=timedelta(seconds=-1))
+        assert lost
+        service.request_cancel(session, lost.id)
+
+    folder = stores / "scratch" / f"{lost.id}_{lost.lease_token}"
+    folder.mkdir()
+
+    # Serves no "cpu" work, so no new attempt cleans up either.
+    start_worker({})
+
+    wait_until(lambda: states("test.work") == {"cancelled": 1} and not folder.exists())
 
 
 def test_a_killed_worker_loses_no_finished_parts(add_job_handler, start_worker, stores: Path, tmp_path: Path):

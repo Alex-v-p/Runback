@@ -75,6 +75,8 @@ class PeriodicJob:
     # Read again for every slot, so the owner can change it. None: switched off.
     interval: Callable[[Session], timedelta | None]
     # The payload per target. The key is stable, such as a dataset id, and part of the dedupe key.
+    # A later run settles the failure of an earlier one only when their payloads are equal, so keep out
+    # what differs per run, such as who asked for it.
     payloads: Callable[[Session], Mapping[str, BaseModel]]
     # What the keys are ids of, such as "dataset". The jobs then carry the key as their target.
     target_type: str | None = None

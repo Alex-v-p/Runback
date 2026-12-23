@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from runback.activity.service import OWNER
+from runback.core.pagination import encode_cursor
 from runback.jobs import service
 from runback.jobs.contracts import JobHandler, PermanentJobError
 from runback.jobs.models import Job
@@ -52,6 +53,13 @@ def test_the_list_is_paged_and_filtered(signed_in_client: TestClient, db: Sessio
 
     assert [job["target_id"] for job in paused] == ["a"]
     assert [job["target_id"] for job in about_b["items"]] == ["b"]
+
+
+def test_a_cursor_of_another_list_is_refused(signed_in_client: TestClient):
+    cursor = encode_cursor(["games:title", str(uuid4())])
+    answer = signed_in_client.get("/api/jobs", params={"cursor": cursor})
+
+    assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")
 
 
 def test_a_cursor_that_is_not_a_job_is_refused(signed_in_client: TestClient):

@@ -46,6 +46,8 @@ class Job(Base):
     pause_requested_at: Mapped[datetime | None]
     # The same work was asked for after this job had started: it is queued again when this job ends.
     rerun_requested_at: Mapped[datetime | None]
+    # Who asked for that: the `requested_by`, `correlation_id` and `priority` of the next job.
+    rerun_request: Mapped[Json | None]
 
     progress_done: Mapped[float | None]
     progress_total: Mapped[float | None]

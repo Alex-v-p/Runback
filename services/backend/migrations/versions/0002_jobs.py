@@ -1,4 +1,4 @@
-"""Jobs that may not run at the same time, and the time slots of periodic jobs.
+"""Jobs that may not run at the same time, who asked for a rerun, and the time slots of periodic jobs.
 
 Revision ID: 0002_jobs
 Revises: 0001
@@ -6,6 +6,7 @@ Revises: 0001
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision = "0002_jobs"
 down_revision = "0001"
@@ -15,6 +16,10 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("job", sa.Column("exclusive_key", sa.Text(), nullable=True))
+    op.add_column(
+        "job",
+        sa.Column("rerun_request", postgresql.JSONB(none_as_null=True, astext_type=sa.Text()), nullable=True),
+    )
     op.create_index(op.f("ix_job_exclusive_key"), "job", ["exclusive_key"], unique=False)
     op.create_index(
         "uq_job_running_exclusive_key",
@@ -38,4 +43,5 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_job_kind_dedupe_key"), table_name="job")
     op.drop_index("uq_job_running_exclusive_key", table_name="job")
     op.drop_index(op.f("ix_job_exclusive_key"), table_name="job")
+    op.drop_column("job", "rerun_request")
     op.drop_column("job", "exclusive_key")

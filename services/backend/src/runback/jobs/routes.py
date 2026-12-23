@@ -19,6 +19,9 @@ from runback.jobs.schemas import (
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
+# Names the list and its order, so a cursor of another list is refused.
+CURSOR_NAME = "jobs:newest"
+
 
 @router.get("")
 def list_jobs(
@@ -51,7 +54,7 @@ def list_jobs(
 
     return Page(
         items=[_summary(job) for job in shown],
-        next_cursor=encode_cursor([str(shown[-1].id)]) if len(jobs) > limit else None,
+        next_cursor=encode_cursor([CURSOR_NAME, str(shown[-1].id)]) if len(jobs) > limit else None,
     )
 
 
@@ -109,9 +112,12 @@ def _last_job_id(cursor: str | None) -> UUID | None:
     if cursor is None:
         return None
 
-    [value] = decode_cursor(cursor, length=1)
+    name, value = decode_cursor(cursor, length=2)
 
     try:
+        if name != CURSOR_NAME:
+            raise ValueError("a cursor of another list")
+
         return UUID(str(value))
     except ValueError as error:
         raise InvalidRequest(

@@ -12,7 +12,7 @@ from runback.core.db import session_scope
 from runback.jobs.contracts import LeaseLost
 from runback.jobs.leases import ClaimedJob, claim_next, finish_stopped, recover_lost_jobs
 from runback.jobs.periodic import enqueue_periodic_jobs
-from runback.jobs.runner import limit_lock_wait, run_claimed_job
+from runback.jobs.runner import limit_lock_wait, remove_abandoned_scratch, run_claimed_job
 from runback.worker.health import HEARTBEAT_FILE, beat
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,7 @@ class Worker:
         upkeep_seconds: float = UPKEEP_SECONDS,
         heartbeat_file: Path = HEARTBEAT_FILE,
     ) -> None:
+        self._scratch_root = scratch_root
         self._stop = stop
         self._stop_grace = stop_grace
         self._upkeep_seconds = upkeep_seconds
@@ -144,7 +145,12 @@ class Worker:
 
     def _keep_queue(self) -> bool:
         """False when the database could not be reached, so the health check reports it."""
-        steps: tuple[Callable[[], None], ...] = (_recover_lost_jobs, enqueue_periodic_jobs)
+        steps: tuple[Callable[[], None], ...] = (
+            _recover_lost_jobs,
+            # After the step above: a job that is not run again would keep its files until a restart.
+            lambda: remove_abandoned_scratch(self._scratch_root),
+            enqueue_periodic_jobs,
+        )
         succeeded = True
 
         for step in steps:
