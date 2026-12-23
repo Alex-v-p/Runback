@@ -1,0 +1,54 @@
+{
+  "title": "Signal Ridge",
+  "playthrough_id": "ridge-a",
+  "intervals": "half-open, seconds relative to the original video presentation timeline",
+  "base_roi_normalized_xywh": [0.09, 0.21, 0.43, 0.60],
+  "comparison_at_s": 28,
+  "sessions": [
+    {
+      "session_id": "ridge-01", "seconds": 32, "tone_hz": 330,
+      "note": "The cabin has a roof. Next time, build a lookout.",
+      "events": [
+        {"start": 2, "end": 7, "kind": "build", "badge": "FOUNDATION", "caption": "A stone foundation appears on the ridge."},
+        {"start": 9, "end": 14, "kind": "build", "badge": "FIRST ROOF", "caption": "The cabin gains an orange roof."},
+        {"start": 16, "end": 22, "kind": "encounter", "badge": "DRONE", "caption": "A small purple drone appears above the grass."},
+        {"start": 24, "end": 30, "kind": "achievement", "badge": "FIRST LIGHT", "caption": "The first light comes on in the cabin."}
+      ]
+    },
+    {
+      "session_id": "ridge-02", "seconds": 32, "tone_hz": 440,
+      "note": "The lookout survived. Try raising the beacon after the next encounter.",
+      "events": [
+        {"start": 2, "end": 8, "kind": "build", "badge": "LOOKOUT", "caption": "A lookout tower rises on the right of the orange roof."},
+        {"start": 9, "end": 16, "kind": "boss", "badge": "RED WARDEN", "caption": "A large red hovering enemy crosses the sky."},
+        {"start": 16, "end": 19, "kind": "death", "badge": "DOWN", "caption": "The yellow runner falls and disappears."},
+        {"start": 21, "end": 28, "kind": "comic", "badge": "BOUNCE", "caption": "The runner bounces over the drone twice."}
+      ]
+    },
+    {
+      "session_id": "ridge-03", "seconds": 32, "tone_hz": 550,
+      "note": "The beacon is online. Find the next ridge.",
+      "events": [
+        {"start": 2, "end": 8, "kind": "build", "badge": "SOLAR ROOF", "caption": "Blue solar panels appear to the left of the cabin."},
+        {"start": 10, "end": 16, "kind": "boss", "badge": "RED WARDEN", "caption": "The red hovering enemy returns."},
+        {"start": 16, "end": 21, "kind": "victory", "badge": "VICTORY", "caption": "The enemy breaks into yellow sparks."},
+        {"start": 23, "end": 31, "kind": "achievement", "badge": "BEACON", "caption": "A cyan beam fires from the tower."}
+      ]
+    },
+    {
+      "session_id": "ridge-04", "seconds": 12, "tone_hz": 660, "truncate": true,
+      "note": "Deliberately incomplete file for decoder recovery testing.",
+      "events": [
+        {"start": 1, "end": 5, "kind": "build", "badge": "EXTRA LIGHT", "caption": "The tower gets a second light."},
+        {"start": 10, "end": 12, "kind": "negative_test", "badge": "LOST SIGNAL", "caption": "This interval is authored but truncated. Never put it in a reel."}
+      ]
+    }
+  ],
+  "queries": [
+    {"text": "When did I first encounter the red flying boss?", "expect": ["ridge-02", 9, 16]},
+    {"text": "Where did I die?", "expect": ["ridge-02", 16, 19]},
+    {"text": "When did I finish the cabin roof?", "expect": ["ridge-01", 9, 14]},
+    {"text": "Show me the blue beam above the tower.", "expect": ["ridge-03", 23, 31]},
+    {"text": "Show me a fishing trip.", "expect": null}
+  ]
+}

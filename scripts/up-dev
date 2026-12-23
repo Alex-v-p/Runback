@@ -1,0 +1,12 @@
+#!/bin/sh
+
+set -eu
+
+script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repository_root=$(dirname -- "$script_directory")
+
+exec docker compose \
+  --env-file "$repository_root/.env" \
+  -f "$repository_root/compose.yaml" \
+  -f "$repository_root/compose.dev.yaml" \
+  up --build "$@"

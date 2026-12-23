@@ -1,0 +1,64 @@
+{
+  "fixture": "signal-ridge-v1",
+  "playthrough_id": "ridge-a",
+  "sessions": [
+    {
+      "session_id": "ridge-01",
+      "sequence": 1,
+      "declared_duration_s": 32,
+      "assets": [
+        {
+          "role": "original",
+          "path": "source/run-1.mp4",
+          "bytes": 310502,
+          "expected_full_decode": true
+        }
+      ]
+    },
+    {
+      "session_id": "ridge-02",
+      "sequence": 2,
+      "declared_duration_s": 32,
+      "assets": [
+        {
+          "role": "original",
+          "path": "source/run-2.mp4",
+          "bytes": 366508,
+          "expected_full_decode": true
+        },
+        {
+          "role": "copy",
+          "path": "derived/second-run-mobile.mp4",
+          "bytes": 187740,
+          "expected_full_decode": true
+        }
+      ]
+    },
+    {
+      "session_id": "ridge-03",
+      "sequence": 3,
+      "declared_duration_s": 32,
+      "assets": [
+        {
+          "role": "original",
+          "path": "source/run-3.mp4",
+          "bytes": 416500,
+          "expected_full_decode": true
+        }
+      ]
+    },
+    {
+      "session_id": "ridge-04",
+      "sequence": 4,
+      "declared_duration_s": 12,
+      "assets": [
+        {
+          "role": "original",
+          "path": "source/run-4.mp4",
+          "bytes": 99017,
+          "expected_full_decode": false
+        }
+      ]
+    }
+  ]
+}
