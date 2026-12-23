@@ -42,11 +42,23 @@ describe('SelectionBar', () => {
   it('has no actions and a waiting Done while it saves', async () => {
     const { fixture, selection, button } = await bar();
 
-    fixture.componentRef.setInput('working', true);
+    selection.setWorking(true);
     await fixture.whenStable();
     button('Done')?.click();
 
     expect(button('Save to bookmarks')).toBeUndefined();
     expect(selection.active()).toBe(true);
+  });
+
+  it('moves the focus to Done while the pressed action is gone', async () => {
+    const { fixture, selection, button } = await bar();
+
+    document.body.appendChild(fixture.nativeElement);
+    button('Save to bookmarks')?.focus();
+    selection.setWorking(true);
+    await fixture.whenStable();
+
+    expect(document.activeElement).toBe(button('Done'));
+    fixture.nativeElement.remove();
   });
 });

@@ -1,6 +1,8 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
+import { Subject } from 'rxjs';
+
 import { Selecting } from '../../core/navigation/selecting';
 import { MOST_AT_ONCE, SelectableItem, createSelection } from './selection';
 
@@ -77,6 +79,109 @@ describe('createSelection', () => {
     selection.retain(new Set([list()[0].id]));
 
     expect(selection.ticked().length).toBe(1);
+  });
+
+  it('selects all of what is loaded without a way to fetch the rest', () => {
+    TestBed.runInInjectionContext(() => {
+      const selection = createSelection({ items: signal(items(5)), total: signal(312) });
+
+      selection.start();
+
+      expect(selection.allLabel()).toBe('Select all 5');
+
+      selection.toggleAll();
+      expect(selection.all()).toBe(true);
+
+      selection.toggleAll();
+      expect(selection.ticked()).toEqual([]);
+    });
+  });
+
+  it('drops a late answer of Select all after Done or a filter', () => {
+    const answers: Subject<SelectableItem[]>[] = [];
+    const selection = TestBed.runInInjectionContext(() =>
+      createSelection({
+        items: signal(items(2)),
+        total: signal(9),
+        fetchFirst: () => {
+          answers.push(new Subject());
+
+          return answers.at(-1)!;
+        },
+      }),
+    );
+
+    selection.selectAll();
+    expect(selection.selectingAll()).toBe(true);
+    selection.done();
+    selection.start(items(1)[0]);
+    answers[0].next(items(9));
+
+    expect(selection.ticked()).toHaveLength(1);
+
+    selection.selectAll();
+    selection.retain(new Set(['item-0']));
+    answers[1].next(items(9));
+
+    expect(selection.ticked()).toHaveLength(1);
+    expect(selection.selectingAll()).toBe(false);
+  });
+
+  it('keeps the ticks while an action is saved', () => {
+    const { selection, items: list } = host().componentInstance;
+
+    selection.start(list()[0]);
+    selection.setWorking(true);
+
+    press('Escape');
+    press('a', { ctrlKey: true });
+    selection.toggle(list()[0]);
+    selection.extendTo(list()[3]);
+    selection.done();
+
+    expect(selection.active()).toBe(true);
+    expect(selection.ticked().map((item) => item.id)).toEqual(['item-0']);
+  });
+
+  it('gives the focus back to the item that had it last', async () => {
+    const item = document.body.appendChild(document.createElement('button'));
+    const other = document.body.appendChild(document.createElement('app-selection-bar'));
+    const done = other.appendChild(document.createElement('button'));
+    const { selection } = host().componentInstance;
+
+    selection.start();
+    item.focus();
+    done.focus();
+    selection.done();
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(item);
+    item.remove();
+    other.remove();
+  });
+
+  it('knows the ticked items as they are now, and forgets the limit after a filter', () => {
+    const { selection, items: list } = host().componentInstance;
+
+    list.set(items(MOST_AT_ONCE + 1));
+    selection.selectAll();
+    list.set([{ ...list()[0], away: true }]);
+
+    expect(selection.ticked()[0].away).toBe(true);
+
+    selection.retain(new Set(['item-0']));
+
+    expect(selection.tooMany()).toBe(false);
+  });
+
+  it('starts a range at a first Shift click', () => {
+    const { selection, items: list } = host().componentInstance;
+
+    selection.start();
+    selection.extendTo(list()[1]);
+    selection.extendTo(list()[3]);
+
+    expect(selection.ticked().map((item) => item.id)).toEqual(['item-1', 'item-2', 'item-3']);
   });
 
   it('ends when the page is left', () => {

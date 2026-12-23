@@ -49,6 +49,7 @@
       size="small"
       class="desktop:ml-auto"
       [off]="working()"
+      data-done
       (click)="selection().done()"
     >
       Done
@@ -57,6 +58,8 @@
 
   @if (saysSaving()) {
     <p class="px-1 text-small text-muted" role="status">Saving…</p>
+  } @else if (selection().selectingAll()) {
+    <p class="px-1 text-small text-muted" role="status">Loading…</p>
   } @else {
     @for (line of lines(); track line) {
       <p class="px-1 text-small text-muted">{{ line }}</p>
