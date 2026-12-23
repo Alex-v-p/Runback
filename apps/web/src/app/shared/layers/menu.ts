@@ -62,7 +62,7 @@ export class Menu {
   }
 
   protected choose(entry: MenuEntry): void {
-    if (!entry.reason) {
+    if (!entry.reason && !entry.blocked) {
       this.chosen.emit(entry.id);
     }
   }

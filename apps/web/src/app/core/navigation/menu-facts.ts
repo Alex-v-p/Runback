@@ -21,6 +21,8 @@ export interface MenuSource {
   key: string;
   name: string;
   line: SourceLine;
+  hasYears: boolean;
+  checking: boolean;
 }
 
 /** What the menu shows of the library: the sources and the number of Check-up. */
@@ -39,12 +41,18 @@ export class MenuFacts {
   readonly sources = computed<MenuSource[] | undefined>(() =>
     this.loads()
       ?.sources.value()
-      ?.items.map((source) => ({
-        id: source.id,
-        key: source.key,
-        name: source.display_name,
-        line: sourceLine(sourceFacts(source)),
-      })),
+      ?.items.map((source) => {
+        const facts = sourceFacts(source);
+
+        return {
+          id: source.id,
+          key: source.key,
+          name: source.display_name,
+          line: sourceLine(facts),
+          hasYears: facts.years.length > 0,
+          checking: facts.checking,
+        };
+      }),
   );
 
   // ASSUMPTION(BE15): the sum of the counts that /check-up gives now.

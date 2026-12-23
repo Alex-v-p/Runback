@@ -12,6 +12,8 @@ export interface MenuEntry {
   key?: string;
   /** Why it doesn't work now. An entry that never fits is left out instead. */
   reason?: string;
+  /** Greyed where the boards give no words for it. */
+  blocked?: boolean;
   checked?: boolean;
   danger?: boolean;
 }

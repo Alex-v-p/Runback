@@ -28,13 +28,13 @@
           type="button"
           class="flex min-h-10 w-full items-center gap-3 rounded-control border-0 bg-transparent px-3 py-2 text-left text-action font-medium phone:min-h-12"
           [class]="
-            item.reason
+            item.reason || item.blocked
               ? 'cursor-default text-subtle'
               : 'cursor-pointer hover:bg-accentsoft ' + (item.danger ? 'text-danger' : 'text-text')
           "
           [attr.role]="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
           [attr.aria-checked]="item.checked ?? null"
-          [attr.aria-disabled]="item.reason ? 'true' : null"
+          [attr.aria-disabled]="item.reason || item.blocked ? 'true' : null"
           [attr.data-label]="item.label"
           tabindex="-1"
           (click)="choose(item)"
