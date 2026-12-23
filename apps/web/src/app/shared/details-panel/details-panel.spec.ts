@@ -7,7 +7,7 @@ import { provideRouter } from '@angular/router';
 import { addresses } from '../../core/addresses/addresses';
 import { WindowSize } from '../../core/navigation/window-size';
 import { DetailsPanel } from './details-panel';
-import type { DetailsSubject } from './subject';
+import { DetailsSubject, recordedLine } from './subject';
 
 const subject: DetailsSubject = {
   id: 'r13',
@@ -56,7 +56,9 @@ describe('DetailsPanel', () => {
 
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close the details');
 
-    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
     expect(closed).toHaveBeenCalled();
 
     fixture.destroy();
@@ -79,5 +81,29 @@ describe('DetailsPanel', () => {
 
     expect(places.length).toBe(9);
     expect(places[1].getAttribute('href')).toBe('/watch/r13?t=1000000');
+  });
+
+  it('closes on Esc from the page beside it, but not out of a field', async () => {
+    const { element, closed } = await opened();
+    const field = document.body.appendChild(document.createElement('input'));
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+
+    field.dispatchEvent(escape());
+    expect(closed).not.toHaveBeenCalled();
+
+    document.body.dispatchEvent(escape());
+    expect(closed).toHaveBeenCalled();
+    expect(element.querySelector('[aria-label^="More for"]')).toBeNull();
+  });
+
+  it('says where a date comes from', () => {
+    const date = { local: '2025-08-14T00:00:00', precision: 'day' as const };
+
+    expect(recordedLine({ ...date, origin: 'file_name' })).toBe(
+      'Probably 14 August 2025, from the file name',
+    );
+    expect(recordedLine({ ...date, origin: 'owner' }, true)).toBe(
+      '14 August 2025, confirmed by you',
+    );
   });
 });

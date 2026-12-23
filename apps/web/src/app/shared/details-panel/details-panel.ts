@@ -20,6 +20,7 @@ import { filter } from 'rxjs';
 import { addresses } from '../../core/addresses/addresses';
 import { playBlockedReason } from '../../core/availability/reasons';
 import { returnFocus } from '../../core/keyboard/focus';
+import { hasOpenLayer, isTyping } from '../../core/keyboard/typing';
 import { formatLength } from '../../core/format/durations';
 import { formatFolderLine } from '../../core/format/names';
 import { WindowSize } from '../../core/navigation/window-size';
@@ -53,7 +54,8 @@ import { DetailsSubject, factsLine, gameLine, playLabel, recordedLine } from './
   templateUrl: './details-panel.html',
   host: {
     class: 'contents',
-    '(keydown.escape)': 'onEscape($event)',
+    // On the document: the page beside the panel stays usable.
+    '(document:keydown.escape)': 'onEscape($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -87,7 +89,11 @@ export class DetailsPanel {
     return game ? gameLine(game) : null;
   });
 
-  protected readonly recorded = computed(() => recordedLine(this.subject().recorded ?? null));
+  protected readonly recorded = computed(() => {
+    const { recorded, recordedConfirmed } = this.subject();
+
+    return recordedLine(recorded ?? null, recordedConfirmed);
+  });
 
   protected readonly folderLine = computed(() => {
     const { source, path } = this.subject().folder;
@@ -133,7 +139,10 @@ export class DetailsPanel {
   }
 
   protected onEscape(event: Event): void {
-    if (!this.phone()) {
+    // A menu, a dialog or a field takes its own Esc first.
+    const taken = event.defaultPrevented || hasOpenLayer(this.document) || isTyping(event.target);
+
+    if (!this.phone() && !taken) {
       event.preventDefault();
       this.closed.emit();
     }
