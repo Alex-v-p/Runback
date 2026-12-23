@@ -13,6 +13,7 @@ the recording has none until the owner chooses for the recording as a whole.
 """
 
 import fnmatch
+import hashlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
@@ -152,6 +153,10 @@ class RefreshResult:
     recordings: dict[UUID, tuple[UUID | None, UUID | None]] = field(default_factory=dict)
     # Recordings that this refresh brought into conflict.
     new_conflicts: list[UUID] = field(default_factory=list)
+    # Recordings that are no longer suggested for the playthrough they were in, by recording.
+    left_suggestions: dict[UUID, UUID] = field(default_factory=dict)
+    # The earlier game of suggested playthroughs that followed their folder, by playthrough.
+    followed_folder: dict[UUID, UUID] = field(default_factory=dict)
 
 
 def lock_library(db: Session) -> None:
@@ -160,8 +165,17 @@ def lock_library(db: Session) -> None:
 
 
 def refused_game_key(recording_id: UUID, game_id: UUID | str | None, title: str) -> str:
-    """The `DismissedSuggestion` for "this recording is not that game"."""
-    return f"not_game:{recording_id}:{game_id or name_key(title)}"
+    """The `DismissedSuggestion` for "this recording is not that game".
+
+    A title is hashed, because the key also names a field in the history. That refuses names that look like
+    a credential, such as "Secret of Mana", and splits them at a dot.
+    """
+    if game_id is not None:
+        return f"not_game:{recording_id}:{game_id}"
+
+    title_hash = hashlib.sha256(name_key(title).encode()).hexdigest()
+
+    return f"not_game:{recording_id}:title-{title_hash}"
 
 
 def refresh_library(db: Session) -> RefreshResult:
@@ -864,6 +878,16 @@ class _Refresh:
         }
         run_names = {row.id: row.name for row in self.directories}
 
+        suggested: dict[UUID, Playthrough | None] = {}
+        # A suggested playthrough can hold recordings of the owner as well. It stays with their game.
+        held = {
+            (recording.playthrough_id, recording.game_id)
+            for recording in self.recordings.values()
+            if recording.playthrough_origin == "owner"
+        }
+
+        # First the playthroughs with their games. One recording can move a playthrough to another game, and
+        # then it is not for those of its earlier game any more, whatever the order.
         for recording_id, rows in sorted(self.files_of.items()):
             recording = self.recordings[recording_id]
 
@@ -871,33 +895,45 @@ class _Refresh:
                 continue
 
             folder_id = next((found for found in map(self._run_folder, rows) if found is not None), None)
-            playthrough = None
+            suggested[recording_id] = None
 
-            if folder_id is not None and recording.game_id is not None:
-                playthrough = playthroughs.get(folder_id)
+            if folder_id is None or recording.game_id is None:
+                continue
 
-                if playthrough is None:
-                    playthrough = Playthrough(
-                        game_id=recording.game_id,
-                        title=run_names[folder_id],
-                        origin="suggested",
-                        folder_entry_id=folder_id,
-                    )
-                    self.db.add(playthrough)
-                    self.db.flush()
-                    playthroughs[folder_id] = playthrough
-                elif playthrough.origin == "suggested" and playthrough.game_id != recording.game_id:
-                    folder_game = verdicts[folder_id].game_id
+            playthrough = playthroughs.get(folder_id)
 
-                    if folder_game == recording.game_id:
-                        playthrough.game_id = recording.game_id
+            if playthrough is None:
+                playthrough = Playthrough(
+                    game_id=recording.game_id,
+                    title=run_names[folder_id],
+                    origin="suggested",
+                    folder_entry_id=folder_id,
+                )
+                self.db.add(playthrough)
+                self.db.flush()
+                playthroughs[folder_id] = playthrough
+            elif playthrough.origin == "suggested" and playthrough.game_id != recording.game_id:
+                folder_game = verdicts[folder_id].game_id
 
-                if playthrough.removed_at is not None or playthrough.game_id != recording.game_id:
-                    playthrough = None
+                if folder_game == recording.game_id and (playthrough.id, playthrough.game_id) not in held:
+                    self.result.followed_folder.setdefault(playthrough.id, playthrough.game_id)
+                    playthrough.game_id = recording.game_id
 
-            wanted = None if playthrough is None else playthrough.id
+            suggested[recording_id] = playthrough
+
+        for recording_id, playthrough in suggested.items():
+            recording = self.recordings[recording_id]
+            fits = (
+                playthrough is not None
+                and playthrough.removed_at is None
+                and playthrough.game_id == recording.game_id
+            )
+            wanted = playthrough.id if playthrough is not None and fits else None
 
             if recording.playthrough_id != wanted:
+                if recording.playthrough_id is not None and recording.playthrough_origin == "suggested":
+                    self.result.left_suggestions[recording_id] = recording.playthrough_id
+
                 recording.playthrough_id = wanted
                 recording.playthrough_origin = None if wanted is None else "suggested"
 

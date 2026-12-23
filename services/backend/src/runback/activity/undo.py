@@ -3,7 +3,8 @@
 A feature makes one of its actions undoable in three steps, in its `service.py`:
 
 1. Record the change as `changes={"field": {"before": x, "after": y}, ...}`. Things that are not a
-   field are written as one, for example `{"hidden": {"before": False, "after": True}}`.
+   field are written as one, for example `{"hidden": {"before": False, "after": True}}`. A field of
+   another row than the event's target is named `recording:<id>.title`.
 2. Write an `UndoHandler` for the action.
 3. `undo.register(handler)` at import time of the module.
 
@@ -11,6 +12,14 @@ This module does the rest: it offers undo only while the same fields still hold 
 no newer change to them stands (other fields, and rescans, do not matter; there is no time limit). It
 records the compensating event, which points to the original with `corrects_event_id`. A handler
 records nothing itself.
+
+Some fields never stand in the way, such as the place of a recording in a playthrough: `gives_way` names
+them. When one changed since, it keeps its present value and the rest is undone. History then only says
+what was really put back: `restore` returns that when it differs from the plan. A part of which nothing
+was put back is tried again when the whole task is undone.
+
+A name in `changes` can also be a note that only helps `restore`. `is_note` names those: they are not
+compared with anything and always stay in the step.
 
 A task with parts is undone as a whole or not at all; one part can also be undone by itself. So every
 successful part needs field changes and a handler, otherwise the whole task cannot be undone. A task
@@ -23,13 +32,14 @@ secrets out matters more than undo. While such a line is in a note, no edit of t
 nor can a task that holds such an edit. The note itself is never changed by this.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
 from pydantic_core import to_jsonable_python
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import ARRAY, Text, and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from runback.activity.models import ActivityEvent
@@ -61,24 +71,62 @@ class ReadCurrent(Protocol):
 
 
 @dataclass(frozen=True)
-class UndoHandler:
-    action: str
-    current: ReadCurrent
-
-    # Puts these field values back. The values are JSON: ids and times arrive as strings.
-    restore: Callable[[Session, ActivityEvent, Mapping[str, Any]], None]
-
-    # Who may perform the undo.
-    performers: frozenset[ActorType] = frozenset({"owner"})
-
-
-@dataclass(frozen=True)
 class UndoStep:
     """One event to reverse. `changes` shows the effect: from the present value to the restored one."""
 
     event: ActivityEvent
     changes: Json
-    restored: Json
+    # Added to the summary when this is one part of what is undone.
+    note: str = ""
+
+    @property
+    def restored(self) -> Json:
+        """The values to put back. They are JSON: ids and times are strings."""
+        return {name: change["after"] for name, change in self.changes.items()}
+
+
+@dataclass(frozen=True)
+class Restored:
+    """What an undo really did, for a handler that may do less or more than its steps ask."""
+
+    # Every event that was reversed, with only the changes that were made.
+    steps: list[UndoStep]
+    # What had to follow and belongs to none of the steps, as field changes.
+    other_changes: Json = field(default_factory=dict)
+    # Recordings that were in a playthrough before the undone change and are not in it now.
+    recordings_not_back: int | None = None
+    # Added to the summary.
+    note: str = ""
+
+
+class Restore(Protocol):
+    """Puts the values of all steps back, in the order given. `event` is the one that the owner undoes.
+
+    Returns None when it did exactly what the steps say.
+    """
+
+    def __call__(self, db: Session, event: ActivityEvent, steps: Sequence[UndoStep]) -> Restored | None: ...
+
+
+def _never(_event: ActivityEvent, _name: str) -> bool:
+    return False
+
+
+@dataclass(frozen=True)
+class UndoHandler:
+    action: str
+    current: ReadCurrent
+    restore: Restore
+
+    # Whether this field of the event keeps its present value when it changed since, instead of
+    # standing in the way of the undo.
+    gives_way: Callable[[ActivityEvent, str], bool] = _never
+
+    # Whether this is a note for `restore` instead of a field.
+    is_note: Callable[[ActivityEvent, str], bool] = _never
+
+    # Who may perform the undo.
+    performers: frozenset[ActorType] = frozenset({"owner"})
 
 
 @dataclass(frozen=True)
@@ -99,6 +147,14 @@ class UndoPlan:
 
 UNDO_KEY_PREFIX = "undo:"
 
+# In the changes of the entry that records an undo: `Restored.recordings_not_back`.
+NOT_BACK = "recordings_not_back"
+
+# The type and id of a row, and the name of one of its fields.
+type ChangedField = tuple[str, str | None, str]
+# When an event happened, and its id for events of the same time.
+type Moment = tuple[datetime, UUID]
+
 _handlers: dict[str, UndoHandler] = {}
 
 
@@ -109,6 +165,20 @@ def register(handler: UndoHandler) -> None:
         raise ValueError(f"Another undo handler is registered for {handler.action}")
 
     _handlers[handler.action] = handler
+
+
+def changed_field(event: ActivityEvent, name: str) -> ChangedField:
+    """The row and field that a name in `changes` is about. `recording:<id>.title` is a field of that row;
+    a name without a row belongs to the event's own target.
+    """
+    row, separator, field_name = name.rpartition(".")
+
+    if not separator or ":" not in row:
+        return event.target_type, event.target_id, name
+
+    row_type, _, row_id = row.partition(":")
+
+    return row_type, row_id, field_name
 
 
 def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False) -> UndoPlan:
@@ -126,15 +196,11 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
     )
     parts = list(db.scalars(query))
     candidates = [event, *parts] if event.changes else parts
-    undone = _undone_ids(db, candidates)
+    undone = _reversed_ids(db, candidates)
     pending = [item for item in candidates if item.id not in undone]
 
     if not pending:
         return UndoPlan("already_undone" if candidates else "not_reversible")
-
-    steps: list[UndoStep] = []
-    # What earlier steps of this plan put back, per target and field.
-    restored_so_far: dict[tuple[str, str | None], Json] = {}
 
     for item in reversed(pending):
         handler = _handlers.get(item.action)
@@ -148,27 +214,47 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
         if any(NOT_KEPT in change for change in (item.changes or {}).values()):
             return UndoPlan("not_kept")
 
+    present_values: dict[UUID, Json] = {}
+
     for item in reversed(pending):
         present = _handlers[item.action].current(db, item, lock=lock)
 
         if present is None:
             return UndoPlan("target_gone")
 
-        overlay = restored_so_far.setdefault((item.target_type, item.target_id), {})
-        values = {**to_jsonable_python(dict(present)), **overlay}
-        changes = item.changes or {}
-
-        if any(name not in values or values[name] != change["after"] for name, change in changes.items()):
-            return UndoPlan("changed_since")
-
-        restored = {name: change["before"] for name, change in changes.items()}
-        effect = {name: {"before": values[name], "after": restored[name]} for name in changes}
-        steps.append(UndoStep(item, effect, restored))
-        overlay.update(restored)
+        present_values[item.id] = to_jsonable_python(dict(present))
 
     # After the rows are locked, so a change that was being saved meanwhile is seen as well.
-    if _has_newer_change(db, pending):
-        return UndoPlan("changed_since")
+    changed_later = _changed_after(db, pending)
+    steps: list[UndoStep] = []
+    # What earlier steps of this plan put back. Per row and field, because parts with different targets can
+    # change the same row.
+    restored_so_far: dict[ChangedField, Any] = {}
+
+    for item in reversed(pending):
+        values = present_values[item.id]
+        effect: Json = {}
+
+        for name, change in (item.changes or {}).items():
+            if _handlers[item.action].is_note(item, name):
+                effect[name] = {"before": change["after"], "after": change["before"]}
+                continue
+
+            key = changed_field(item, name)
+            value = restored_so_far.get(key, values.get(name))
+
+            if name not in values or value != change["after"] or key in changed_later:
+                if not _handlers[item.action].gives_way(item, name):
+                    return UndoPlan("changed_since")
+
+                # Older parts of this task that changed it as well must leave it alone too.
+                changed_later.add(key)
+                continue
+
+            effect[name] = {"before": value, "after": change["before"]}
+            restored_so_far[key] = change["before"]
+
+        steps.append(UndoStep(item, effect))
 
     return UndoPlan(steps=steps)
 
@@ -195,30 +281,74 @@ def undo(db: Session, event_id: UUID, *, actor: Actor, source: str) -> ActivityE
     if outline.reason is not None:
         raise Conflict(REASONS[outline.reason], code=f"undo_{outline.reason}")
 
-    for step in outline.steps:
-        _handlers[step.event.action].restore(db, step.event, step.restored)
+    restored = _restore(db, event, outline.steps)
+    own_step = next((step for step in restored.steps if step.event.id == event.id), None)
+    changes = {**restored.other_changes, **(own_step.changes if own_step else {})}
 
-    own_step = next((step for step in outline.steps if step.event.id == event.id), None)
-    compensation = _record_compensation(db, event, own_step, actor=actor, source=source)
+    if restored.recordings_not_back is not None:
+        changes[NOT_BACK] = restored.recordings_not_back
 
-    for step in outline.steps:
+    compensation = _record_compensation(
+        db, event, changes, f"Undone: {event.summary}{restored.note}", actor=actor, source=source
+    )
+
+    for step in restored.steps:
         if step.event.id != event.id:
+            outcome = "Undone" if step.changes else "Left as it is now"
             _record_compensation(
-                db, step.event, step, actor=actor, source=source, parent_event_id=compensation.id
+                db,
+                step.event,
+                step.changes,
+                f"{outcome}: {step.event.summary}{step.note}",
+                actor=actor,
+                source=source,
+                parent_event_id=compensation.id,
             )
 
     return compensation
 
 
+def recordings_not_back(event: ActivityEvent) -> int | None:
+    """For an entry that records an undo: how many recordings did not return to their playthrough."""
+    number = (event.changes or {}).get(NOT_BACK)
+
+    return number if isinstance(number, int) else None
+
+
+def _restore(db: Session, event: ActivityEvent, steps: Sequence[UndoStep]) -> Restored:
+    """Lets each handler put back its own steps, all at once."""
+    steps_of: dict[Restore, list[UndoStep]] = {}
+
+    for step in steps:
+        steps_of.setdefault(_handlers[step.event.action].restore, []).append(step)
+
+    results = [restore(db, event, own) or Restored(own) for restore, own in steps_of.items()]
+    counts = [item.recordings_not_back for item in results if item.recordings_not_back is not None]
+
+    return Restored(
+        steps=[step for item in results for step in item.steps],
+        other_changes={name: change for item in results for name, change in item.other_changes.items()},
+        recordings_not_back=sum(counts) if counts else None,
+        note="".join(item.note for item in results),
+    )
+
+
 def _record_compensation(
     db: Session,
     original: ActivityEvent,
-    step: UndoStep | None,
+    changes: Json,
+    summary: str,
     *,
     actor: Actor,
     source: str,
     parent_event_id: UUID | None = None,
 ) -> ActivityEvent:
+    key = _key(original)
+
+    # A part that was undone by itself before, without effect.
+    if find_by_idempotency_key(db, key) is not None:
+        key = f"{key}:again"
+
     return record(
         db,
         actor=actor,
@@ -226,10 +356,10 @@ def _record_compensation(
         target_type=original.target_type,
         target_id=original.target_id,
         target_label=original.target_label,
-        summary=f"Undone: {original.summary}",
-        changes=None if step is None else step.changes,
+        summary=summary,
+        changes=changes or None,
         source=source,
-        idempotency_key=_key(original),
+        idempotency_key=key,
         parent_event_id=parent_event_id,
         corrects_event_id=original.id,
     )
@@ -239,57 +369,82 @@ def _key(event: ActivityEvent) -> str:
     return f"{UNDO_KEY_PREFIX}{event.id}"
 
 
-def _undone_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
+def _reversed_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
+    """The events that were undone, without those of which the undo put nothing back."""
     ids_by_key = {_key(event): event.id for event in events}
-    query = select(ActivityEvent.idempotency_key).where(ActivityEvent.idempotency_key.in_(ids_by_key))
+    query = select(ActivityEvent).where(ActivityEvent.idempotency_key.in_(ids_by_key))
 
-    return {ids_by_key[key] for key in db.scalars(query) if key is not None}
+    return {
+        ids_by_key[undoing.idempotency_key]
+        for undoing in db.scalars(query)
+        if undoing.idempotency_key is not None and any(name != NOT_BACK for name in undoing.changes or {})
+    }
 
 
-def _has_newer_change(db: Session, events: Sequence[ActivityEvent]) -> bool:
-    """Whether a later change to the same fields of the same target still stands.
+def _changed_after(db: Session, events: Sequence[ActivityEvent]) -> set[ChangedField]:
+    """The fields that these events changed and that a later change, which still stands, changed again."""
+    changed_at: dict[ChangedField, Moment] = {}
+
+    for event in events:
+        for name in event.changes or {}:
+            key = changed_field(event, name)
+            moment = (event.occurred_at, event.id)
+            changed_at[key] = min(changed_at.get(key, moment), moment)
+
+    return newer_changes(db, changed_at, except_for={event.id for event in events})
+
+
+def newer_changes(
+    db: Session, changed_at: Mapping[ChangedField, Moment], *, except_for: Collection[UUID]
+) -> set[ChangedField]:
+    """Those of these fields that were changed after the given moment, by a change that still stands.
 
     Comparing values is not enough: after A to B, back to A, and to B again, the value fits the first
     change, but undoing that one would revert the owner's latest decision. A later change that was
     undone does not count, and neither does the entry that undid it.
     """
-    ids = [event.id for event in events]
-    original = aliased(ActivityEvent)
+    if not changed_at:
+        return set()
+
+    row_types = {row_type for row_type, _, _ in changed_at}
+    row_ids = {row_id for _, row_id, _ in changed_at if row_id is not None}
+    own_names = {name for _, _, name in changed_at}
+    names_with_row = {f"{row_type}:{row_id}.{name}" for row_type, row_id, name in changed_at}
+
     later = aliased(ActivityEvent)
     undoing = aliased(ActivityEvent)
-
-    same_target = and_(
-        later.target_type == original.target_type,
-        or_(
-            later.target_id == original.target_id,
-            and_(later.target_id.is_(None), original.target_id.is_(None)),
-        ),
-    )
-    # Explicit, because SQLAlchemy does not correlate a subquery that would have no FROM left.
-    names = select(func.jsonb_object_keys(original.changes)).correlate(original).scalar_subquery()
     was_undone = (
         select(undoing.id).where(undoing.idempotency_key == func.concat(UNDO_KEY_PREFIX, later.id)).exists()
     )
-    undoes_another = and_(
-        later.corrects_event_id.is_not(None),
-        later.idempotency_key == func.concat(UNDO_KEY_PREFIX, later.corrects_event_id),
-    )
-    query = (
-        select(later.id)
-        .join(original, same_target)
-        .where(
-            original.id.in_(ids),
-            later.id.not_in(ids),
-            later.outcome == "succeeded",
-            tuple_(later.occurred_at, later.id) > tuple_(original.occurred_at, original.id),
-            later.changes.has_any(func.array(names)),
-            func.coalesce(undoes_another, False).is_(False),
-            ~was_undone,
-        )
-        .limit(1)
+    undoes_another = later.idempotency_key.startswith(UNDO_KEY_PREFIX)
+    # A superset: which row a name belongs to is compared below.
+    query = select(later).where(
+        later.id.not_in(list(except_for)),
+        later.outcome == "succeeded",
+        tuple_(later.occurred_at, later.id) > min(changed_at.values()),
+        or_(
+            later.changes.has_any(literal(sorted(names_with_row), ARRAY(Text))),
+            and_(
+                later.target_type.in_(row_types),
+                or_(later.target_id.in_(row_ids), later.target_id.is_(None)),
+                later.changes.has_any(literal(sorted(own_names), ARRAY(Text))),
+            ),
+        ),
+        func.coalesce(undoes_another, False).is_(False),
+        ~was_undone,
     )
 
-    return db.scalar(query) is not None
+    found: set[ChangedField] = set()
+
+    for item in db.scalars(query):
+        for name in item.changes or {}:
+            key = changed_field(item, name)
+            moment_changed = changed_at.get(key)
+
+            if moment_changed is not None and (item.occurred_at, item.id) > moment_changed:
+                found.add(key)
+
+    return found
 
 
 def _is_field_changes(changes: Json | None) -> bool:

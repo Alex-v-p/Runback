@@ -86,7 +86,7 @@ class MergeRecord(TypedDict):
 
 def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = OWNER) -> Saved:
     """Shows both files as one recording. Nothing is saved when one of the pairs cannot be accepted."""
-    refresh_before_decision(db)
+    known = refresh_before_decision(db)
     candidates = _load_candidates(db, [pair.candidate_id for pair in pairs])
     copies = [item.other_content_id for item in candidates if item.relation == "same_timeline"]
 
@@ -117,14 +117,13 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
 
         parts.append(Part("copy_candidate", candidate.id, copy, summary, changes))
 
-    shared = ChangeSet(db)
-    result, left = refresh_and_regroup(db, shared, parts)
-    event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", parts, actor, shared)
+    result, left = refresh_and_regroup(db, ChangeSet(db), parts, known=known)
+    event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", [*parts, *left.parts], actor)
     saved = Saved(
         event,
         conflicting_recordings=result.new_conflicts,
         changed_files=len(result.entries),
-        left_playthroughs=left,
+        left_playthroughs=left.recording_ids,
     )
 
     # Last: queuing holds a lock on the job until the transaction ends.
@@ -155,7 +154,7 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
     """Takes an accepted copy apart again. Its own recording comes back with the versions it had, and
     the other one loses what it got from it, unless that changed since.
     """
-    refresh_before_decision(db)
+    known = refresh_before_decision(db)
     rendition = _rendition(db, content_id)
 
     if rendition.home_recording_id is None:
@@ -172,6 +171,13 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
     leaving = _versions_that_leave(rendition, versions, pairs, joining)
     changes = ChangeSet(db)
     changes.set(home, merged_into_id=None)
+
+    # Its own playthrough may have been taken apart while it was shown as a copy.
+    if (
+        home.playthrough_id is not None
+        and db.get_one(Playthrough, home.playthrough_id).removed_at is not None
+    ):
+        changes.set(home, **{OWN_PLACE: None})
 
     if joining is not None:
         _take_back(db, joining, changes)
@@ -192,7 +198,7 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
         if pair is joining or (is_split and pair.merged is None):
             changes.set(pair, state="rejected", decided_at=clock.now())
 
-    result, left = refresh_and_regroup(db, changes)
+    result, left = refresh_and_regroup(db, changes, known=known)
     label = recording_label(db, home)
     event = save_event(
         db,
@@ -203,6 +209,7 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
         target_label=label,
         summary=f"“{label}” is a recording of its own again.",
         changes=changes,
+        parts=left.parts,
     )
     unchecked = [
         item
@@ -214,7 +221,7 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
     for item in unchecked:
         check_alignment(db, item, actor=actor)
 
-    return Saved(event.id, conflicting_recordings=result.new_conflicts, left_playthroughs=left)
+    return Saved(event.id, conflicting_recordings=result.new_conflicts, left_playthroughs=left.recording_ids)
 
 
 def confirm_alignment(db: Session, content_id: UUID, offset_ms: int, *, actor: Actor = OWNER) -> Saved:
@@ -622,7 +629,6 @@ def _save(
     summary: str,
     parts: list[Part],
     actor: Actor,
-    changes: ChangeSet | None = None,
 ) -> UUID:
     return save_event(
         db,
@@ -632,6 +638,5 @@ def _save(
         target_id=None,
         target_label=None,
         summary=summary,
-        changes=changes,
         parts=parts,
     ).id

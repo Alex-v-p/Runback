@@ -190,6 +190,18 @@
             "title": "Parts",
             "type": "array"
           },
+          "recordings_not_back": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
+            "title": "Recordings Not Back"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -247,6 +259,7 @@
           "ai",
           "part_count",
           "corrected_by_ids",
+          "recordings_not_back",
           "parts",
           "original",
           "corrections",
@@ -375,6 +388,18 @@
             "title": "Part Count",
             "type": "integer"
           },
+          "recordings_not_back": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
+            "title": "Recordings Not Back"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -428,7 +453,8 @@
           "corrects_event_id",
           "ai",
           "part_count",
-          "corrected_by_ids"
+          "corrected_by_ids",
+          "recordings_not_back"
         ],
         "title": "ActivityEventOut",
         "type": "object"
@@ -560,6 +586,18 @@
             "title": "Part Count",
             "type": "integer"
           },
+          "recordings_not_back": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
+            "title": "Recordings Not Back"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -614,6 +652,7 @@
           "ai",
           "part_count",
           "corrected_by_ids",
+          "recordings_not_back",
           "matching_parts"
         ],
         "title": "ActivityListItem",

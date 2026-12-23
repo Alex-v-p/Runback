@@ -295,3 +295,31 @@ def test_a_refused_candidate_does_not_return(library: Library, share: dict[str, 
     library.refresh()
 
     assert library.candidates(loose) == []
+
+
+@pytest.mark.parametrize("title", ["Secret of Mana", "Cookie Token v1.5"])
+def test_a_refused_title_without_a_game_may_look_like_a_secret(library: Library, title: str):
+    """Outside a year folder a title stays a possibility, and the history checks names for credentials."""
+    entry = library.file(f"{title}/take 1.mp4", seconds=60)
+    library.refresh()
+    assert library.candidates(entry) == [title]
+    recording = library.recording(entry)
+    saved = refuse_candidate(library.db, recording.id, game_id=None, title=title, actor=OWNER)
+    library.refresh()
+    assert library.candidates(entry) == []
+
+    undo(library.db, saved.event_id)
+
+    assert library.candidates(entry) == [title]
+
+
+def test_a_pattern_that_looks_like_a_secret_is_accepted_and_undone(library: Library):
+    entry = library.file("Token=5 take.mp4", seconds=60)
+    library.refresh()
+    target = CorrectionTarget("pattern", pattern="Token=5*")
+    saved = correct_game(library.db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+    assert library.title(entry) == "Paper Summit"
+
+    undo(library.db, saved.event_id)
+
+    assert library.title(entry) is None

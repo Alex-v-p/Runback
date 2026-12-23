@@ -7,11 +7,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from runback.activity import undo as activity_undo
 from runback.activity.models import ActivityEvent
+from runback.activity.service import OWNER
 from runback.core import clock
 from runback.core.enums import MediaKind
+from runback.core.errors import Conflict
 from runback.core.names import name_key, natural_sort_key
-from runback.games import undo as games_undo
+from runback.games import service as _service  # noqa: F401  registers the undo handlers
 from runback.games.models import CopyCandidate, Game, GameAssignment, Recording, Rendition
 from runback.games.refresh import RefreshResult, refresh_library
 from runback.media.models import MediaProbe
@@ -210,34 +213,37 @@ class CannotUndo(Exception):
     pass
 
 
-def undo(db: Session, event_id: UUID) -> None:
-    """Reverses a decision the way the history does: its parts newest first, only if nothing changed."""
-    event = db.get_one(ActivityEvent, event_id)
-    parts = db.scalars(
-        select(ActivityEvent)
-        .where(ActivityEvent.parent_event_id == event_id)
-        .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
-    ).all()
-    items = [item for item in reversed([event, *parts]) if item.changes]
-    assert items, "nothing was recorded to undo"
+def undo(db: Session, event_id: UUID) -> ActivityEvent:
+    """Reverses a decision through the history, as the owner does."""
+    try:
+        compensation = activity_undo.undo(db, event_id, actor=OWNER, source="test")
+        # Works out what follows, as the commit of a request does.
+        db.commit()
+    except Conflict as error:
+        raise CannotUndo(error.code) from error
 
-    for item in items:
-        present = games_undo.current_values(db, item)
-        assert present is not None
-        expected = {name: change["after"] for name, change in (item.changes or {}).items()}
+    return compensation
 
-        if {name: _json(value) for name, value in present.items()} != expected:
-            raise CannotUndo
 
-    for item in items:
-        before = {name: change["before"] for name, change in (item.changes or {}).items()}
-        games_undo.restore_values(db, item, before)
+def not_back(db: Session, event_id: UUID) -> int | None:
+    """Undoes it, and returns how many recordings are not back according to the history."""
+    return activity_undo.recordings_not_back(undo(db, event_id))
 
-    # Works out what follows, as the commit of a request does.
+
+def refused_undo(db: Session, event_id: UUID) -> str:
+    """Tries an undo that has to be refused, and returns the code."""
+    return refusal(db, event_id).code
+
+
+def refusal(db: Session, event_id: UUID) -> Conflict:
+    """The refusal of an undo, with its text. Nothing before it is lost."""
     db.commit()
 
+    try:
+        undo(db, event_id)
+    except CannotUndo as error:
+        db.rollback()
+        assert isinstance(error.__cause__, Conflict)
+        return error.__cause__
 
-def _json(value: object) -> object:
-    from pydantic_core import to_jsonable_python
-
-    return to_jsonable_python(value)
+    raise AssertionError("This undo was not refused.")

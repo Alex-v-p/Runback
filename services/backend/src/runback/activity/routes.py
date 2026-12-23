@@ -133,10 +133,11 @@ def _present(db: Session, events: Sequence[ActivityEvent]) -> list[ActivityEvent
                 **{
                     name: getattr(event, name)
                     for name in ActivityEventOut.model_fields
-                    if name not in ("part_count", "corrected_by_ids")
+                    if name not in ("part_count", "corrected_by_ids", "recordings_not_back")
                 },
                 "part_count": counts.get(event.id, 0),
                 "corrected_by_ids": [correction.id for correction in corrections.get(event.id, [])],
+                "recordings_not_back": undo.recordings_not_back(event),
             }
         )
         for event in events
