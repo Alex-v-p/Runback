@@ -4,9 +4,11 @@ import {
   DestroyRef,
   ElementRef,
   computed,
+  effect,
   inject,
   input,
   signal,
+  untracked,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { Subscription } from 'rxjs';
@@ -35,7 +37,10 @@ const NARROW_PX = 160;
   imports: [Icon],
   templateUrl: './moving-preview.html',
   host: {
-    class: 'absolute inset-0 block touch-pan-y',
+    class: 'absolute inset-0 block',
+    // In a row the browser must stay free to scroll sideways until the finger has held.
+    '[class.touch-pan-y]': '!holdFirst()',
+    '(pointerdown)': 'dragged = false',
     '(pointerenter)': 'onEnter($event)',
     '(pointermove)': 'onMove($event)',
     '(pointerleave)': 'onLeave($event)',
@@ -105,11 +110,20 @@ export class MovingPreview {
 
   private touch: { x: number; y: number; dragging: boolean; held: boolean } | null = null;
 
-  private dragged = false;
+  protected dragged = false;
 
   private mouseX = 0;
 
+  /** Sheets that are on their way or could not be loaded, until the preview ends. */
+  private readonly askedImages = new Set<number>();
+
   constructor() {
+    // The same component may get another recording; nothing of the last one stays.
+    effect(() => {
+      this.contentId();
+      untracked(() => this.forget());
+    });
+
     const start = (event: TouchEvent) => this.onTouchStart(event);
     const move = (event: TouchEvent) => this.onTouchMove(event);
     const end = () => this.onTouchEnd();
@@ -178,6 +192,7 @@ export class MovingPreview {
     const touch = { x: clientX, y: clientY, dragging: false, held: !this.holdFirst() };
 
     this.touch = touch;
+    clearTimeout(this.timer);
 
     if (this.holdFirst()) {
       this.timer = setTimeout(() => (touch.held = true), FINGER_HOLDS_MS);
@@ -195,15 +210,22 @@ export class MovingPreview {
     const across = Math.abs(clientX - touch.x);
     const down = Math.abs(clientY - touch.y);
 
-    if (!touch.dragging) {
-      if (across < DRAG_PX || across < down) {
-        return;
+    // Moved before the hold ended: the row or the page scrolls.
+    if (!touch.held) {
+      if (across >= DRAG_PX || down >= DRAG_PX) {
+        this.onTouchEnd();
       }
 
-      // Moved before the hold ended: the row scrolls.
-      if (!touch.held) {
-        this.onTouchEnd();
+      return;
+    }
 
+    // Once held, the finger belongs to the frames; a scroll that has begun can't be stopped.
+    if (this.holdFirst()) {
+      event.preventDefault();
+    }
+
+    if (!touch.dragging) {
+      if (across < DRAG_PX || across < down) {
         return;
       }
 
@@ -225,7 +247,14 @@ export class MovingPreview {
     this.underFinger.set(underFinger);
     this.narrow.set(this.host.offsetWidth < NARROW_PX);
     this.follow(x);
-    this.request ??= this.api.get<SeekSheets>(`/media/${this.contentId()}/seek-sheets`).subscribe({
+
+    if (!this.request || (this.request.closed && this.listIsUnfinished())) {
+      this.fetchList();
+    }
+  }
+
+  private fetchList(): void {
+    this.request = this.api.get<SeekSheets>(`/media/${this.contentId()}/seek-sheets`).subscribe({
       next: (sheets) => {
         this.sheets.set(sheets);
         this.loadImageHere();
@@ -233,6 +262,22 @@ export class MovingPreview {
       // The still stays; the next rest asks again.
       error: () => (this.request = undefined),
     });
+  }
+
+  /** A recording that is still being prepared gets more pictures later. */
+  private listIsUnfinished(): boolean {
+    const sheets = this.sheets()?.sheets ?? [];
+
+    return sheets.length === 0 || sheets.some((sheet) => sheet.state !== 'ready');
+  }
+
+  private forget(): void {
+    this.stop();
+    this.request?.unsubscribe();
+    this.request = undefined;
+    this.sheets.set(null);
+    this.loadedImages.set(new Set());
+    this.askedImages.clear();
   }
 
   private follow(x: number): void {
@@ -245,20 +290,32 @@ export class MovingPreview {
   private stop(): void {
     clearTimeout(this.timer);
     this.share.set(null);
+    this.askedImages.clear();
   }
 
   /** A sheet shows only once it is there, so no half picture flashes. */
   private loadImageHere(): void {
     const frame = this.frame();
 
-    if (frame?.kind !== 'frame' || this.loadedImages().has(frame.sheet) || !this.view) {
+    if (frame?.kind !== 'frame' || !this.view) {
+      return;
+    }
+
+    const sheet = frame.sheet;
+
+    if (this.loadedImages().has(sheet) || this.askedImages.has(sheet)) {
       return;
     }
 
     const image = new this.view.Image();
-    const sheet = frame.sheet;
+    const contentId = this.contentId();
 
-    image.onload = () => this.loadedImages.update((loaded) => new Set([...loaded, sheet]));
+    this.askedImages.add(sheet);
+    image.onload = () => {
+      if (contentId === this.contentId()) {
+        this.loadedImages.update((loaded) => new Set([...loaded, sheet]));
+      }
+    };
     image.src = this.sheetUrl(sheet);
   }
 

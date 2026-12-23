@@ -32,6 +32,24 @@ describe('recordingWords', () => {
     });
   });
 
+  it('writes Recently opened and a folder as a grid', () => {
+    const recorded = { local: '2024-03-10T12:00:00', precision: 'day', origin: 'owner' } as const;
+
+    expect(recordingWords({ ...facts, watched: true }, 'recent', { now })).toEqual({
+      title: 'Session 10.mp4',
+      lines: ['Terraria, Run A, watched'],
+    });
+    expect(recordingWords({ ...facts, recorded }, 'folder', { now }).lines).toEqual([
+      '10 Mar 2024',
+    ]);
+  });
+
+  it('gives each part a line of its own on a small card of the phone', () => {
+    const words = recordingWords(facts, 'home', { now, showWatched: true, stacked: true });
+
+    expect(words.lines).toEqual(['Session 10.mp4', '1 h 35 min left', 'watched yesterday']);
+  });
+
   it('names the playthrough where no folder line says it', () => {
     const words = recordingWords(facts, 'library', { now, withoutFolderLine: true });
 

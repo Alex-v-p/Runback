@@ -9,10 +9,13 @@ import {
 import { RouterLink } from '@angular/router';
 
 import type { Address } from '../../core/addresses/addresses';
-import type { StateKey } from '../../core/availability/states';
+import { STATES, StateKey } from '../../core/availability/states';
+import { formatWatchedShare } from '../../core/format/durations';
 import { MenuFor } from '../layers/menu-for';
 import type { MenuItem } from '../layers/menus';
 import { Icon } from '../ui/icon';
+import { nextId } from '../ui/ids';
+import { TickBox } from '../ui/tick-box';
 import { FileName } from './file-name';
 import { FolderLine } from './folder-line';
 import type { CardWords } from './recording-words';
@@ -38,11 +41,12 @@ export interface CardFolder {
 /**
  * A recording, bookmark, picture, PDF or other file as a card or a row. Picture and title open it,
  * the folder line is its own link, and the menu opens from the three dots or anywhere on it. In a
- * list of them put `appRovingList` on the list and `data-roving-item` on each card.
+ * list of them put `appRovingList` on the list and `data-roving-item` on each card. While
+ * `selecting`, a press anywhere on it ticks, and its links, menu and moving preview are gone.
  */
 @Component({
   selector: 'app-item-card',
-  imports: [FileName, FolderLine, Icon, MenuFor, RouterLink, Still],
+  imports: [FileName, FolderLine, Icon, MenuFor, RouterLink, Still, TickBox],
   templateUrl: './item-card.html',
   host: { class: 'block min-w-0' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -65,13 +69,54 @@ export class ItemCard {
   /** It stands in a row that scrolls sideways. */
   readonly holdFirst = input(false);
 
+  readonly selecting = input(false);
+
+  readonly ticked = input(false);
+
   readonly menuChosen = output<string>();
+
+  /** While selecting: the card was pressed; true when Shift was held. */
+  readonly toggled = output<boolean>();
 
   private readonly menuFor = viewChild.required(MenuFor);
 
+  protected readonly factsId = nextId('card-facts');
+
   protected readonly hidden = computed(() => this.state() === 'hidden');
+
+  /** What the picture shows in signs: the state, the length and how far it was watched. */
+  protected readonly facts = computed(() => {
+    const state = this.state();
+    const { plate, watched = 0 } = this.picture();
+
+    return [state && STATES[state].label, plate, watched > 0 && formatWatchedShare(watched, 1)]
+      .filter(Boolean)
+      .join(', ');
+  });
 
   protected openMenu(anchor: HTMLElement): void {
     this.menuFor().open(anchor);
+  }
+
+  protected onPress(event: MouseEvent): void {
+    if (this.selecting()) {
+      event.preventDefault();
+      this.toggled.emit(event.shiftKey);
+    }
+  }
+
+  /** A link without its address is not pressed by the keyboard on its own. */
+  protected onTitleKey(event: KeyboardEvent): void {
+    if (this.selecting() && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      this.toggled.emit(event.shiftKey);
+    }
+  }
+
+  /** While selecting nothing opens a menu, not the browser's own either. */
+  protected onContextMenu(event: Event): void {
+    if (this.selecting()) {
+      event.preventDefault();
+    }
   }
 }
