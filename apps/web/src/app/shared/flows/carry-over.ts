@@ -3,6 +3,7 @@
 import { RecordedDate, formatRecorded } from '../../core/format/dates';
 import { formatPosition } from '../../core/format/durations';
 import { formatCounted } from '../../core/format/numbers';
+import type { components } from '../../core/api/generated/schema';
 
 /** Only what exists on the earlier version. */
 export interface CarryOverFacts {
@@ -63,6 +64,29 @@ export function carryOverRows(facts: CarryOverFacts): CarryOverRow[] {
   ];
 
   return rows.flatMap(([label, value]) => (value ? [{ label, value }] : []));
+}
+
+/**
+ * What did come along, going by the answer. The answer counts bookmarks, notes and the place; a
+ * bookmark on the whole file is one of its bookmarks.
+ */
+export function carriedFacts(
+  expected: CarryOverFacts,
+  answer: components['schemas']['CarryOver'],
+): CarryOverFacts {
+  const wholeFileStayed = answer.left_behind.some(
+    (left) => left.kind === 'bookmark' && left.position_ms == null && left.page_number == null,
+  );
+  const savedToBookmarks = !!expected.savedToBookmarks && !wholeFileStayed;
+  const carried = Math.max(answer.bookmarks - (savedToBookmarks ? 1 : 0), 0);
+
+  return {
+    ...expected,
+    savedToBookmarks,
+    bookmarks: { carried, of: expected.bookmarks?.of ?? carried },
+    notes: answer.notes,
+    placeMs: answer.position ? expected.placeMs : null,
+  };
 }
 
 /** "Carried over 4 bookmarks, 1 note, your place, the date and 2 linked files". */

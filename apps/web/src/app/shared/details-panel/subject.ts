@@ -29,6 +29,8 @@ export interface DetailsSubject {
   /** Where it was left; null when it wasn't started or was finished. */
   resumeAtMs?: number | null;
   recorded?: RecordedDate | null;
+  /** The owner accepted a date Runback had found, rather than set another. */
+  recordedConfirmed?: boolean;
   playthrough?: string | null;
   game?: { title: string; from: GameFrom } | null;
   folder: { source: string; path: string; link: Address };
@@ -70,9 +72,18 @@ export function gameLine({ title, from }: NonNullable<DetailsSubject['game']>): 
   }
 }
 
-/** A date the owner set says so; one Runback read is written with "Probably". */
-export function recordedLine(recorded: RecordedDate | null): string {
+/** Where the date comes from: the owner, or the clue Runback read it from ("Probably"). */
+export function recordedLine(recorded: RecordedDate | null, confirmed = false): string {
   const written = formatRecorded(recorded);
 
-  return recorded?.origin === 'owner' ? `${written}, set by you` : written;
+  switch (recorded?.origin) {
+    case 'owner':
+      return `${written}, ${confirmed ? 'confirmed' : 'set'} by you`;
+    case 'file_name':
+      return `${written}, from the file name`;
+    case 'year_folder':
+      return `${written}, from the year folder`;
+    default:
+      return written;
+  }
 }

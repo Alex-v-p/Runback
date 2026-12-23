@@ -61,6 +61,52 @@ const LENGTH_ORDER: readonly LengthFilter[] = ['under-10m', '10m-1h', '1h-3h', '
 
 const RESOLUTION_ORDER: readonly ResolutionFilter[] = ['720', '1080', '1440'];
 
+const FIRST_YEAR = 1900;
+
+/** A whole date of the calendar. A year half typed, such as 0202, is none. */
+export function isDay(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number(text.slice(0, 4)) < FIRST_YEAR) {
+    return false;
+  }
+
+  const day = new Date(text);
+
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
+}
+
+/**
+ * The filters as they can be asked for. Chips, address and request all go by this, so an address
+ * that says more, such as two lengths apart or a date that isn't one, loses that part everywhere.
+ * `sourceKeys` also drops sources that don't exist; give none while they aren't loaded.
+ */
+export function normalFilters(filters: ListFilters, sourceKeys: string[] = []): ListFilters {
+  const unique = <Value>(values: Value[]) => [...new Set(values)];
+  const unknownLength = filters.length.filter((each) => each === 'unknown').slice(0, 1);
+
+  return {
+    ...filters,
+    kind: unique(filters.kind).filter((kind) => kind in KIND_LABELS),
+    game: unique(filters.game),
+    year: unique(filters.year),
+    from: filters.from !== null && isDay(filters.from) ? filters.from : null,
+    to: filters.to !== null && isDay(filters.to) ? filters.to : null,
+    length: [...longestRun(filters.length, LENGTH_ORDER), ...unknownLength],
+    resolution: longestRun(filters.resolution, RESOLUTION_ORDER),
+    source: unique(filters.source).filter(
+      (key) => sourceKeys.length === 0 || sourceKeys.includes(key),
+    ),
+    state: unique(filters.state).filter((state) => state in STATE_LABELS),
+  };
+}
+
+export function sameFilters(first: ListFilters, second: ListFilters): boolean {
+  return Object.keys(NO_FILTERS).every((name) => {
+    const group = name as keyof ListFilters;
+
+    return String(first[group] ?? '') === String(second[group] ?? '');
+  });
+}
+
 export function toggleValue<Value>(values: Value[], value: Value): Value[] {
   return values.includes(value) ? values.filter((each) => each !== value) : [...values, value];
 }
@@ -85,7 +131,8 @@ export function setRange(
 
 /**
  * ASSUMPTION(BE11a): the API takes one lowest and one highest length and height, so only choices
- * next to each other add up. A choice apart from those takes them off.
+ * next to each other add up. A choice apart from those takes them off, and turning off one in the
+ * middle keeps one side.
  */
 export function toggleLength(filters: ListFilters, value: LengthFilter): ListFilters {
   if (value === 'unknown') {
@@ -103,11 +150,27 @@ export function toggleResolution(filters: ListFilters, value: ResolutionFilter):
 }
 
 function nextTo<Value>(chosen: Value[], value: Value, order: readonly Value[]): Value[] {
-  const next = order.filter((each) => toggleValue(chosen, value).includes(each));
-  const places = next.map((each) => order.indexOf(each));
-  const gap = places.some((place, index) => index > 0 && place !== places[index - 1] + 1);
+  const next = toggleValue(chosen, value);
+  const run = longestRun(next, order);
+  const addedApart = !chosen.includes(value) && run.length < next.length;
 
-  return gap ? [value] : next;
+  return addedApart ? [value] : run;
+}
+
+/** The most choices that lie next to each other, in their order; of two as long, the first. */
+function longestRun<Value>(chosen: Value[], order: readonly Value[]): Value[] {
+  let longest: Value[] = [];
+  let run: Value[] = [];
+
+  for (const each of order) {
+    run = chosen.includes(each) ? [...run, each] : [];
+
+    if (run.length > longest.length) {
+      longest = run;
+    }
+  }
+
+  return longest;
 }
 
 const DAY = new Intl.DateTimeFormat('en-GB', {
@@ -154,7 +217,9 @@ export interface FilterChip {
 }
 
 /** One chip for each filter that is on, in the order of the groups. A range is one chip. */
-export function filterChips(filters: ListFilters, names: FilterNames = {}): FilterChip[] {
+export function filterChips(given: ListFilters, names: FilterNames = {}): FilterChip[] {
+  const filters = normalFilters(given);
+
   const chips = <Group extends keyof ListFilters>(
     group: Group,
     words: (value: string) => string,
@@ -184,11 +249,29 @@ export function filterChips(filters: ListFilters, names: FilterNames = {}): Filt
     ...chips('game', (value) => names.games?.get(value) ?? value),
     ...range,
     ...chips('year', (value) => (value === 'unknown' ? 'Date unknown' : value)),
-    ...chips('length', (value) => LENGTH_LABELS[value as LengthFilter]),
-    ...chips('resolution', (value) => RESOLUTION_LABELS[value as ResolutionFilter]),
+    // Taken off as in the panel, so no gap is left that can't be asked for.
+    ...filters.length.map((value) => ({
+      key: `length:${value}`,
+      words: LENGTH_LABELS[value],
+      without: toggleLength(filters, value),
+    })),
+    ...filters.resolution.map((value) => ({
+      key: `resolution:${value}`,
+      words: RESOLUTION_LABELS[value],
+      without: toggleResolution(filters, value),
+    })),
     ...chips('source', (value) => names.sources?.get(value) ?? value),
     ...chips('state', (value) => STATE_LABELS[value as StateFilter] ?? value),
   ];
+}
+
+/** The chips of a list. In a folder the kind stands in its own row above it and never counts. */
+export function shownChips(
+  filters: ListFilters,
+  inFolder = false,
+  names: FilterNames = {},
+): FilterChip[] {
+  return filterChips(filters, names).filter((chip) => !inFolder || !chip.key.startsWith('kind:'));
 }
 
 /** What Clear all leaves: a page keeps what doesn't belong to the panel, and the words. */
@@ -223,8 +306,17 @@ const AVAILABILITY: Readonly<
   away: ['offline'],
 };
 
-/** The query of the list calls. `sourceIds` gives the number of a source by its key. */
-export function apiFilters(filters: ListFilters, sourceIds: ReadonlyMap<string, string>) {
+/**
+ * The query of the list calls. `sourceIds` gives the number of a source by its key. Null while a
+ * chosen source has none: the page waits, as leaving it out would ask for more than its chips say.
+ */
+export function apiFilters(given: ListFilters, sourceIds: ReadonlyMap<string, string>) {
+  const filters = normalFilters(given);
+
+  if (filters.source.some((key) => !sourceIds.has(key))) {
+    return null;
+  }
+
   const lengths = filters.length.filter((each) => each !== 'unknown');
   const [minDuration, maxDuration] = bounds(lengths.map((each) => LENGTH_BOUNDS[each]));
   const [minHeight, maxHeight] = bounds(filters.resolution.map((each) => HEIGHT_BOUNDS[each]));
@@ -241,9 +333,7 @@ export function apiFilters(filters: ListFilters, sourceIds: ReadonlyMap<string, 
     duration_unknown: filters.length.includes('unknown') || undefined,
     min_height: minHeight ?? undefined,
     max_height: maxHeight ?? undefined,
-    source_id: listOrNone(
-      filters.source.flatMap((key) => (sourceIds.has(key) ? [sourceIds.get(key)!] : [])),
-    ),
+    source_id: listOrNone(filters.source.map((key) => sourceIds.get(key)!)),
     availability: listOrNone(filters.state.flatMap((state) => AVAILABILITY[state] ?? [])),
     // ASSUMPTION(BE11a): the API looks either at hidden files or at shown ones, so this choice
     // narrows the other states instead of adding to them.

@@ -39,13 +39,14 @@ describe('BookmarkForm', () => {
 
   afterEach(() => (document.body.innerHTML = ''));
 
-  async function opened(subject: BookmarkSubject = bookmark) {
+  async function opened(subject: BookmarkSubject = bookmark, inline = false) {
     const fixture = TestBed.createComponent(BookmarkForm);
     const element = fixture.nativeElement as HTMLElement;
     const closed = vi.fn();
 
     document.body.append(element);
     fixture.componentRef.setInput('subject', subject);
+    fixture.componentRef.setInput('inline', inline);
     fixture.componentInstance.closed.subscribe(closed);
     await fixture.whenStable();
 
@@ -86,7 +87,7 @@ describe('BookmarkForm', () => {
 
     expect(more).toEqual([]);
     // As typed, with its space.
-    expect(request.request.body).toEqual({ title: 'Red warden, first try ', note: null });
+    expect(request.request.body).toEqual({ title: 'Red warden, first try ' });
   });
 
   it('closes once it is saved and forgets the kept text', async () => {
@@ -136,5 +137,127 @@ describe('BookmarkForm', () => {
     await press('Leave');
     expect(closed).toHaveBeenCalled();
     expect(TestBed.inject(Drafts).read('bookmark:b1')).toBeNull();
+  });
+
+  it.each([
+    { target: 'file' as const, page: null },
+    { target: 'page' as const, page: 2 },
+  ])('makes a bookmark on a $target by its file alone', async ({ target, page }) => {
+    const { press } = await opened({
+      ...bookmark,
+      id: null,
+      target,
+      page,
+      positionMs: null,
+      entryId: 'e1',
+    });
+
+    await press('Save');
+
+    expect(requests().expectOne('/api/library/bookmarks').request.body).toMatchObject({
+      content_id: null,
+      entry_id: 'e1',
+      position_ms: null,
+      page_number: page,
+    });
+  });
+
+  it('takes the stored text into a field that the kept text never changed', async () => {
+    TestBed.inject(Drafts).keep('bookmark:b1', 'x', {
+      title: 'Typed here',
+      note: 'Old note',
+      fromTitle: 'Red warden',
+      fromNote: 'Old note',
+    });
+
+    const { element, press } = await opened({ ...bookmark, note: 'Note from the phone' });
+
+    expect(element.querySelector('textarea')!.value).toBe('Note from the phone');
+    expect(element.textContent).toContain('Kept on this device since');
+
+    await press('Save');
+
+    expect(requests().expectOne('/api/library/bookmarks/b1').request.body).toEqual({
+      title: 'Typed here',
+    });
+  });
+
+  it('offers no Try again where a new bookmark’s place is taken', async () => {
+    const { fixture, element, button, type, press } = await opened({ ...bookmark, id: null });
+
+    await type('Another name');
+    await press('Save');
+    requests()
+      .expectOne('/api/library/bookmarks')
+      .flush({ code: 'already_bookmarked' }, { status: 409, statusText: 'x' });
+    await fixture.whenStable();
+
+    expect(element.textContent).toContain('There is already a bookmark at 1:12:36.');
+    expect(element.textContent).not.toContain('Try again');
+    expect(button('Save').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('says that saving as new failed too', async () => {
+    const { fixture, element, type, press } = await opened();
+
+    await type('New name');
+    await press('Save');
+    requests().expectOne('/api/library/bookmarks/b1').flush({}, { status: 404, statusText: 'x' });
+    await fixture.whenStable();
+    await press('Save as new');
+    requests().expectOne('/api/library/bookmarks').flush({}, { status: 500, statusText: 'x' });
+    await fixture.whenStable();
+
+    expect(element.textContent).toContain('Your bookmark wasn’t saved.');
+    expect(element.textContent).toContain('Try again');
+  });
+
+  it('removes once, however often the bin is pressed', async () => {
+    const { element } = await opened();
+    const bin = element.querySelector<HTMLButtonElement>('[aria-label="Remove bookmark"]')!;
+
+    bin.click();
+    bin.click();
+
+    expect(requests().match('/api/library/bookmarks/b1')).toHaveLength(1);
+  });
+
+  it('does not remove while it saves', async () => {
+    const { element, type, press } = await opened();
+
+    await type('New name');
+    await press('Save');
+    element.querySelector<HTMLButtonElement>('[aria-label="Remove bookmark"]')!.click();
+
+    const [request, ...more] = requests().match('/api/library/bookmarks/b1');
+
+    expect(request.request.method).toBe('PATCH');
+    expect(more).toEqual([]);
+  });
+
+  it('has the cursor in the name beside the video and gives the focus back', async () => {
+    const opener = document.body.appendChild(document.createElement('button'));
+
+    opener.focus();
+
+    const { fixture, element } = await opened(bookmark, true);
+
+    await Promise.resolve();
+    expect(document.activeElement).toBe(element.querySelector('input'));
+
+    fixture.destroy();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('saves with Ctrl Enter in the note', async () => {
+    const { element, type } = await opened();
+
+    await type('New name');
+    element
+      .querySelector('textarea')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+
+    requests().expectOne('/api/library/bookmarks/b1');
   });
 });

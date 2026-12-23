@@ -1,11 +1,34 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+  viewChild,
+  viewChildren,
+} from '@angular/core';
 
 import { formatCounted } from '../../core/format/numbers';
+import { WindowSize } from '../../core/navigation/window-size';
 import { Button } from '../ui/button';
 import { Chip } from '../ui/chip';
 import { Icon } from '../ui/icon';
 import { FilterGroups, FilterPanel } from './filter-panel';
-import { ListFilters, clearedFilters, filterChips } from './list-filters';
+import {
+  FilterChip,
+  ListFilters,
+  clearedFilters,
+  filterChips,
+  normalFilters,
+  sameFilters,
+  shownChips,
+} from './list-filters';
 
 /**
  * Above a list: the button Filters with its number, a chip for each filter that is on, Clear all
@@ -16,8 +39,9 @@ import { ListFilters, clearedFilters, filterChips } from './list-filters';
   imports: [Button, Chip, FilterPanel, Icon],
   template: `
     <div class="flex flex-wrap items-center gap-2">
-      <div class="relative">
+      <div class="relative" #anchor>
         <button
+          #filtersButton
           appButton
           type="button"
           size="small"
@@ -32,18 +56,24 @@ import { ListFilters, clearedFilters, filterChips } from './list-filters';
 
         @if (open()) {
           <app-filter-panel
-            [value]="value()"
+            [value]="normal()"
             [groups]="groups()"
-            [results]="results()"
+            [results]="phone() ? draftResults() : results()"
             (changed)="changed.emit($event)"
             (drafted)="drafted.emit($event)"
-            (closed)="open.set(false)"
+            (closed)="closePanel()"
           />
         }
       </div>
 
-      @for (chip of chips(); track chip.key) {
-        <button appChip [chosen]="true" [removes]="chip.words" (click)="changed.emit(chip.without)">
+      @for (chip of chips(); track chip.key; let index = $index) {
+        <button
+          #chipButton
+          appChip
+          [chosen]="true"
+          [removes]="chip.words"
+          (click)="remove(chip, index)"
+        >
           {{ chip.words }}
         </button>
       }
@@ -65,30 +95,84 @@ export class FilterBar {
 
   readonly groups = input.required<FilterGroups>();
 
+  /** Of the list as it is. */
   readonly results = input<number | null>(null);
+
+  /** On the phone: of what `drafted` last said; null while it isn't counted. */
+  readonly draftResults = input<number | null>(null);
 
   readonly changed = output<ListFilters>();
 
   readonly drafted = output<ListFilters>();
 
+  private readonly document = inject(DOCUMENT);
+
+  protected readonly phone = inject(WindowSize).phone;
+
+  private readonly anchor = viewChild.required<ElementRef<HTMLElement>>('anchor');
+
+  private readonly filtersButton = viewChild.required('filtersButton', { read: ElementRef });
+
+  private readonly chipButtons = viewChildren('chipButton', { read: ElementRef });
+
   protected readonly open = signal(false);
 
-  /** In a folder the kind stands in its own row above the list and never counts. */
+  protected readonly normal = computed(() =>
+    normalFilters(
+      this.value(),
+      this.groups().sources.map((source) => source.value),
+    ),
+  );
+
   protected readonly chips = computed(() => {
-    const inFolder = this.groups().inFolder;
     const names = {
       games: new Map(this.groups().games.map((game) => [game.value, game.label])),
       sources: new Map(this.groups().sources.map((source) => [source.value, source.label])),
     };
 
-    return filterChips(this.value(), names).filter(
-      (chip) => !inFolder || !chip.key.startsWith('kind:'),
-    );
+    return shownChips(this.normal(), this.groups().inFolder, names);
   });
 
   protected readonly resultWords = computed(() => formatCounted(this.results() ?? 0, 'result'));
 
+  constructor() {
+    // What the address says and can't be asked for is taken out of it too.
+    effect(() => {
+      const normal = this.normal();
+
+      if (!sameFilters(normal, this.value())) {
+        untracked(() => this.changed.emit(normal));
+      }
+    });
+  }
+
+  protected remove(chip: FilterChip, index: number): void {
+    const left = new Set(filterChips(chip.without).map((each) => each.key));
+    const next = this.chips().findIndex((each, place) => place > index && left.has(each.key));
+
+    // Before the chip leaves the page with the focus on it.
+    this.focus(this.chipButtons()[next] ?? this.filtersButton());
+    this.changed.emit(chip.without);
+  }
+
   protected clear(): void {
-    this.changed.emit(clearedFilters(this.value(), this.groups().inFolder));
+    this.focus(this.filtersButton());
+    this.changed.emit(clearedFilters(this.normal(), this.groups().inFolder));
+  }
+
+  protected closePanel(): void {
+    const active = this.document.activeElement;
+    const lost = active === null || active === this.document.body;
+
+    this.open.set(false);
+
+    // The sheet of the phone gives the focus back itself; so does a focus that has moved on.
+    if (!this.phone() && (lost || this.anchor().nativeElement.contains(active))) {
+      this.focus(this.filtersButton());
+    }
+  }
+
+  private focus(element: ElementRef<HTMLElement>): void {
+    element.nativeElement.focus();
   }
 }

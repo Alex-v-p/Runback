@@ -48,4 +48,44 @@ describe('BookmarkActions', () => {
 
     expect(message().text).toBe('The bookmark at 1:12:36 wasn’t removed.');
   });
+
+  it('takes a bookmark that is gone already as removed', () => {
+    const removed = vi.fn();
+
+    TestBed.inject(BookmarkActions).remove(second, { removed });
+    requests().expectOne('/api/library/bookmarks/b1').flush({}, { status: 404, statusText: 'x' });
+
+    expect(removed).toHaveBeenCalled();
+    expect(message().text).toBe('Bookmark removed. The recording is untouched.');
+    expect(message().actions).toEqual([]);
+  });
+
+  it.each([
+    {
+      code: 'already_bookmarked',
+      text: 'This can’t be undone any more, because there is a new bookmark at 1:12:36.',
+    },
+    { code: 'changed_since', text: 'This changed on another device. Nothing was saved over it.' },
+  ])('offers no second try when Undo is refused as $code', ({ code, text }) => {
+    TestBed.inject(BookmarkActions).remove(second);
+    requests().expectOne('/api/library/bookmarks/b1').flush({ event_id: 'e1' });
+    TestBed.inject(Messages).undoNewest();
+    requests().expectOne('/api/library/undo/e1').flush({ code }, { status: 409, statusText: 'x' });
+
+    expect(message().text).toBe(text);
+    expect(message().actions).toEqual([]);
+  });
+
+  it('tells the page apart what was removed and what Undo restored', () => {
+    const removed = vi.fn();
+    const restored = vi.fn();
+
+    TestBed.inject(BookmarkActions).remove(second, { removed, restored });
+    requests().expectOne('/api/library/bookmarks/b1').flush({ event_id: 'e1' });
+    TestBed.inject(Messages).undoNewest();
+    requests().expectOne('/api/library/undo/e1').flush(null);
+
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(restored).toHaveBeenCalledTimes(1);
+  });
 });

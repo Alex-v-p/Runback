@@ -82,15 +82,17 @@
         {{ subject().bookmarked ? 'Remove from bookmarks' : 'Save to bookmarks' }}
       </button>
 
-      <button
-        type="button"
-        class="ml-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
-        [attr.aria-label]="'More for ' + subject().name"
-        aria-haspopup="menu"
-        (click)="dots.open($any($event.currentTarget))"
-      >
-        <app-icon name="more" />
-      </button>
+      @if (subject().menu.length > 0) {
+        <button
+          type="button"
+          class="ml-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
+          [attr.aria-label]="'More for ' + subject().name"
+          aria-haspopup="menu"
+          (click)="dots.open($any($event.currentTarget))"
+        >
+          <app-icon name="more" />
+        </button>
+      }
     </div>
   </div>
 </ng-template>

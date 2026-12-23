@@ -1,11 +1,14 @@
 <ng-template #tools>
   @if (exists() && phone()) {
     <button
+      appButton="quiet"
       type="button"
-      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+      size="small"
+      class="min-w-11 shrink-0"
       aria-label="Remove bookmark"
-      [attr.aria-disabled]="unreachable() ? 'true' : null"
-      (click)="unreachable() || remove()"
+      [blocked]="unreachable()"
+      [off]="save.busy() || removing()"
+      (click)="remove()"
     >
       <app-icon name="trash" />
     </button>
@@ -33,7 +36,11 @@
 
 <ng-template #fields>
   <!-- Enter in the name saves, as the main button does. -->
-  <form class="flex flex-col gap-4" (submit)="$event.preventDefault(); press()">
+  <form
+    class="flex flex-col gap-4"
+    (submit)="$event.preventDefault(); press()"
+    (keydown.control.enter)="$event.preventDefault(); press()"
+  >
     @if (subject().target === 'moment' && subject().stillSrc) {
       <div class="relative">
         <img
@@ -68,7 +75,13 @@
       }
     </div>
 
-    <app-field label="Name" limit="name" [value]="title()" (valueChange)="typed('title', $event)" />
+    <app-field
+      #nameField
+      label="Name"
+      limit="name"
+      [value]="title()"
+      (valueChange)="typed('title', $event)"
+    />
 
     <!-- ASSUMPTION(BE10b): the API keeps no Funny mark, so the form has none. -->
     @if (subject().target === 'moment') {
@@ -80,6 +93,7 @@
     }
 
     <app-field
+      #noteField
       label="Note"
       limit="note"
       placeholder="Anything you want to remember"
@@ -91,10 +105,14 @@
     <!-- The form has more than one field, so Enter needs a button to press. -->
     <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"></button>
 
+    @if (keptLine()) {
+      <p class="text-small text-muted">{{ keptLine() }}</p>
+    }
+
     @if (line()) {
       <app-save-failed-line
         [text]="line()"
-        [withDetails]="!removedElsewhere() && !!save.failure()?.hasDetails"
+        [withDetails]="withDetails()"
         (detailsAsked)="save.seeDetails()"
       />
     }
@@ -118,11 +136,14 @@
 
   @if (exists() && !phone()) {
     <button
+      appButton="quiet"
       type="button"
-      class="mr-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+      size="small"
+      class="mr-auto"
       aria-label="Remove bookmark"
-      [attr.aria-disabled]="unreachable() ? 'true' : null"
-      (click)="unreachable() || remove()"
+      [blocked]="unreachable()"
+      [off]="save.busy() || removing()"
+      (click)="remove()"
     >
       <app-icon name="trash" />
     </button>
@@ -144,7 +165,7 @@
     appButton="primary"
     type="button"
     size="dialog"
-    [off]="nothingToSave()"
+    [off]="saveOff()"
     [blocked]="save.blocked()"
     [busy]="save.busy() ? 'Saving…' : ''"
     (click)="press()"

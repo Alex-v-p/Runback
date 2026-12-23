@@ -3,8 +3,10 @@ import {
   apiFilters,
   filterChips,
   formatRange,
+  normalFilters,
   setRange,
   toggleLength,
+  toggleResolution,
   toggleYear,
 } from './list-filters';
 
@@ -67,5 +69,49 @@ describe('list filters', () => {
       availability: ['not_checked', 'growing'],
       hidden_only: true,
     });
+  });
+
+  it('keeps one side when one in the middle is turned off, in the panel and by its chip', () => {
+    const three = { ...NO_FILTERS, length: ['under-10m', '10m-1h', '1h-3h'] as const };
+    const lengths = { ...three, length: [...three.length] };
+
+    expect(toggleLength(lengths, '10m-1h').length).toEqual(['under-10m']);
+    expect(filterChips(lengths)[1].without.length).toEqual(['under-10m']);
+
+    const all = { ...NO_FILTERS, resolution: ['720' as const, '1080' as const, '1440' as const] };
+
+    expect(toggleResolution(all, '1080').resolution).toEqual(['720']);
+    expect(filterChips(all)[1].without.resolution).toEqual(['720']);
+  });
+
+  it('shows and asks only what can be asked of an address', () => {
+    const address = {
+      ...NO_FILTERS,
+      from: '2023-13-01',
+      length: ['1h-3h' as const, '10m-1h' as const],
+      resolution: ['1440' as const, '720' as const],
+      state: ['damaged' as const],
+    };
+
+    expect(normalFilters(address)).toMatchObject({
+      from: null,
+      length: ['10m-1h', '1h-3h'],
+      resolution: ['720'],
+      state: [],
+    });
+    expect(filterChips(address).map((chip) => chip.key)).toEqual([
+      'length:10m-1h',
+      'length:1h-3h',
+      'resolution:720',
+    ]);
+    expect(apiFilters(address, new Map())).toMatchObject({
+      min_duration_ms: 600_000,
+      max_duration_ms: 10_800_000,
+      max_height: 720,
+    });
+  });
+
+  it('asks nothing while a chosen source is not known', () => {
+    expect(apiFilters({ ...NO_FILTERS, source: ['old-key'] }, new Map())).toBeNull();
   });
 });

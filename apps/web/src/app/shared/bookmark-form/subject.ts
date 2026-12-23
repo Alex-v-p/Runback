@@ -19,7 +19,7 @@ export interface BookmarkSubject {
   kind: MediaKind;
   fileName: string;
   game?: string | null;
-  /** What a new one is made on: the version of a video, else the file. */
+  /** A new one on a second is made on `contentId`, on a file or page on `entryId`. */
   contentId?: string | null;
   entryId?: string | null;
   stillSrc?: string;
@@ -46,12 +46,17 @@ export function formFileLine({ game, fileName }: BookmarkSubject): string {
   return formatGameAndName(game ?? null, fileName);
 }
 
-/** Text goes as the owner typed it; only an empty field is no text. */
+/**
+ * Text goes as the owner typed it; only an empty field is no text. The API takes either a second in
+ * a version or a file, never both.
+ */
 export function newBookmarkBody(subject: BookmarkSubject, title: string, note: string) {
+  const moment = subject.target === 'moment';
+
   return {
-    content_id: subject.contentId ?? null,
-    entry_id: subject.contentId ? null : (subject.entryId ?? null),
-    position_ms: subject.target === 'moment' ? (subject.positionMs ?? null) : null,
+    content_id: moment ? (subject.contentId ?? null) : null,
+    entry_id: moment ? null : (subject.entryId ?? null),
+    position_ms: moment ? (subject.positionMs ?? null) : null,
     page_number: subject.target === 'page' ? (subject.page ?? null) : null,
     title: title || null,
     note: note || null,

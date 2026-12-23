@@ -1,4 +1,4 @@
-import { CarryOverFacts, carriedMessage, carryOverRows } from './carry-over';
+import { CarryOverFacts, carriedFacts, carriedMessage, carryOverRows } from './carry-over';
 
 const facts: CarryOverFacts = {
   kind: 'video',
@@ -34,5 +34,17 @@ describe('carry over', () => {
     expect(carriedMessage({ kind: 'image', savedToBookmarks: true })).toBe(
       'Carried over your bookmark on the whole file',
     );
+  });
+
+  it('counts what the answer says came along', () => {
+    const came = carriedFacts(facts, {
+      bookmarks: 3,
+      notes: 0,
+      position: false,
+      left_behind: [],
+      event_id: 'e1',
+    });
+
+    expect(carriedMessage(came)).toBe('Carried over 3 bookmarks, the date and 2 linked files');
   });
 });
