@@ -51,7 +51,9 @@ class UndoStateOut(BaseModel):
     # Why not: a stable code and a sentence for the owner.
     reason: str | None
     detail: str | None
+    # The first steps, and how many there are in all.
     steps: list[UndoStepOut]
+    step_count: int
 
 
 class ActivityEventDetail(ActivityEventOut):

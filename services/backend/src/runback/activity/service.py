@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent, Outcome
 from runback.activity.safety import (
+    MAX_SHORT_LABEL_LENGTH,
     MAX_SUMMARY_LENGTH,
     MAX_TARGET_LABEL_LENGTH,
     ActivityDataTooLarge,
     SensitiveActivityData,
+    safe_identifier,
     safe_json,
     safe_text,
 )
@@ -72,7 +74,13 @@ def record(
 
     A change that can be undone is written as `changes={"field": {"before": x, "after": y}}`
     (see `activity.undo`). Refer to large things by id: `changes` and `ai` have a size limit.
+
+    Text that looks like a password, token or cookie is replaced before it is stored. A field change
+    that this altered is marked `not_kept` and cannot be undone. Ids and keys that hold one are refused.
     """
+    if idempotency_key is not None:
+        safe_identifier("idempotency_key", idempotency_key)
+
     if parent_event_id is not None:
         parent = db.get(ActivityEvent, parent_event_id)
 
@@ -84,15 +92,15 @@ def record(
         insert(ActivityEvent)
         .values(
             actor_type=actor.type,
-            actor_label=actor.label,
-            action=action,
+            actor_label=None if actor.label is None else safe_text(actor.label, MAX_SHORT_LABEL_LENGTH),
+            action=safe_identifier("action", action),
             target_type=target_type,
-            target_id=None if target_id is None else str(target_id),
+            target_id=None if target_id is None else safe_identifier("target_id", str(target_id)),
             target_label=None if target_label is None else safe_text(target_label, MAX_TARGET_LABEL_LENGTH),
             outcome=outcome,
             summary=safe_text(summary, MAX_SUMMARY_LENGTH),
             changes=safe_json("changes", changes),
-            source=source,
+            source=safe_text(source, MAX_SHORT_LABEL_LENGTH),
             correlation_id=correlation_id or current_correlation_id(),
             idempotency_key=idempotency_key,
             parent_event_id=parent_event_id,

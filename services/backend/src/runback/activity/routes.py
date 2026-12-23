@@ -28,6 +28,7 @@ from runback.core.pagination import Page, PageCursor, PageLimit
 router = APIRouter(tags=["activity"])
 
 PARTS_IN_DETAIL = 50
+UNDO_STEPS_IN_DETAIL = 50
 
 # The bounds keep the conversion to UTC inside the years that Python can hold.
 Day = Annotated[
@@ -151,9 +152,13 @@ def _undo_state(outline: undo.UndoPlan) -> UndoStateOut:
             target_label=step.event.target_label,
             changes=step.changes,
         )
-        for step in outline.steps
+        for step in outline.steps[:UNDO_STEPS_IN_DETAIL]
     ]
 
     return UndoStateOut(
-        available=outline.available, reason=outline.reason, detail=outline.detail, steps=steps
+        available=outline.available,
+        reason=outline.reason,
+        detail=outline.detail,
+        steps=steps,
+        step_count=len(outline.steps),
     )

@@ -726,6 +726,10 @@
             ],
             "title": "Reason"
           },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/UndoStepOut"
@@ -738,7 +742,8 @@
           "available",
           "reason",
           "detail",
-          "steps"
+          "steps",
+          "step_count"
         ],
         "title": "UndoStateOut",
         "type": "object"

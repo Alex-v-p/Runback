@@ -99,6 +99,42 @@ def test_secrets_inside_values_are_removed(db: Session):
     assert event.changes == {"error": ["[removed]"]}
 
 
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("Cookie: runback_session=abcdef; theme=dark\nnext line", "Cookie: [removed]\nnext line"),
+        ("set-cookie: a=b", "set-cookie: [removed]"),
+        ("Authorization: Basic dXNlcjpwYXNz", "Authorization: [removed]"),
+        ("sent bearer abcdefghijklmnopqrst twice", "sent [removed] twice"),
+        ("host=db user=runback password=hunter2 port=5", "host=db user=runback password=[removed] port=5"),
+        ("RUNBACK_SETUP_TOKEN='a b' x", "RUNBACK_SETUP_TOKEN=[removed] x"),
+        ('{"api_key": "a\\"b", "page": 1}', '{"api_key": [removed], "page": 1}'),
+        ("PWD: hunter2", "PWD: [removed]"),
+        ("postgresql://u:p/w@db/x", "postgresql://[removed]@db/x"),
+        ("postgresql://u:p@w@db/x", "postgresql://[removed]@db/x"),
+        (
+            "a -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- b",
+            "a [removed] b",
+        ),
+        ("See http://localhost:5210/watch at 12:30", "See http://localhost:5210/watch at 12:30"),
+    ],
+)
+def test_forms_of_secrets(text: str, kept: str):
+    assert safe_text(text, 1000) == kept
+    # Cleaning twice changes nothing, so text that was cleaned before does not count as altered.
+    assert safe_text(kept, 1000) == kept
+
+
+def test_labels_are_cleaned_and_ids_with_a_secret_are_refused(db: Session):
+    event = rename_game(db, actor=Actor("connector", "token=abc"), source="password=abc")
+
+    assert (event.actor_label, event.source) == ("token=[removed]", "password=[removed]")
+
+    for field in ("action", "target_id", "idempotency_key"):
+        with pytest.raises(SensitiveActivityData):
+            rename_game(Session(), **{field: "ftp://me:pw@box"})
+
+
 def test_large_details_are_refused_and_long_texts_are_cut():
     with pytest.raises(ActivityDataTooLarge):
         rename_game(Session(), changes={"body": "x" * 200_000})

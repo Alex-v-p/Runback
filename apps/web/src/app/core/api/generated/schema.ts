@@ -328,6 +328,8 @@ export interface components {
       detail: string | null;
       /** Reason */
       reason: string | null;
+      /** Step Count */
+      step_count: number;
       /** Steps */
       steps: components['schemas']['UndoStepOut'][];
     };
