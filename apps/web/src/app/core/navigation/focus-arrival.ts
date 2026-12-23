@@ -9,13 +9,15 @@ const RINGED_MS = 8_000;
 const WAIT_FOR_ITEM_MS = 10_000;
 
 /** Returns how to stop waiting. */
-export function focusArrival({ data, newPage, spot }: Arrival, document: Document): () => void {
+export function focusArrival(arrival: Arrival, document: Document): () => void {
+  const { data, newPage, number, spot } = arrival;
+
   if (spot?.item) {
     return focusItem(spot, spot.item, document);
   }
 
-  // The first page keeps the focus at the top, so "Skip to content" is the first stop.
-  if (!newPage) {
+  // Other filters or tabs of the same page leave the focus where it is.
+  if (!newPage && number !== 1) {
     return () => {};
   }
 

@@ -15,6 +15,10 @@ export type CopiedThing = 'link' | 'path' | 'command';
 
 export const ERROR_TEXT = {
   /** S-1; `loadedAt` is a clock time such as `15:42`. */
+  signOutAway: 'You’re still signed in, because Runback can’t be reached.',
+  signOutFailed: 'You’re still signed in. Runback couldn’t sign you out.',
+  // True also without request numbers: signing out a second time changes nothing.
+  signOutNoAnswer: 'Runback didn’t answer in time. Try again; nothing is done twice.',
   unreachable: (loadedAt: string) =>
     `Runback can’t be reached. You’re looking at what was loaded at ${loadedAt}.`,
   /** S-2 */
