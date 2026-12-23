@@ -13,6 +13,7 @@ the recording has none until the owner chooses for the recording as a whole.
 """
 
 import fnmatch
+import hashlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
@@ -160,8 +161,17 @@ def lock_library(db: Session) -> None:
 
 
 def refused_game_key(recording_id: UUID, game_id: UUID | str | None, title: str) -> str:
-    """The `DismissedSuggestion` for "this recording is not that game"."""
-    return f"not_game:{recording_id}:{game_id or name_key(title)}"
+    """The `DismissedSuggestion` for "this recording is not that game".
+
+    A title is hashed, because the key also names a field in the history. That refuses names that look like
+    a credential, such as "Secret of Mana", and splits them at a dot.
+    """
+    if game_id is not None:
+        return f"not_game:{recording_id}:{game_id}"
+
+    title_hash = hashlib.sha256(name_key(title).encode()).hexdigest()
+
+    return f"not_game:{recording_id}:title-{title_hash}"
 
 
 def refresh_library(db: Session) -> RefreshResult:

@@ -5,12 +5,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from runback.activity.service import Actor
 from runback.core import clock
 from runback.core.errors import Conflict, InvalidRequest, NotFound
+from runback.core.ids import new_id
 from runback.core.names import name_key
 from runback.games.changes import OWN_PLACE, ChangeSet, Part, save_event
 from runback.games.models import (
@@ -38,6 +39,18 @@ from runback.sources.models import Entry, EntryContent, Source
 MAX_BULK_ITEMS = 500
 MIN_PATTERN_LETTERS = 2
 SAMPLE_SIZE = 20
+
+# The playthrough of a recording that does not fit in it, and the other game that the recording has.
+type Mismatch = tuple[UUID | None, UUID | None]
+
+
+@dataclass(frozen=True)
+class LeftPlaythroughs:
+    """Recordings that a decision took out of their playthrough."""
+
+    recording_ids: list[UUID] = field(default_factory=list)
+    # To save with the event: those of which leaving is not in another change of the same decision.
+    parts: list[Part] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -118,7 +131,7 @@ def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, a
         if len(parts) > 1
         else parts[0].summary,
         changes=shared,
-        parts=parts,
+        parts=[*parts, *left.parts],
     )
 
     return Saved(
@@ -127,7 +140,7 @@ def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, a
         rule_ids=rule_ids,
         changed_files=_count_files(db, result),
         conflicting_recordings=result.new_conflicts,
-        left_playthroughs=left,
+        left_playthroughs=left.recording_ids,
     )
 
 
@@ -173,7 +186,7 @@ def preview_correction(db: Session, target: CorrectionTarget, choice: GameChoice
         kept_files=len(kept),
         current_games=current,
         conflicting_recordings=conflicts,
-        left_playthroughs=len(left),
+        left_playthroughs=len(left.recording_ids),
         sample=changed[:SAMPLE_SIZE],
     )
 
@@ -199,13 +212,14 @@ def remove_correction(db: Session, rule_id: UUID, *, actor: Actor) -> Saved:
         target_label=label,
         summary=f"The correction for “{label}” was removed.",
         changes=changes,
+        parts=left.parts,
     )
 
     return Saved(
         event.id,
         changed_files=_count_files(db, result),
         conflicting_recordings=result.new_conflicts,
-        left_playthroughs=left,
+        left_playthroughs=left.recording_ids,
     )
 
 
@@ -311,14 +325,14 @@ def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor)
         target_label=None,
         summary=f"{len(parts)} new recordings reviewed.",
         changes=shared,
-        parts=parts,
+        parts=[*parts, *left.parts],
     )
 
     return Saved(
         event.id,
         changed_files=_count_files(db, result),
         conflicting_recordings=result.new_conflicts,
-        left_playthroughs=left,
+        left_playthroughs=left.recording_ids,
     )
 
 
@@ -440,9 +454,15 @@ def _save_alias_change(
         target_label=game.title,
         summary=summary,
         changes=changes,
+        parts=left.parts,
     )
 
-    return Saved(event.id, game_id=game.id, changed_files=_count_files(db, result), left_playthroughs=left)
+    return Saved(
+        event.id,
+        game_id=game.id,
+        changed_files=_count_files(db, result),
+        left_playthroughs=left.recording_ids,
+    )
 
 
 # ---------------------------------------------------------------- shared with the other owner actions
@@ -501,7 +521,7 @@ def rule_label(db: Session, rule: GameRule) -> str:
 
 def _new_rules(
     db: Session, target: CorrectionTarget, game: Game | None
-) -> list[tuple[GameRule, str, UUID | str, str]]:
+) -> list[tuple[GameRule, str, UUID, str]]:
     """The rules with the type, id and name of what each is about."""
     game_id = game.id if game else None
 
@@ -516,11 +536,14 @@ def _new_rules(
         if target.source_id is not None:
             _get(db, Source, target.source_id)
 
-        rule = GameRule(scope="pattern", pattern=pattern, source_id=target.source_id, game_id=game_id)
-        return [(rule, "name_pattern", pattern, pattern)]
+        rule = GameRule(
+            id=new_id(), scope="pattern", pattern=pattern, source_id=target.source_id, game_id=game_id
+        )
+        # Not the pattern as the id: the history refuses ids that look like a credential.
+        return [(rule, "game_rule", rule.id, pattern)]
 
     _check_bulk(target.ids)
-    rules: list[tuple[GameRule, str, UUID | str, str]] = []
+    rules: list[tuple[GameRule, str, UUID, str]] = []
 
     for item_id in dict.fromkeys(target.ids):
         if target.scope == "recording":
@@ -642,28 +665,32 @@ def _merge(db: Session, game: Game, target: Game, changes: ChangeSet) -> None:
         changes.set(link, game_id=target.id)
 
 
-def refresh_before_decision(db: Session) -> None:
+def refresh_before_decision(db: Session) -> set[Mismatch]:
     """Takes in what changed on disk first, so that the next refresh only shows what the decision changes.
 
-    Otherwise a renamed folder that no refresh has seen yet would count as part of the decision.
+    Otherwise a renamed folder that no refresh has seen yet would count as part of the decision. Returns
+    the mismatches that were there already, for decisions that give a place to another recording.
     """
     refresh_library(db)
+    found = db.scalars(_misplaced().where(Playthrough.removed_at.is_(None)))
+
+    return {(recording.playthrough_id, recording.game_id) for recording in found}
 
 
 def refresh_and_regroup(
-    db: Session, changes: ChangeSet, parts: Sequence[Part] = ()
-) -> tuple[RefreshResult, list[UUID]]:
-    """A recording that this decision gave another game leaves the playthrough the owner had put it in."""
-    result = refresh_library(db)
-    placed = {
-        UUID(change.row_id)
-        for change_set in (changes, *(part.changes for part in parts))
-        for change in change_set.fields
-        if change.row_type == "recording" and change.name == OWN_PLACE
-    }
-    left = leave_playthroughs(wrongly_placed(db, result.recordings.keys() | placed), changes)
+    db: Session, changes: ChangeSet, parts: Sequence[Part] = (), *, known: Collection[Mismatch] = ()
+) -> tuple[RefreshResult, LeftPlaythroughs]:
+    """A recording that this decision gave another game leaves the playthrough the owner had put it in.
 
-    if left:
+    Save the parts of the result with the event. `known`: mismatches from before the decision.
+    """
+    result = refresh_library(db)
+    change_sets = [changes, *(part.changes for part in parts)]
+    placed = {recording_id for change_set in change_sets for recording_id in _placed_recordings(change_set)}
+    misplaced = wrongly_placed(db, result.recordings.keys() | placed, known=known)
+    left = leave_playthroughs(db, misplaced, change_sets)
+
+    if left.recording_ids:
         # They may belong to a run folder of their new game.
         refresh_library(db)
 
@@ -671,19 +698,29 @@ def refresh_and_regroup(
 
 
 def wrongly_placed(
-    db: Session, recording_ids: Collection[UUID], playthrough_ids: Collection[UUID] = ()
+    db: Session,
+    recording_ids: Collection[UUID],
+    playthrough_ids: Collection[UUID] = (),
+    *,
+    known: Collection[Mismatch] = (),
 ) -> list[Recording]:
     """Of these recordings and the members of these playthroughs: those that the owner put in a
-    playthrough of another game, or in one that was taken apart.
+    playthrough of another game, or in one that was taken apart. Without those that have a `known` mismatch.
 
     Only ask for what a decision affected. A renamed folder gives recordings another game as well, and
     then the owner's grouping stays until the owner decides about the games.
     """
-    query = (
+    affected = or_(Recording.id.in_(recording_ids), Playthrough.id.in_(playthrough_ids))
+    found = db.scalars(_misplaced().where(affected))
+
+    return [recording for recording in found if (recording.playthrough_id, recording.game_id) not in known]
+
+
+def _misplaced() -> Select[Recording]:
+    return (
         select(Recording)
         .join(Playthrough, Playthrough.id == Recording.playthrough_id)
         .where(
-            or_(Recording.id.in_(recording_ids), Playthrough.id.in_(playthrough_ids)),
             Recording.playthrough_origin == "owner",
             Recording.merged_into_id.is_(None),
             # A recording without a game stays: the owner is still deciding.
@@ -692,14 +729,38 @@ def wrongly_placed(
         .order_by(Recording.id)
     )
 
-    return list(db.scalars(query))
 
+def leave_playthroughs(
+    db: Session, recordings: Sequence[Recording], change_sets: Sequence[ChangeSet] = ()
+) -> LeftPlaythroughs:
+    """One part per recording: together they can be more than one history event may hold.
 
-def leave_playthroughs(recordings: Sequence[Recording], changes: ChangeSet) -> list[UUID]:
+    When one of the change sets placed the recording, leaving is saved there. Undo compares each event with
+    the present values, so two events of one decision should not change the same field.
+    """
+    left = LeftPlaythroughs()
+
     for recording in recordings:
+        playthrough = db.get_one(Playthrough, recording.playthrough_id)
+        placed_by = [item for item in change_sets if recording.id in _placed_recordings(item)]
+        changes = placed_by[-1] if placed_by else ChangeSet(db)
         changes.set(recording, **{OWN_PLACE: None})
+        left.recording_ids.append(recording.id)
 
-    return [recording.id for recording in recordings]
+        if not placed_by:
+            label = recording_label(db, recording)
+            summary = f"“{label}” left “{playthrough.title}”."
+            left.parts.append(Part("recording", recording.id, label, summary, changes))
+
+    return left
+
+
+def _placed_recordings(changes: ChangeSet) -> set[UUID]:
+    return {
+        UUID(change.row_id)
+        for change in changes.fields
+        if change.row_type == "recording" and change.name == OWN_PLACE
+    }
 
 
 def _count_files(db: Session, result: RefreshResult) -> int:

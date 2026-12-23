@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from runback.activity import safety
 from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER
 from runback.core.errors import NotFound
@@ -44,18 +45,33 @@ def group(library: Library, title: str, game: str, *entries: Entry) -> tuple[Pla
     return playthrough, saved.event_id
 
 
+def organise(
+    library: Library, playthrough: Playthrough, order: tuple[UUID, ...], ungrouped: tuple[UUID, ...] = ()
+) -> UUID:
+    """Gives a playthrough these recordings in this order, and returns the event."""
+    return save_organisation(
+        library.db,
+        playthrough.game_id,
+        revision=organisation_revision(library.db, playthrough.game_id),
+        playthroughs=[PlaythroughPlan(playthrough.id, playthrough.title, order)],
+        removed_ids=(),
+        ungrouped_ids=ungrouped,
+        actor=OWNER,
+    ).event_id
+
+
 def rendition(library: Library, entry: Entry) -> Rendition:
     return library.db.scalars(select(Rendition).where(Rendition.content_id == entry.content_id)).one()
 
 
 def rename_folder(library: Library, path: str, name: str, *files: Entry) -> None:
-    """As a scan leaves it: the folder and the files in it keep their ids."""
+    """As a scan leaves it: the folder and what is in it keep their ids."""
     folder = library.folder(path)
     folder.name = name
     folder.relative_path = f"{path.rpartition('/')[0]}/{name}"
 
     for entry in files:
-        entry.relative_path = f"{folder.relative_path}/{entry.name}"
+        entry.relative_path = folder.relative_path + entry.relative_path.removeprefix(path)
 
     library.db.flush()
 
@@ -191,7 +207,7 @@ def test_undoing_a_merge_takes_the_other_game_out_of_a_shared_playthrough_openly
     event = db.scalars(
         select(ActivityEvent).where(ActivityEvent.action == "playthrough.recordings_left")
     ).one()
-    assert set(event.changes or {}) == {f"recording:{other.id}.own_place"}
+    assert (event.target_id, set(event.changes or {})) == (str(other.id), {"own_place"})
 
 
 @pytest.mark.parametrize("seen", [True, False], ids=["refreshed", "not yet refreshed"])
@@ -226,6 +242,60 @@ def test_a_renamed_folder_keeps_its_playthrough_through_other_decisions(library:
     assert playthrough_order(db, mine.id) == order
     left = select(ActivityEvent).where(ActivityEvent.action == "playthrough.recordings_left")
     assert db.scalars(left).all() == []
+
+
+def test_undoing_a_new_order_after_a_rename_keeps_the_playthrough(library: Library):
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = [library.recording(entry).id for entry in takes]
+    reordered = organise(library, mine, tuple(reversed(order)))
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+
+    undo(db, reordered)
+
+    assert playthrough_order(db, mine.id) == order
+
+
+def test_undoing_a_removal_after_a_rename_puts_the_recording_back(library: Library):
+    """The others stayed, so this one belongs with them as much as before."""
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    first, second = (library.recording(entry).id for entry in takes)
+    taken_out = organise(library, mine, (first,), ungrouped=(second,))
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+
+    undo(db, taken_out)
+
+    assert playthrough_order(db, mine.id) == [first, second]
+
+
+def test_many_recordings_can_leave_their_playthrough_at_once(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+):
+    """More than one history event may hold; the limit is lower here than in the app."""
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in range(12)]
+    others = [library.file(f"2024/Paper Summit/part {number}.mp4", seconds=60) for number in range(12)]
+    library.refresh()
+    merged = merge_games(db, library.game("Paper Summit").id, library.game("Moon Ink").id, actor=OWNER)
+    mine, _ = group(library, "Mine", "Moon Ink", *takes, *others)
+    order = playthrough_order(db, mine.id)
+    monkeypatch.setattr(safety, "MAX_JSON_BYTES", 1500)
+
+    target = CorrectionTarget("folder", (library.folder("2024/Moon Ink").id,))
+    saved = correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+    assert len(saved.left_playthroughs) == 12
+
+    undo(db, saved.event_id)
+    assert playthrough_order(db, mine.id) == order
+
+    # The app takes these out itself: the merge is older than the playthrough.
+    undo(db, merged.event_id)
+    assert playthrough_order(db, mine.id) == order[:12]
 
 
 def test_a_place_that_undo_brings_back_is_left_when_the_game_changed_since(library: Library):
@@ -285,6 +355,42 @@ def test_a_playthrough_of_a_removed_game_is_not_found(library: Library):
 
 
 # ---------------------------------------------------------------- copies
+
+
+def test_copies_in_a_renamed_folder_keep_their_playthrough(library: Library, chain: dict[str, Entry]):
+    db = library.db
+    far, middle = chain["far"], chain["middle"]
+    assert middle.content_id is not None
+    copy_id = library.recording(middle).id
+    mine, _ = group(library, "Mine", "Moon Ink", middle)
+    inside = [library.folder("2024/Moon Ink/Small"), library.folder("2024/Moon Ink/Small/Tiny")]
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *inside, *chain.values())
+    library.refresh()
+
+    accepted = accept(library, far, middle)
+    assert playthrough_order(db, mine.id) == [library.recording(far).id]
+
+    undo(db, accepted)
+    assert playthrough_order(db, mine.id) == [copy_id]
+
+    accept(library, far, middle)
+    separate(db, middle.content_id)
+    assert playthrough_order(db, mine.id) == [copy_id]
+
+
+def test_separating_a_copy_after_a_rename_keeps_its_place(library: Library, chain: dict[str, Entry]):
+    db = library.db
+    far, middle = chain["far"], chain["middle"]
+    assert middle.content_id is not None
+    copy_id = library.recording(middle).id
+    mine, _ = group(library, "Mine", "Moon Ink", middle)
+    accept(library, far, middle)
+    inside = [library.folder("2024/Moon Ink/Small"), library.folder("2024/Moon Ink/Small/Tiny")]
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *inside, *chain.values())
+
+    separated = separate(db, middle.content_id)
+    assert separated.left_playthroughs == []
+    assert playthrough_order(db, mine.id) == [copy_id]
 
 
 def test_undoing_a_separation_brings_the_confirmed_shift_back(library: Library, chain: dict[str, Entry]):

@@ -4,7 +4,7 @@ The history compares the present values of an event's fields with the recorded o
 differ. What follows from the restored values is worked out once, just before the commit.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -25,12 +25,16 @@ from runback.games.changes import (
     OWN_PLACE,
     ROW_TYPES,
     TYPE_NAMES,
-    ChangeSet,
     read_field,
     save_event,
     write_field,
 )
-from runback.games.decisions import leave_playthroughs, refresh_before_decision, wrongly_placed
+from runback.games.decisions import (
+    Mismatch,
+    leave_playthroughs,
+    refresh_before_decision,
+    wrongly_placed,
+)
 from runback.games.models import (
     CompanionLink,
     DismissedSuggestion,
@@ -55,10 +59,12 @@ class Restored:
 
     # When the oldest undone event happened.
     decided_at: datetime
+    # Places that did not fit before the undo either, for example after a folder was renamed.
+    known: Collection[Mismatch]
     # Contents that went to another recording.
     contents: set[UUID] = field(default_factory=set)
-    # Recordings whose place in a playthrough was put back.
-    placed: set[UUID] = field(default_factory=set)
+    # Recordings whose place was put back, with the playthrough they were in before the undo.
+    placed: dict[UUID, UUID | None] = field(default_factory=dict)
     # Playthroughs that got another game, or are in use or out of use again.
     playthroughs: set[UUID] = field(default_factory=set)
 
@@ -104,8 +110,8 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
     restored: Restored | None = db.info.get(RESTORED)
 
     if restored is None:
-        refresh_before_decision(db)
-        restored = db.info[RESTORED] = Restored(event.occurred_at)
+        known = refresh_before_decision(db)
+        restored = db.info[RESTORED] = Restored(event.occurred_at, known)
 
     restored.decided_at = min(restored.decided_at, event.occurred_at)
 
@@ -120,12 +126,13 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
             elif not value and row is not None:
                 db.delete(row)
         elif row is not None:
+            if isinstance(row, Recording) and field_name == OWN_PLACE:
+                restored.placed.setdefault(row.id, row.playthrough_id)
+
             write_field(row, field_name, _from_json(row, field_name, value))
 
             if isinstance(row, Rendition):
                 restored.contents.add(row.content_id)
-            elif isinstance(row, Recording) and field_name == OWN_PLACE:
-                restored.placed.add(row.id)
             elif isinstance(row, Playthrough) and field_name in ("game_id", ACTIVE):
                 restored.playthroughs.add(row.id)
 
@@ -144,14 +151,21 @@ def _finish_before_commit(db: Session) -> None:
         return
 
     result = refresh_library(db)
-    changes = ChangeSet(db)
-    misplaced = wrongly_placed(db, result.recordings.keys() | restored.placed, restored.playthroughs)
+    # Another number within the same playthrough is no reason to look at the game again.
+    moved = {
+        recording_id
+        for recording_id, earlier_id in restored.placed.items()
+        if db.get_one(Recording, recording_id).playthrough_id != earlier_id
+    }
+    misplaced = wrongly_placed(
+        db, result.recordings.keys() | moved, restored.playthroughs, known=restored.known
+    )
     newer = _placed_since(db, misplaced, restored.decided_at)
     # A place from before the undone decision is one that decision left alone, for example after a folder
     # was renamed. Taking the decision back is no reason to lose it.
-    left = leave_playthroughs([item for item in misplaced if item.id in restored.placed | newer], changes)
+    left = leave_playthroughs(db, [item for item in misplaced if item.id in moved | newer])
 
-    if left:
+    if left.recording_ids:
         # The undone change is older than their grouping, so the owner has to be able to see this.
         refresh_library(db)
         save_event(
@@ -161,8 +175,9 @@ def _finish_before_commit(db: Session) -> None:
             target_type="library",
             target_id=None,
             target_label=None,
-            summary=f"{len(left)} recordings left a playthrough that they no longer belong to after an undo.",
-            changes=changes,
+            summary=f"{len(left.recording_ids)} recordings left a playthrough"
+            " that they no longer belong to after an undo.",
+            parts=left.parts,
         )
 
     unchecked = select(Rendition.content_id).where(
