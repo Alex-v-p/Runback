@@ -106,10 +106,10 @@ describe('Frame', () => {
     expect(element.querySelector('app-side-menu')).toBeNull();
   });
 
-  it('moves the focus to the title of the next page, not on the first one', async () => {
+  it('moves the focus to the title of the first page and of the next one', async () => {
     const { go } = await open('/');
 
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement?.tagName).toBe('H1');
 
     await go('/games');
 
