@@ -6,15 +6,23 @@ import { Router, provideRouter } from '@angular/router';
 
 import { routes } from '../app.routes';
 import { apiInterceptors } from '../core/api/interceptors';
+import { formatClock } from '../core/format/dates';
+import { Shortcuts } from '../core/keyboard/shortcuts';
 import { WindowSize } from '../core/navigation/window-size';
+import { ServerStatus } from '../core/server/server-status';
+import { takeAskedPage } from '../core/session/require-session';
 import { SessionState } from '../core/session/session-state';
 import { Shell } from './shell';
 
 describe('Frame', () => {
-  async function open(url: string, { phone = false, wide = true } = {}) {
+  async function open(url: string, { phone = false, wide = true, session = true } = {}) {
     TestBed.configureTestingModule({
       providers: [
-        provideRouter(routes),
+        // A page whose code can't be fetched.
+        provideRouter([
+          { path: 'broken', loadComponent: () => Promise.reject(new Error('gone')) },
+          ...routes,
+        ]),
         provideHttpClient(withInterceptors(apiInterceptors)),
         provideHttpClientTesting(),
         {
@@ -24,7 +32,9 @@ describe('Frame', () => {
       ],
     });
 
-    TestBed.inject(SessionState).markSignedIn();
+    if (session) {
+      TestBed.inject(SessionState).markSignedIn();
+    }
 
     const fixture = TestBed.createComponent(Shell);
     const element = fixture.nativeElement as HTMLElement;
@@ -36,7 +46,19 @@ describe('Frame', () => {
       await fixture.whenStable();
     };
     const go = async (to: string) => {
-      await TestBed.inject(Router).navigateByUrl(to);
+      const navigation = TestBed.inject(Router).navigateByUrl(to);
+
+      // Without a session the guard asks; here Runback doesn't answer.
+      if (!session) {
+        // Not `settle`: the app isn't stable while the guard waits.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        TestBed.inject(HttpTestingController)
+          .match('/api/app-info')
+          .filter((request) => !request.cancelled)
+          .forEach((request) => request.flush('', { status: 502, statusText: 'Bad Gateway' }));
+      }
+
+      await navigation;
       await settle();
     };
 
@@ -93,6 +115,30 @@ describe('Frame', () => {
     }
   });
 
+  it('says how old the content is, not when Runback last answered', async () => {
+    const loadedAt = new Date('2026-12-23T15:00:00');
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(loadedAt);
+
+    const { element, settle } = await open('/games');
+    const server = TestBed.inject(HttpTestingController);
+    const serverStatus = TestBed.inject(ServerStatus);
+
+    server.expectOne('/api/sources').flush({ items: [] });
+    vi.setSystemTime(new Date('2026-12-23T15:42:00'));
+    server.expectOne('/api/health').flush({ status: 'ok' });
+    serverStatus.check();
+    server.expectOne('/api/health').error(new ProgressEvent('error'));
+    await settle();
+
+    expect(element.querySelector('app-server-trouble')?.textContent).toContain(
+      formatClock(loadedAt),
+    );
+
+    vi.useRealTimers();
+  });
+
   it('has tabs and a named menu button on the phone', async () => {
     const { element, settle } = await open('/', { phone: true });
 
@@ -115,6 +161,77 @@ describe('Frame', () => {
 
     expect(document.activeElement?.textContent?.trim()).toBe('Games');
     expect(TestBed.inject(Location).path()).toBe('/games');
+  });
+
+  it('goes to Sign in when a visit that never had a session turns out to have none', async () => {
+    const { settle } = await open('/saved', { session: false });
+
+    expect(TestBed.inject(Location).path()).toBe('/saved');
+
+    TestBed.inject(SessionState).markSignedOut();
+    await settle();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/sign-in');
+    expect(takeAskedPage(document)).toBe('/saved');
+  });
+
+  it('stays on the page when a session that was there ends', async () => {
+    const { settle } = await open('/saved');
+
+    TestBed.inject(SessionState).markSignedOut();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/saved');
+  });
+
+  it.each([
+    { url: '/sign-in', signedIn: true },
+    { url: '/games', signedIn: false },
+  ])('has no keys at $url, signed in: $signedIn', async ({ url, signedIn }) => {
+    const { settle } = await open(url);
+
+    if (!signedIn) {
+      TestBed.inject(SessionState).markSignedOut();
+      await settle();
+    }
+
+    for (const init of [{ key: 'k', ctrlKey: true }, { key: '?' }]) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { ...init, cancelable: true }));
+      await settle();
+    }
+
+    expect(TestBed.inject(Location).path()).toBe(url);
+    expect(TestBed.inject(Shortcuts).listOpen()).toBe(false);
+  });
+
+  it('shows the page again when the owner chooses it after another one failed', async () => {
+    const { element, go, settle } = await open('/');
+    const router = TestBed.inject(Router);
+
+    await router.navigateByUrl('/broken').catch(() => undefined);
+    await settle();
+
+    expect(element.querySelector<HTMLElement>('main > div')!.hidden).toBe(true);
+
+    await go('/');
+
+    expect(element.querySelector<HTMLElement>('main > div')!.hidden).toBe(false);
+  });
+
+  it('asks for the mode of the library again after signing in', async () => {
+    const { settle } = await open('/sign-in');
+    const server = TestBed.inject(HttpTestingController);
+
+    server
+      .match('/api/app-info')
+      .forEach((request) => request.flush({}, { status: 401, statusText: 'x' }));
+    await settle();
+
+    TestBed.inject(SessionState).markSignedIn();
+    await settle();
+
+    server.expectOne('/api/app-info');
   });
 
   it('puts the cursor in the search box with "/"', async () => {

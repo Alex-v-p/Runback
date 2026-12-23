@@ -12,8 +12,15 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, NavigationError, Router, RouterOutlet } from '@angular/router';
+import {
+  NavigationEnd,
+  NavigationError,
+  NavigationSkipped,
+  Router,
+  RouterOutlet,
+} from '@angular/router';
 
+import { addresses } from '../core/addresses/addresses';
 import { AppInfo } from '../core/app-info/app-info';
 import { ERROR_TEXT } from '../core/format/errors';
 import { Shortcuts } from '../core/keyboard/shortcuts';
@@ -24,6 +31,7 @@ import { Selecting } from '../core/navigation/selecting';
 import { WayBack } from '../core/navigation/way-back';
 import { WindowSize } from '../core/navigation/window-size';
 import { ServerStatus } from '../core/server/server-status';
+import { keepAskedPage } from '../core/session/require-session';
 import { SessionState } from '../core/session/session-state';
 import { SIGN_IN_AGAIN } from '../core/session/sign-in-again';
 import { Overlays } from '../shared/layers/overlays';
@@ -119,6 +127,9 @@ export class Shell {
       : null,
   );
 
+  /** Keys that open pages of the library: only on a framed page, with a session. */
+  private readonly keysLive = computed(() => this.framed() && !this.session.signedOut());
+
   constructor() {
     const router = inject(Router);
     const shortcuts = inject(Shortcuts);
@@ -127,13 +138,31 @@ export class Shell {
 
     this.appInfo.load();
 
-    destroyRef.onDestroy(shortcuts.on('/', () => quickOpen.toSearchBox()));
-    destroyRef.onDestroy(shortcuts.on('ctrl+k', () => quickOpen.open()));
+    effect((onCleanup) => {
+      if (!this.keysLive()) {
+        return;
+      }
+
+      const stops = [
+        shortcuts.on('/', () => quickOpen.toSearchBox()),
+        shortcuts.on('ctrl+k', () => quickOpen.open()),
+      ];
+
+      onCleanup(() => stops.forEach((stop) => stop()));
+    });
+
+    // "?" is bound by the shortcuts themselves, so its list is closed again.
+    effect(() => {
+      if (shortcuts.listOpen() && !this.keysLive()) {
+        untracked(() => shortcuts.closeList());
+      }
+    });
 
     router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof NavigationError) {
         this.failedPage.set(event.url);
-      } else if (event instanceof NavigationEnd) {
+      } else if (event instanceof NavigationEnd || event instanceof NavigationSkipped) {
+        // Skipped: the owner chose the page that is still on screen.
         this.failedPage.set(null);
       }
     });
@@ -156,11 +185,34 @@ export class Shell {
     effect(() => {
       const signedOut = this.session.signedOut();
 
+      // The mode of the library needs a session.
       if (wasSignedOut && !signedOut) {
-        untracked(() => this.menuFacts.reload());
+        untracked(() => this.appInfo.load());
       }
 
       wasSignedOut = signedOut;
+    });
+
+    // Without any session on this visit there is nothing to sign in "again" over: the page was
+    // opened while Runback was away, and goes to Sign in like any other.
+    effect(() => {
+      // Looked at again on every page, also when a navigation was under way the first time.
+      this.wayBack.arrival();
+
+      const neverSignedIn =
+        this.session.signedOut() && !this.session.hadSession() && !this.session.endedByOwner();
+
+      if (!this.framed() || !neverSignedIn) {
+        return;
+      }
+
+      untracked(() => {
+        // A navigation that is under way asks for the session itself.
+        if (!router.currentNavigation()) {
+          keepAskedPage(this.document, router.url);
+          void router.navigate(addresses.signIn().commands);
+        }
+      });
     });
 
     let stopFocusing = () => {};

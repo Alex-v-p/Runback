@@ -7,10 +7,15 @@ export class SessionState {
 
   private readonly hadSessionState = signal(false);
 
+  private readonly endedByOwnerState = signal(false);
+
   readonly signedOut = this.signedOutState.asReadonly();
 
   /** A page was opened with a session: when it ends, the owner signs in again over that page. */
   readonly hadSession = this.hadSessionState.asReadonly();
+
+  /** Signed out by hand: that goes to Sign in by itself and keeps no page to return to. */
+  readonly endedByOwner = this.endedByOwnerState.asReadonly();
 
   markSignedOut(): void {
     this.signedOutState.set(true);
@@ -19,11 +24,13 @@ export class SessionState {
   markSignedIn(): void {
     this.signedOutState.set(false);
     this.hadSessionState.set(true);
+    this.endedByOwnerState.set(false);
   }
 
   /** The owner signed out: the next page goes to Sign in. */
   end(): void {
     this.signedOutState.set(true);
     this.hadSessionState.set(false);
+    this.endedByOwnerState.set(true);
   }
 }

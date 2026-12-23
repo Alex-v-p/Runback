@@ -4,6 +4,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
+import { ApiClient } from '../api/api-client';
 import { apiInterceptors } from '../api/interceptors';
 import { requireSession, takeAskedPage } from './require-session';
 import { SessionState } from './session-state';
@@ -51,6 +52,19 @@ describe('requireSession', () => {
 
   it('opens the page when there is no answer', async () => {
     expect(await open('/saved', 502)).toBe('/saved');
+  });
+
+  it('knows of the session from any answer of app-info', async () => {
+    const session = TestBed.inject(SessionState);
+
+    await open('/saved', 502);
+
+    expect(session.hadSession()).toBe(false);
+
+    TestBed.inject(ApiClient).get('/app-info').subscribe();
+    server.expectOne('/api/app-info').flush({ mode: 'real' });
+
+    expect(session.hadSession()).toBe(true);
   });
 
   it('stays on the page when the session ends later', async () => {

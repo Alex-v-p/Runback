@@ -1,10 +1,10 @@
 import { DOCUMENT } from '@angular/common';
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { catchError, throwError } from 'rxjs';
+import { catchError, tap, throwError } from 'rxjs';
 
 import { SessionState } from '../session/session-state';
-import { CSRF, isApiRequest } from './api-config';
+import { API_BASE_PATH, CSRF, isApiRequest } from './api-config';
 import { toApiError } from './api-error';
 import { changeInterceptor } from './change-interceptor';
 
@@ -28,11 +28,19 @@ export const csrfInterceptor: HttpInterceptorFn = (request, next) => {
   return next(request.clone({ setHeaders: { [CSRF.headerName]: token } }));
 };
 
-/** Turns failures into `ApiError` and records that the session has ended on a 401. */
+// Answers only with a session, so an answer of it means that there is one.
+const SESSION_PROOF = `${API_BASE_PATH}/app-info`;
+
+/** Turns failures into `ApiError` and records whether there is a session. */
 export const apiErrorInterceptor: HttpInterceptorFn = (request, next) => {
   const session = inject(SessionState);
 
   return next(request).pipe(
+    tap((event) => {
+      if (event instanceof HttpResponse && request.url === SESSION_PROOF) {
+        session.markSignedIn();
+      }
+    }),
     catchError((error: unknown) => {
       if (!(error instanceof HttpErrorResponse)) {
         return throwError(() => error);

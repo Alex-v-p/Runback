@@ -1,6 +1,7 @@
+import { Location } from '@angular/common';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { Router, provideRouter, withRouterConfig } from '@angular/router';
 
 import { routes } from './app.routes';
 import { Address, addresses } from './core/addresses/addresses';
@@ -70,5 +71,44 @@ describe('routes', () => {
 
       expect(matched, router.serializeUrl(url)).not.toBe('**');
     }
+  });
+
+  // What app.config.ts has to set: the default writes the present address over the page before.
+  it('keeps the history when a step back is refused', async () => {
+    let mayLeave = true;
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(
+          [
+            { path: 'games', component: Stub },
+            { path: 'saved', component: Stub },
+            { path: 'check-up', component: Stub, canDeactivate: [() => mayLeave] },
+          ],
+          withRouterConfig({ canceledNavigationResolution: 'computed' }),
+        ),
+      ],
+    });
+
+    const router = TestBed.inject(Router);
+    const location = TestBed.inject(Location);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    router.initialNavigation();
+    await router.navigateByUrl('/games');
+    await router.navigateByUrl('/saved');
+    await router.navigateByUrl('/check-up');
+
+    mayLeave = false;
+    location.back();
+    await settle();
+
+    expect(location.path()).toBe('/check-up');
+
+    mayLeave = true;
+    location.back();
+    await settle();
+
+    expect(location.path()).toBe('/saved');
   });
 });
