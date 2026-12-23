@@ -267,7 +267,7 @@ class _Reconciliation:
         known = [
             entry
             for entry in self._present_by_dataset[dataset_id]
-            if self._fingerprint_of(entry) is not None and self._was_covered(view, entry)
+            if self._fingerprint_of(entry) is not None and view.covers(entry.relative_path)
         ]
         lost = [
             entry
@@ -280,20 +280,6 @@ class _Reconciliation:
             return None
 
         return Question("most_files_gone", frozenset(entry.id for entry in lost), len(known))
-
-    @staticmethod
-    def _was_covered(view: DatasetView, entry: Entry) -> bool:
-        """Whether the folder of the entry could be listed, so that its absence means something."""
-        folder = entry.relative_path
-
-        while folder != view.path and folder:
-            folder = folder.rpartition("/")[0]
-            item = view.items.get(folder)
-
-            if item is not None and item.access != "ok":
-                return False
-
-        return True
 
     # ---------------------------------------------------------------- a complete scan
 
@@ -441,6 +427,10 @@ class _Reconciliation:
             key = (source_id, item.path)
             folder = self._present.get(key)
 
+            if folder is not None and folder.kind != "directory":
+                # Only in an incomplete scan: otherwise the file has given up its path.
+                continue
+
             if folder is None:
                 folder = renamed.get(key)
                 joined = self._entry_first_seen_here(key, "directory") if folder is not None else None
@@ -519,12 +509,17 @@ class _Reconciliation:
             self._join(unfinished, entry)
 
         if entry is None:
-            entry = self._entry_to_revive(key, item)
+            entry = self._entry_to_revive(key, item, is_complete=may_replace)
             is_new = entry is None
             entry = self._settle(entry, dataset_id, item)
+            # A complete scan showed that the earlier file is gone. Its entry has the size and time of
+            # this one now, so it must not keep the earlier bytes: the next scan would believe them.
+            may_replace = True
 
             if is_new:
                 self._results[dataset_id].added += 1
+            elif item.access != "ok":
+                self._forget_bytes(entry)
 
         known = self._fingerprint_of(entry)
 
@@ -577,9 +572,7 @@ class _Reconciliation:
         assert item.facts is not None
         self._results[entry.dataset_id].growing += 1
 
-        if entry.content_id is not None:
-            forget_content(self._db, entry, self._now)
-            self._fingerprints.pop(entry.id, None)
+        self._forget_bytes(entry)
 
         is_unchanged = (
             entry.size_bytes == item.facts.size_bytes
@@ -592,7 +585,12 @@ class _Reconciliation:
         entry.stability = "growing"
         entry.file_identity = {**(entry.file_identity or {}), "since": since or self._now.isoformat()}
 
-    def _entry_to_revive(self, key: PathKey, item: ObservedItem) -> Entry | None:
+    def _forget_bytes(self, entry: Entry) -> None:
+        if entry.content_id is not None:
+            forget_content(self._db, entry, self._now)
+            self._fingerprints.pop(entry.id, None)
+
+    def _entry_to_revive(self, key: PathKey, item: ObservedItem, *, is_complete: bool) -> Entry | None:
         """The missing entry that this file brings back, if there is one."""
         here = [entry for entry in self._missing[key] if self._can_revive(entry, "file")]
         fingerprint = item.fingerprint
@@ -606,7 +604,15 @@ class _Reconciliation:
         if same_bytes:
             return same_bytes[-1]
 
-        return self._missing_elsewhere(fingerprint) or (here[-1] if here else None)
+        if (elsewhere := self._missing_elsewhere(fingerprint)) is not None:
+            return elsewhere
+
+        if not is_complete and self._holders.get(fingerprint):
+            # Perhaps a known file that moved here. Only a complete scan can tell, and it can still join
+            # the two when this file has an entry of its own.
+            return None
+
+        return here[-1] if here else None
 
     def _missing_elsewhere(self, fingerprint: Fingerprint) -> Entry | None:
         """The only file with these bytes, when it was gone and now turns up in another place."""
@@ -680,15 +686,19 @@ class _Reconciliation:
                         {"path": {"before": before[0], "after": entry.relative_path}},
                     )
                 )
-            elif entry.kind == "file":
+            elif entry.kind == "file" and item.fingerprint in (None, self._fingerprint_of(entry)):
+                # Other bytes are reported as a replaced file.
+                is_same_file = item.fingerprint is not None
                 self._changes.append(
                     FileChange(
                         "file.returned",
                         entry.id,
                         dataset_id,
                         entry.name,
-                        f"{entry.name} is back",
-                        {"path": entry.relative_path},
+                        f"{entry.name} is back"
+                        if is_same_file
+                        else f"There is a file at the place of {entry.name} again, not read yet",
+                        {"path": entry.relative_path, "is_same_file": is_same_file},
                     )
                 )
 

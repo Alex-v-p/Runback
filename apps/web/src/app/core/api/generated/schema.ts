@@ -905,6 +905,8 @@ export interface components {
        * Format: uuid
        */
       scan_run_id: string;
+      /** Unread */
+      unread: string[];
     };
     /** ScanRunOut */
     ScanRunOut: {

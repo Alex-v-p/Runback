@@ -89,7 +89,7 @@ class LocalFileSource:
                         facts = _facts(child.stat(follow_symlinks=False))
                     except OSError as error:
                         # One unreadable file must not hide its neighbours.
-                        errors.append(ListingError(child_path, _error_code(error)))
+                        errors.append(ListingError(child_path, _error_code(error), _listed_kind(child)))
                         continue
 
                     entries.append(ListedEntry(child.name, child_path, facts))
@@ -163,6 +163,20 @@ def _facts(status: os.stat_result) -> FileFacts:
         device=status.st_dev,
         inode=status.st_ino,
     )
+
+
+def _listed_kind(child: os.DirEntry[str]) -> FileKind | None:
+    """The kind as the folder lists it, which most file systems tell without looking at the child."""
+    try:
+        if child.is_symlink():
+            return "link"
+
+        if child.is_dir(follow_symlinks=False):
+            return "directory"
+
+        return "file" if child.is_file(follow_symlinks=False) else None
+    except OSError:
+        return None
 
 
 def _kind(mode: int) -> FileKind:

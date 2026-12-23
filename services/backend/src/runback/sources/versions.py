@@ -42,7 +42,8 @@ class ChangedFile:
 
 
 def versions_of(db: Session, entry_id: UUID) -> list[FileVersion]:
-    """Newest first."""
+    """Newest first. Bytes that came back are listed once, at the last time they were there."""
+    current_id = db.scalar(select(Entry.content_id).where(Entry.id == entry_id))
     rows = db.execute(
         select(EntryContent, Content)
         .join(Content, Content.id == EntryContent.content_id)
@@ -50,10 +51,20 @@ def versions_of(db: Session, entry_id: UUID) -> list[FileVersion]:
         .order_by(EntryContent.valid_from.desc(), EntryContent.id.desc())
     ).all()
 
-    return [
-        FileVersion(content, interval.valid_from, interval.valid_to, owner_data.on_content(db, content.id))
-        for interval, content in rows
-    ]
+    versions: dict[UUID, FileVersion] = {}
+
+    for interval, content in rows:
+        if content.id in versions:
+            continue
+
+        data = (
+            owner_data.on_content(db, content.id)
+            if content.id == current_id
+            else owner_data.left_on(db, content.id, current_id)
+        )
+        versions[content.id] = FileVersion(content, interval.valid_from, interval.valid_to, data)
+
+    return list(versions.values())
 
 
 def changed_files(db: Session) -> list[ChangedFile]:
@@ -65,6 +76,8 @@ def changed_files(db: Session) -> list[ChangedFile]:
         .where(
             Entry.presence == "present",
             Entry.hidden_at.is_(None),
+            # While a file is still being written or cannot be read, nobody knows whether it changed.
+            Entry.content_id.is_not(None),
             Source.removed_at.is_(None),
             Entry.id.in_(
                 select(earlier.entry_id)
@@ -77,11 +90,16 @@ def changed_files(db: Session) -> list[ChangedFile]:
     ).all()
     files = [ChangedFile(entry, versions_of(db, entry.id)) for entry in entries]
 
-    return [file for file in files if any(_is_left_behind(version) for version in file.versions)]
+    return [file for file in files if any(_is_left_behind(db, version) for version in file.versions)]
 
 
-def _is_left_behind(version: FileVersion) -> bool:
-    return version.seen_until is not None and bool(version.owner_data)
+def _is_left_behind(db: Session, version: FileVersion) -> bool:
+    """Not when a file still holds that version: this one, after it was put back, or a copy."""
+    return (
+        version.seen_until is not None
+        and bool(version.owner_data)
+        and not owner_data.is_held_by_a_file(db, [version.content.id])
+    )
 
 
 def carry_over(
@@ -99,13 +117,7 @@ def carry_over(
     if entry.content_id is None or entry.stability != "stable":
         raise Conflict("The new file is not finished yet. Try again later.", code="file_not_ready")
 
-    copy = db.scalar(
-        select(func.count())
-        .select_from(Entry)
-        .where(Entry.content_id == from_content_id, Entry.presence == "present")
-    )
-
-    if copy:
+    if owner_data.is_held_by_a_file(db, [from_content_id]):
         raise Conflict(
             "Another file still holds the earlier version, so your marks stay with that one.",
             code="earlier_version_in_use",
@@ -114,7 +126,17 @@ def carry_over(
     if _has_recording(db, from_content_id) and not _has_recording(db, entry.content_id):
         raise Conflict("Runback is still looking at the new file. Try again later.", code="file_not_ready")
 
-    moved = owner_data.move_between_contents(db, from_content_id, entry.content_id)
+    # Taking those of a recording that another file still shows would take them from that file.
+    is_shared = owner_data.is_shown_by_a_file(db, from_content_id)
+    stayed = owner_data.count_on_other_recording(db, from_content_id, entry.content_id) if is_shared else 0
+    moved = owner_data.move_between_contents(
+        db, from_content_id, entry.content_id, with_recording=not is_shared
+    )
+    summary = f"Moved your marks and notes to the new version of {entry.name}"
+
+    if stayed:
+        summary += ". Notes and corrections for the whole recording stayed with the other files that show it"
+
     record(
         db,
         actor=OWNER,
@@ -122,8 +144,8 @@ def carry_over(
         target_type="entry",
         target_id=entry.id,
         target_label=entry.name,
-        summary=f"Moved your marks and notes to the new version of {entry.name}",
-        changes=moved,
+        summary=summary,
+        changes={**moved, "stayed_on_recording": stayed},
         source="sources",
     )
     announce(db, db.get_one(Content, entry.content_id), entry)
@@ -159,7 +181,12 @@ def undo_carry_over(
     if entry.content_id is None or str(entry.content_id) != changes["new_content_id"]:
         raise Conflict("This file changed again since, so this cannot be undone.", code="cannot_undo")
 
-    owner_data.undo_move_between_contents(db, changes)
+    kept = owner_data.undo_move_between_contents(db, changes)
+    summary = f"Moved your marks and notes back to the earlier version of {entry.name}"
+
+    if kept:
+        summary += f". What you changed since stayed with the new version: {', '.join(kept)}"
+
     record(
         db,
         actor=OWNER,
@@ -167,7 +194,8 @@ def undo_carry_over(
         target_type="entry",
         target_id=entry.id,
         target_label=entry.name,
-        summary=f"Moved your marks and notes back to the earlier version of {entry.name}",
+        summary=summary,
+        changes={"kept_on_new_version": kept},
         source="sources",
         corrects_event_id=event.id,
     )

@@ -12,7 +12,7 @@ from runback.moments.models import Moment
 from runback.sources import matches
 from runback.sources.comparison import request_comparison
 from runback.sources.models import Entry
-from tests.sources.conftest import LOOKOUT, MOBILE, RUN_A, SESSION_2, SESSION_10, Library
+from tests.sources.conftest import LOOKOUT, MOBILE, RECORDINGS, RUN_A, SESSION_2, SESSION_10, Library
 
 YEAR = "Recordings/2024"
 RENAMED_YEAR = "Recordings/2024 old"
@@ -62,6 +62,11 @@ def test_a_renamed_year_can_be_joined_as_one_folder(either_library: Library):
     assert library.snapshot() == before
     assert (library.count(), library.count("directory")) == (11, folders)
     assert library.matches("possible_move") == []
+
+    # The old year has nothing left, so it no longer keeps the share from being scanned completely.
+    library.scan()
+    scanned_at = library.source(RECORDINGS).last_complete_scan_at
+    assert scanned_at == library.last_complete_scan(RECORDINGS)
 
 
 def test_joining_a_folder_can_be_undone(library: Library):
@@ -117,6 +122,29 @@ def test_accepting_a_move_brings_back_everything_the_owner_made(big_library: Lib
     assert (bookmark.entry_id, moment.content_id) == (found.id, found.content_id)
     assert moment.recording_id == found_recording.id
     assert library.db.get_one(Recording, found_recording.id).merged_into_id is None
+
+
+def test_undoing_a_move_keeps_a_title_the_owner_changed_since(big_library: Library):
+    library = big_library
+    recording = add_recording(library, library.content_of(SESSION_2).id)
+    new_path = f"{RUN_A}/Session 3.mp4"
+    library.move(SESSION_2, new_path)
+    library.set_age(new_path, 7200)
+    library.scan()
+    found_recording = add_recording(library, library.content_of(new_path).id)
+    found_recording.title = "The cave"
+    library.db.flush()
+    [match] = library.matches("possible_move")
+    matches.decide(library.db, [match.id], "accepted", ignore)
+    library.db.expire_all()
+    assert recording.title == "The cave"
+    recording.title = "The deep cave"
+    library.db.flush()
+
+    matches.undo_decision(library.db, [match.id], ignore)
+    library.db.expire_all()
+
+    assert (recording.title, found_recording.title) == ("The deep cave", "The cave")
 
 
 def test_a_rejected_move_is_not_suggested_again(library: Library):

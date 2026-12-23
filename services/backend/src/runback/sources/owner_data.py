@@ -7,9 +7,9 @@ as a whole. It is the only place in `sources` that does so.
 Every move returns the ids it touched, so that undoing it takes back exactly those rows.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -18,16 +18,20 @@ from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
 from runback.core.db import Base, Json
 from runback.documents.models import DocumentInfo
-from runback.games.models import CompanionLink, GameRule, Recording, Rendition
+from runback.games.models import CompanionLink, GameRule, Playthrough, Recording, Rendition
 from runback.library.models import Bookmark, Note, OpenedItem, PlaybackPosition
 from runback.media.models import MediaProbe
 from runback.moments.models import Moment
+from runback.sources.models import Entry
 
 # What the owner can set on a recording, in groups that belong together: the column that says who set
 # it, and the values it is about.
 TITLE_FIELDS = ("title",)
 DATE_FIELDS = ("recorded_local", "recorded_precision", "recorded_origin")
 PLAYTHROUGH_FIELDS = ("playthrough_id", "playthrough_origin", "position")
+FIELDS_BY_NAME = {"title": TITLE_FIELDS, "date": DATE_FIELDS, "playthrough": PLAYTHROUGH_FIELDS}
+
+POSITION_FIELDS = ("position_ms", "duration_ms", "finished", "dismissed_at", "updated_at")
 
 
 @dataclass(frozen=True)
@@ -47,11 +51,11 @@ class OwnerData:
 
 
 def on_content(db: Session, content_id: UUID) -> OwnerData:
+    """Everything, for the version that is there now."""
     recording = _recording_of(db, content_id)
 
     return OwnerData(
-        bookmarks=_count(db, Moment, _owner_moments(content_id))
-        + _count(db, Bookmark, _page_bookmarks(content_id)),
+        bookmarks=_count_marks(db, content_id),
         notes=_count(db, Note, _notes(content_id, recording)),
         has_position=db.get(PlaybackPosition, content_id) is not None,
         corrections=0
@@ -60,12 +64,75 @@ def on_content(db: Session, content_id: UUID) -> OwnerData:
     )
 
 
+def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> OwnerData:
+    """What an earlier version has and the current one misses.
+
+    Work on the whole recording is not left behind while another file still shows that recording, and
+    neither is a value that the owner also set for the current version.
+    """
+    recording = _recording_of(db, content_id)
+    current = None if current_content_id is None else _recording_of(db, current_content_id)
+    set_again = [] if current is None else _owner_groups(current)
+    has_newer_position = (
+        current_content_id is not None and db.get(PlaybackPosition, current_content_id) is not None
+    )
+
+    if is_shown_by_a_file(db, content_id):
+        recording = None
+
+    groups = [] if recording is None else _owner_groups(recording)
+    missed_groups = [group for group in groups if group not in set_again]
+
+    return OwnerData(
+        bookmarks=_count_marks(db, content_id),
+        notes=_count(db, Note, _notes(content_id, recording)),
+        has_position=db.get(PlaybackPosition, content_id) is not None and not has_newer_position,
+        corrections=len(missed_groups)
+        + (0 if recording is None else _count(db, GameRule, _rules_of(recording.id))),
+    )
+
+
+def is_held_by_a_file(db: Session, content_ids: Iterable[UUID]) -> bool:
+    """Whether a file that is there holds one of these contents."""
+    is_held = exists().where(
+        Entry.content_id.in_(list(content_ids)), Entry.presence == "present", Entry.joined_into_id.is_(None)
+    )
+
+    return db.scalar(select(is_held)) is True
+
+
+def is_shown_by_a_file(db: Session, content_id: UUID) -> bool:
+    """Whether a file that is there holds the recording of this content, in this or another version."""
+    recording = _recording_of(db, content_id)
+
+    if recording is None:
+        return False
+
+    # Copies may still point at a recording that was merged into this one.
+    recording_ids = {recording.id}
+    merged = {recording.id}
+
+    while merged:
+        merged = set(db.scalars(select(Recording.id).where(Recording.merged_into_id.in_(merged))))
+        merged -= recording_ids
+        recording_ids |= merged
+
+    contents = db.scalars(select(Rendition.content_id).where(Rendition.recording_id.in_(recording_ids)))
+
+    return is_held_by_a_file(db, contents)
+
+
 # ---------------------------------------------------------------- moving between two contents
 
 
-def move_between_contents(db: Session, old_content_id: UUID, new_content_id: UUID) -> Json:
+def move_between_contents(
+    db: Session, old_content_id: UUID, new_content_id: UUID, *, with_recording: bool
+) -> Json:
     """Moves the owner's work to other bytes. What does not fit there stays where it is: a mark after
     the end of the new video, or a second bookmark on the same page.
+
+    Without `with_recording`, the notes and corrections of the whole recording stay on it, because
+    another file still shows it.
     """
     old_recording = _recording_of(db, old_content_id)
     new_recording = _recording_of(db, new_content_id)
@@ -78,22 +145,20 @@ def move_between_contents(db: Session, old_content_id: UUID, new_content_id: UUI
             and_(_owner_moments(old_content_id), _fits_in_video(db, new_content_id)),
             {"content_id": new_content_id, "recording_id": new_recording.id},
         )
-        moved["rules"] = _repoint(
-            db, GameRule, _rules_of(old_recording.id), {"recording_id": new_recording.id}
-        )
-        moved["recording_before"] = _copy_owner_fields(old_recording, new_recording)
-        moved["notes_on_recording"] = _repoint(
-            db,
-            Note,
-            and_(Note.recording_id == old_recording.id, Note.content_id.is_(None)),
-            {"recording_id": new_recording.id},
-        )
         moved["notes_on_both"] = _repoint(
             db,
             Note,
             and_(Note.recording_id == old_recording.id, Note.content_id == old_content_id),
             {"recording_id": new_recording.id, "content_id": new_content_id},
         )
+
+        if with_recording and old_recording.id != new_recording.id:
+            to_new_recording = {"recording_id": new_recording.id}
+            moved["rules"] = _repoint(db, GameRule, _rules_of(old_recording.id), to_new_recording)
+            moved["notes_on_recording"] = _repoint(
+                db, Note, _notes_on_recording(old_recording.id), to_new_recording
+            )
+            moved["fields"] = _move_owner_fields(old_recording, new_recording)
 
     moved["notes"] = _repoint(db, Note, Note.content_id == old_content_id, {"content_id": new_content_id})
     moved["pages"] = _repoint(
@@ -118,29 +183,50 @@ def move_between_contents(db: Session, old_content_id: UUID, new_content_id: UUI
     }
 
 
-def undo_move_between_contents(db: Session, record: Mapping[str, Any]) -> None:
+def count_on_other_recording(db: Session, content_id: UUID, new_content_id: UUID) -> int:
+    """The notes and corrections for the whole recording of this content, unless both show the same one."""
+    recording = _recording_of(db, content_id)
+
+    if recording is None or recording is _recording_of(db, new_content_id):
+        return 0
+
+    return (
+        len(_owner_groups(recording))
+        + _count(db, GameRule, _rules_of(recording.id))
+        + _count(db, Note, _notes_on_recording(recording.id))
+    )
+
+
+def undo_move_between_contents(db: Session, record: Mapping[str, Any]) -> list[str]:
+    """What the owner changed on the new version since stays there. Returns the names of those values."""
     old_content_id = UUID(record["old_content_id"])
     new_content_id = UUID(record["new_content_id"])
     moved = record["moved"]
     on_old: dict[str, Any] = {"content_id": old_content_id}
+    kept: list[str] = []
 
     if record["old_recording_id"] is not None and record["new_recording_id"] is not None:
         to_old_recording = {"recording_id": UUID(record["old_recording_id"])}
         _put_back(db, Moment, moved["moments"], {**on_old, **to_old_recording})
-        _put_back(db, GameRule, moved["rules"], to_old_recording)
-        _put_back(db, Note, moved["notes_on_recording"], to_old_recording)
+        _put_back(db, GameRule, moved.get("rules", []), to_old_recording)
+        _put_back(db, Note, moved.get("notes_on_recording", []), to_old_recording)
         _put_back(db, Note, moved["notes_on_both"], {**on_old, **to_old_recording})
-        _restore_owner_fields(
-            db.get_one(Recording, UUID(record["new_recording_id"])), moved["recording_before"]
+        kept += _move_owner_fields_back(
+            db,
+            db.get_one(Recording, UUID(record["old_recording_id"])),
+            db.get_one(Recording, UUID(record["new_recording_id"])),
+            moved.get("fields", []),
         )
 
     _put_back(db, Note, moved["notes"], on_old)
     _put_back(db, Bookmark, moved["pages"], on_old)
 
-    if moved["position"] and db.get(PlaybackPosition, old_content_id) is None:
-        _move_position(db, new_content_id, old_content_id)
+    if moved["position"] is not None:
+        kept += _move_position_back(db, old_content_id, new_content_id, moved["position"])
 
     db.flush()
+
+    return kept
 
 
 def merge_recordings(db: Session, found_content_id: UUID, content_id: UUID) -> UUID | None:
@@ -229,7 +315,12 @@ def _page_bookmarks(content_id: UUID) -> ColumnElement[bool]:
 def _notes(content_id: UUID, recording: Recording | None) -> ColumnElement[bool]:
     on_file = Note.content_id == content_id
 
-    return on_file if recording is None else or_(on_file, Note.recording_id == recording.id)
+    return on_file if recording is None else or_(on_file, _notes_on_recording(recording.id))
+
+
+def _notes_on_recording(recording_id: UUID) -> ColumnElement[bool]:
+    """Without those about one of its files, which may be another file than the one that was asked about."""
+    return and_(Note.recording_id == recording_id, Note.content_id.is_(None))
 
 
 def _rules_of(recording_id: UUID) -> ColumnElement[bool]:
@@ -276,70 +367,136 @@ def _recording_of(db: Session, content_id: UUID) -> Recording | None:
 # ---------------------------------------------------------------- values the owner set
 
 
-def _owner_groups(recording: Recording) -> list[tuple[str, ...]]:
-    groups: list[tuple[str, ...]] = []
+def _owner_groups(recording: Recording) -> list[str]:
+    """The names of the groups in `FIELDS_BY_NAME` that hold a value of the owner."""
+    groups: list[str] = []
 
     # A title is never suggested: it only exists when the owner gave one.
     if recording.title is not None:
-        groups.append(TITLE_FIELDS)
+        groups.append("title")
 
     if recording.recorded_origin == "owner":
-        groups.append(DATE_FIELDS)
+        groups.append("date")
 
     if recording.playthrough_origin == "owner":
-        groups.append(PLAYTHROUGH_FIELDS)
+        groups.append("playthrough")
 
     return groups
 
 
-def _copy_owner_fields(old: Recording, new: Recording) -> Json:
-    """Copies what the owner set, except where the owner already set it for the new file as well."""
-    already_set = _owner_groups(new)
-    before: Json = {}
+def _move_owner_fields(old: Recording, new: Recording) -> list[Json]:
+    """Moves what the owner set, except where the owner already set it for the new file as well.
 
-    if old.id == new.id:
-        return before
+    Returns the values before and after for each group, so that undoing can see newer changes.
+    """
+    already_set = _owner_groups(new)
+    moved: list[Json] = []
 
     for group in _owner_groups(old):
         if group in already_set:
             continue
 
-        for name in group:
-            before[name] = _to_json(getattr(new, name))
+        fields = FIELDS_BY_NAME[group]
+        moved.append({"group": group, "before": _values(new, fields), "after": _values(old, fields)})
+
+        for name in fields:
             setattr(new, name, getattr(old, name))
+            setattr(old, name, None)
 
-    return before
+    return moved
 
 
-def _restore_owner_fields(recording: Recording, before: Mapping[str, Any]) -> None:
-    for name, value in before.items():
-        if name == "recorded_local" and value is not None:
-            value = datetime.fromisoformat(value)
-        elif name == "playthrough_id" and value is not None:
-            value = UUID(value)
+def _move_owner_fields_back(
+    db: Session, old: Recording, new: Recording, moved: Iterable[Mapping[str, Any]]
+) -> list[str]:
+    kept: list[str] = []
 
+    for change in moved:
+        group = change["group"]
+
+        if _values(new, FIELDS_BY_NAME[group]) == change["after"]:
+            _set_values(db, new, change["before"])
+        else:
+            kept.append(group)
+
+        if group not in _owner_groups(old):
+            _set_values(db, old, change["after"])
+
+    return kept
+
+
+def _set_values(db: Session, recording: Recording, saved: Mapping[str, Any]) -> None:
+    values = dict(saved)
+
+    if values.get("recorded_local") is not None:
+        values["recorded_local"] = datetime.fromisoformat(values["recorded_local"])
+
+    if values.get("playthrough_id") is not None:
+        values["playthrough_id"] = UUID(values["playthrough_id"])
+
+        if db.get(Playthrough, values["playthrough_id"]) is None:
+            # Deleted since: there is nothing to go back to.
+            values = dict.fromkeys(PLAYTHROUGH_FIELDS)
+
+    for name, value in values.items():
         setattr(recording, name, value)
+
+
+def _values(row: Base, names: Iterable[str]) -> Json:
+    return {name: _to_json(getattr(row, name)) for name in names}
 
 
 def _to_json(value: object) -> object:
     if isinstance(value, datetime):
-        return value.isoformat()
+        # A recording's own date has no time zone. The others come back in that of the connection.
+        return (value if value.tzinfo is None else value.astimezone(UTC)).isoformat()
 
     return str(value) if isinstance(value, UUID) else value
 
 
-def _move_position(db: Session, old_content_id: UUID, new_content_id: UUID) -> bool:
+def _move_position(db: Session, old_content_id: UUID, new_content_id: UUID) -> Json | None:
     position = db.get(PlaybackPosition, old_content_id)
 
     if position is None or db.get(PlaybackPosition, new_content_id) is not None:
-        return False
+        return None
 
+    saved = _values(position, POSITION_FIELDS)
     _change_key(db, position, PlaybackPosition.content_id, new_content_id)
 
-    return True
+    return saved
+
+
+def _move_position_back(
+    db: Session, old_content_id: UUID, new_content_id: UUID, saved: Mapping[str, Any]
+) -> list[str]:
+    """When the new file was watched since, it keeps its position and the old one gets its own again."""
+    current = db.get(PlaybackPosition, new_content_id)
+    was_watched_since = current is not None and _values(current, POSITION_FIELDS) != saved
+
+    if db.get(PlaybackPosition, old_content_id) is None:
+        if current is not None and not was_watched_since:
+            _change_key(db, current, PlaybackPosition.content_id, old_content_id)
+        else:
+            dismissed_at = saved["dismissed_at"]
+            db.add(
+                PlaybackPosition(
+                    content_id=old_content_id,
+                    position_ms=saved["position_ms"],
+                    duration_ms=saved["duration_ms"],
+                    finished=saved["finished"],
+                    dismissed_at=None if dismissed_at is None else datetime.fromisoformat(dismissed_at),
+                    updated_at=datetime.fromisoformat(saved["updated_at"]),
+                )
+            )
+
+    return ["playback position"] if was_watched_since else []
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def _count_marks(db: Session, content_id: UUID) -> int:
+    return _count(db, Moment, _owner_moments(content_id)) + _count(db, Bookmark, _page_bookmarks(content_id))
 
 
 def _count(db: Session, table: type[Base], condition: ColumnElement[bool]) -> int:

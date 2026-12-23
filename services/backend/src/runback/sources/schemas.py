@@ -23,6 +23,7 @@ from runback.sources.models import (
 )
 from runback.sources.overview import DatasetOverview, SourceOverview
 from runback.sources.registration import AvailableFolder
+from runback.sources.scan import unread_paths
 from runback.sources.versions import ChangedFile, FileVersion
 from runback.sources.work import WorkOfKind
 
@@ -54,6 +55,8 @@ class ScanQuestionOut(BaseModel):
     known_files: int
     examples: list[str]
     is_other_disk: bool
+    # Paths that could not be read. While there are any, the question cannot be confirmed.
+    unread: list[str]
     asked_at: datetime
 
 
@@ -157,6 +160,7 @@ def _question(run: ScanRun) -> ScanQuestionOut:
         known_files=detail["known_files"],
         examples=detail["examples"],
         is_other_disk=detail["is_other_disk"],
+        unread=unread_paths(run),
         asked_at=run.started_at,
     )
 

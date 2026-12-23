@@ -21,16 +21,14 @@ from sqlalchemy.orm import Session
 
 from runback.activity.service import APP, OWNER, Actor, record
 from runback.core import clock
-from runback.core.config import get_settings
 from runback.core.db import Json
-from runback.core.errors import Conflict, NotFound, StartupRefused
+from runback.core.errors import Conflict, NotFound
 from runback.jobs.contracts import (
     JobCancelled,
     JobContext,
     JobInterrupted,
     JobPaused,
     LeaseLost,
-    PermanentJobError,
     RetryableJobError,
 )
 from runback.jobs.models import Job
@@ -50,7 +48,7 @@ from runback.sources.models import (
     ScanState,
     Source,
 )
-from runback.sources.mounts import ensure_sources_are_read_only
+from runback.sources.mounts import require_read_only_sources
 from runback.sources.observe import (
     DatasetView,
     KnownFile,
@@ -156,6 +154,13 @@ def confirm_question(db: Session, run_id: UUID) -> Job:
             code="question_outdated",
         )
 
+    if unread := unread_paths(latest):
+        raise Conflict(
+            f"Runback could not read {_in_words(unread)}, so it cannot tell which files are really gone. "
+            "Make that readable, scan again, and answer then.",
+            code="scan_incomplete",
+        )
+
     dataset = db.get_one(Dataset, run.dataset_id)
     job = request_scan(db, ScanRequest(trigger="confirmed", confirmed_run_id=run_id), requested_by=OWNER)
     record(
@@ -192,14 +197,20 @@ def lost_entries(run: ScanRun) -> frozenset[UUID]:
     return frozenset(UUID(entry_id) for entry_id in (run.detail or {}).get("lost", ()))
 
 
+def unread_paths(run: ScanRun) -> list[str]:
+    """What kept the scan behind a question from being complete. Until it is, no answer can be used."""
+    return list((run.detail or {}).get("unread", ()))
+
+
+def _in_words(paths: list[str]) -> str:
+    return paths[0] if len(paths) == 1 else f"{paths[0]} and {len(paths) - 1} more"
+
+
 # ---------------------------------------------------------------- the job
 
 
 def run_scan(context: JobContext, request: ScanRequest) -> Json:
-    try:
-        ensure_sources_are_read_only(get_settings())
-    except StartupRefused as refusal:
-        raise PermanentJobError("sources_writable", str(refusal)) from refusal
+    require_read_only_sources()
 
     def wait_for_other_scan() -> None:
         context.check_stop()
@@ -630,6 +641,7 @@ class _Conclusion:
                 "known_files": question.known_files,
                 "examples": examples,
                 "is_other_disk": _is_other_disk(dataset.identity, view.identity),
+                "unread": sorted(path or "this folder" for path in view.unseen)[:ERRORS_KEPT_PER_RUN],
             }
         elif state == "complete":
             dataset.identity = view.identity
@@ -675,10 +687,9 @@ class _Conclusion:
         source.health = health
         source.health_detail = detail
         source.health_checked_at = self._now
+        in_use = set(self._db.scalars(select(Dataset.id).where(Dataset.source_id == source.id, _is_in_use())))
         states_of_runs = [
-            self._runs[dataset.id].state
-            for dataset in self._datasets.values()
-            if dataset.source_id == source.id
+            self._runs[dataset.id].state for dataset in self._datasets.values() if dataset.id in in_use
         ]
 
         if target.is_whole and all(state == "complete" for state in states_of_runs):
@@ -921,7 +932,8 @@ def _judge(
         return (
             "needs_confirmation",
             "unverified",
-            f"{len(question.lost)} of {question.known_files} files are not where they were.",
+            f"{len(question.lost)} of {question.known_files} files are not where they were."
+            + (" Some folders could not be read." if view.unseen else ""),
         )
 
     if view.was_lost:
@@ -936,8 +948,10 @@ def _judge(
 
 
 def _is_in_use() -> ColumnElement[bool]:
-    """Leaves out a year folder that is away and that nothing is known about any more."""
-    return Dataset.health.in_(("healthy", "degraded")) | exists().where(
+    """Leaves out a year folder that is gone and that nothing is known about any more. One that refuses
+    to be opened is there, so it counts.
+    """
+    return (Dataset.health != "offline") | exists().where(
         Entry.dataset_id == Dataset.id, Entry.presence == "present"
     )
 

@@ -251,12 +251,17 @@ def undo_decision(
             _undo_folder(db, folder)
 
     restored: list[Entry] = []
+    kept: dict[str, list[str]] = {}
 
     for match in matches:
         applied = (match.evidence or {}).get("applied")
 
         if applied is not None:
-            restored.append(_undo_restore(db, match, applied))
+            found, kept_values = _undo_restore(db, match, applied)
+            restored.append(found)
+
+            if kept_values:
+                kept[str(match.entry_id)] = kept_values
 
         match.state = "suggested"
         match.decided_at = None
@@ -275,8 +280,9 @@ def undo_decision(
         action="match.decision_undone",
         target_type="content_match",
         target_id=matches[0].id if len(matches) == 1 else None,
-        summary=f"Undid the decision on {_files(len(matches))}",
-        changes={"match_ids": [match.id for match in matches]},
+        summary=f"Undid the decision on {_files(len(matches))}"
+        + (". What you changed since stayed with the earlier files" if kept else ""),
+        changes={"match_ids": [match.id for match in matches], "kept_on_earlier_files": kept},
         source=ACTIVITY_SOURCE,
     )
 
@@ -350,14 +356,18 @@ def _restore_at_new_path(db: Session, match: ContentMatch) -> Json:
 
     if match.content_id != match.other_content_id:
         # Watched or marked while it counted as another file.
-        undo["contents"] = owner_data.move_between_contents(db, match.other_content_id, match.content_id)
+        # With the recording: `merge_recordings` brings its other files along.
+        undo["contents"] = owner_data.move_between_contents(
+            db, match.other_content_id, match.content_id, with_recording=True
+        )
         merged = owner_data.merge_recordings(db, match.other_content_id, match.content_id)
         undo["merged_recording_id"] = None if merged is None else str(merged)
 
     return undo
 
 
-def _undo_restore(db: Session, match: ContentMatch, undo: Json) -> Entry:
+def _undo_restore(db: Session, match: ContentMatch, undo: Json) -> tuple[Entry, list[str]]:
+    """Returns the file that turned up, and the names of what the owner changed since on the other."""
     old = db.get_one(Entry, match.entry_id, with_for_update=True)
     found = db.get_one(Entry, match.other_entry_id, with_for_update=True)
     is_unchanged = (
@@ -380,8 +390,10 @@ def _undo_restore(db: Session, match: ContentMatch, undo: Json) -> Entry:
     if undo["merged_recording_id"] is not None:
         owner_data.split_recording(db, UUID(undo["merged_recording_id"]))
 
+    kept: list[str] = []
+
     if undo["contents"] is not None:
-        owner_data.undo_move_between_contents(db, undo["contents"])
+        kept = owner_data.undo_move_between_contents(db, undo["contents"])
 
     owner_data.undo_move_between_entries(db, undo["entries"])
 
@@ -403,7 +415,7 @@ def _undo_restore(db: Session, match: ContentMatch, undo: Json) -> Entry:
 
     db.flush()
 
-    return found
+    return found, kept
 
 
 def _is_taken(db: Session, source_id: UUID, path: str) -> bool:

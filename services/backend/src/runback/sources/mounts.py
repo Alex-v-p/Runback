@@ -8,8 +8,9 @@ mount inside it, such as a year folder that is a share of its own.
 import re
 from pathlib import Path
 
-from runback.core.config import Settings
+from runback.core.config import Settings, get_settings
 from runback.core.errors import StartupRefused
+from runback.jobs.contracts import PermanentJobError
 
 MOUNT_INFO = Path("/proc/self/mountinfo")
 
@@ -31,6 +32,14 @@ def ensure_sources_are_read_only(settings: Settings, mount_info: Path = MOUNT_IN
             "change them: add read_only: true (or :ro) to that mount in your Compose file, for every "
             "year folder that is a mount of its own too, and start again."
         )
+
+
+def require_read_only_sources() -> None:
+    """For every job here that opens recordings, whatever the worker checked when it started."""
+    try:
+        ensure_sources_are_read_only(get_settings())
+    except StartupRefused as refusal:
+        raise PermanentJobError("sources_writable", str(refusal)) from refusal
 
 
 def writable_mounts(sources_root: Path, mount_info: str) -> list[Path]:

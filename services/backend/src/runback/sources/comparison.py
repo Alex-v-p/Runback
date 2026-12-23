@@ -16,6 +16,7 @@ from runback.jobs.service import enqueue
 from runback.sources.contracts import ContentUnavailable, FileSourceError
 from runback.sources.fingerprints import FileChangedWhileReading, full_sha256
 from runback.sources.models import Content, ContentMatch
+from runback.sources.mounts import require_read_only_sources
 from runback.sources.service import open_content
 
 COMPARE_KIND = "sources.compare"
@@ -59,6 +60,8 @@ def request_comparison(db: Session, match_id: UUID) -> Job:
 
 
 def run_comparison(context: JobContext, request: CompareRequest) -> Json:
+    require_read_only_sources()
+
     with context.db() as db:
         match = db.get(ContentMatch, request.match_id)
 

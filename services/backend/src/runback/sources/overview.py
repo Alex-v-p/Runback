@@ -67,10 +67,9 @@ def source_overviews(
         select(Dataset).where(Dataset.source_id.in_(source_ids)).order_by(Dataset.relative_path)
     ):
         of_dataset = counts.get(dataset.id, EntryCounts())
-        is_away = dataset.health in ("offline", "denied")
 
         # A year folder whose files were all recognised in another folder: nothing is left to show.
-        if is_away and not (of_dataset.files or of_dataset.folders):
+        if dataset.health == "offline" and not (of_dataset.files or of_dataset.folders):
             continue
 
         datasets[dataset.source_id].append(DatasetOverview(dataset, of_dataset, runs.get(dataset.id)))

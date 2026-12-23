@@ -18,6 +18,7 @@ from runback.sources.contracts import (
     FileFacts,
     FileSource,
     FileSourceError,
+    ListingError,
     RootState,
 )
 from runback.sources.fingerprints import FileChangedWhileReading, Fingerprint, take_fingerprint
@@ -85,6 +86,9 @@ class DatasetView:
     # Links and special files: never followed or opened, and no reason to distrust the scan.
     skipped: list[str] = field(default_factory=list)
     problems: list[ScanProblem] = field(default_factory=list)
+    # Paths that exist, or existed a moment ago, but could not be looked into. Whatever is known at or
+    # below them was not seen, which says nothing about whether it is still there.
+    unseen: set[str] = field(default_factory=set)
     identity: Json = field(default_factory=dict)
     # The top folder lists nothing at all, which is also how a lost mount looks.
     is_empty: bool = False
@@ -94,6 +98,20 @@ class DatasetView:
     @property
     def files(self) -> list[ObservedItem]:
         return [item for item in self.items.values() if item.kind == "file"]
+
+    def leave_unseen(self, path: str) -> None:
+        self.unseen.add(path)
+        self.state = "incomplete"
+
+    def covers(self, path: str) -> bool:
+        """Whether the absence of this path would mean something."""
+        while path not in self.unseen:
+            if path in (self.path, ""):
+                return True
+
+            path = path.rpartition("/")[0]
+
+        return False
 
 
 @dataclass(frozen=True)
@@ -127,11 +145,15 @@ def is_year_folder(name: str) -> bool:
 
 def year_folders(listing: DirectoryListing) -> list[str]:
     """Each is a dataset of its own: on a NAS it is usually a separate mount that can fail alone."""
-    return sorted(
-        entry.name
-        for entry in listing.entries
-        if entry.facts.kind == "directory" and is_year_folder(entry.name)
-    )
+    names = {entry.name for entry in listing.entries if entry.facts.kind == "directory"}
+    # A year that is there but refuses to be looked at is still a year.
+    names |= {
+        error.relative_path.rpartition("/")[2]
+        for error in listing.errors
+        if error.kind == "directory" and error.code != "missing"
+    }
+
+    return sorted(name for name in names if is_year_folder(name))
 
 
 def observe_dataset(
@@ -184,7 +206,7 @@ def _list_everything(
     except FileSourceError as error:
         root_facts = None
         _add_problem(view, view.path, error.code)
-        view.state = "incomplete"
+        view.leave_unseen(storable_path(view.path)[0])
 
     root = ObservedItem(storable_path(view.path)[0], view.path, "directory", root_facts)
     view.items[root.path] = root
@@ -197,20 +219,14 @@ def _list_everything(
         listing = files.list_directory(folder.raw_path)
 
         if not listing.complete:
-            view.state = "incomplete"
+            view.leave_unseen(folder.path)
 
         for problem in listing.errors:
-            _add_problem(view, problem.relative_path, problem.code)
-
             if problem.relative_path == folder.raw_path:
+                _add_problem(view, problem.relative_path, problem.code)
                 folder.access = ACCESS_BY_ERROR[problem.code]
-            elif problem.code == "missing":
-                # Gone between listing and looking: the next scan tells whether it moved.
-                view.state = "incomplete"
-            else:
-                path = storable_path(problem.relative_path)[0]
-                access = ACCESS_BY_ERROR[problem.code]
-                view.items[path] = ObservedItem(path, problem.relative_path, "file", None, access)
+            elif problem.relative_path not in other_datasets:
+                _add_unreadable_child(view, problem)
 
         for entry in listing.entries:
             if entry.relative_path in other_datasets:
@@ -229,6 +245,28 @@ def _list_everything(
                 continue
 
             view.items[path] = item
+
+
+def _add_unreadable_child(view: DatasetView, problem: ListingError) -> None:
+    path = storable_path(problem.relative_path)[0]
+
+    if problem.kind == "link":
+        view.skipped.append(path)
+        return
+
+    _add_problem(view, problem.relative_path, problem.code)
+
+    if problem.code == "missing" or problem.kind not in ("file", "directory"):
+        # Gone between listing and looking, or nobody can say what it is. It may be a folder with files
+        # in it, so what is known at this path stays as it is until a later scan can tell.
+        view.leave_unseen(path)
+        return
+
+    if problem.kind == "directory":
+        view.leave_unseen(path)
+
+    access = ACCESS_BY_ERROR[problem.code]
+    view.items[path] = ObservedItem(path, problem.relative_path, problem.kind, None, access)
 
 
 def _identify(
@@ -273,7 +311,7 @@ def _identify(
             _add_problem(view, item.raw_path, error.code)
 
             if error.code == "missing":
-                view.state = "incomplete"
+                view.leave_unseen(item.path)
 
             item.access = ACCESS_BY_ERROR[error.code]
             return

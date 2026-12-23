@@ -3,14 +3,17 @@
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
+from runback.core import clock
 from runback.core.errors import Conflict
 from runback.sources.contracts import (
     ContentUnavailable,
     DirectoryListing,
     FileSource,
+    FileSourceError,
     ListingError,
     RootStatus,
 )
@@ -339,6 +342,177 @@ def test_a_refusal_halfway_adds_files_but_marks_nothing_missing(library: Library
     assert library.entry(MOBILE).presence == "present"
     assert library.entry(f"{RUN_A}/Mobile").access == "denied"
     assert library.entry(f"{RUN_A}/New.mp4").content_id is not None
+
+
+class DeniedElsewhere(LocalFileSource):
+    """A folder of 2024 that has nothing to do with Run A refuses to be listed."""
+
+    def list_directory(self, relative_path: str) -> DirectoryListing:
+        if relative_path == "2024/Hades":
+            return DirectoryListing((), complete=False, errors=(ListingError(relative_path, "denied"),))
+
+        return super().list_directory(relative_path)
+
+
+@pytest.mark.parametrize("is_hidden", [False, True])
+def test_a_new_file_in_an_incomplete_scan_is_not_taken_for_the_deleted_one(
+    library: Library, break_source, is_hidden: bool
+):
+    old_content_id = library.content_of(SESSION_2).id
+    library.entry(SESSION_2).hidden_at = clock.now() if is_hidden else None
+    library.delete(SESSION_2)
+    library.scan()
+    library.write(SESSION_2, b"another recording")
+    break_source(DeniedElsewhere)
+
+    library.scan()
+
+    assert library.run(YEAR).state == "incomplete"
+    entry = library.entry(SESSION_2)
+    assert entry.content_id not in (None, old_content_id)
+    assert entry.hidden_at is None
+    assert library.events("file.returned") == []
+    assert len(library.events("file.replaced")) == 1
+
+    content_id = entry.content_id
+    break_source(LocalFileSource)
+    library.scan()
+    assert library.content_of(SESSION_2).id == content_id
+
+
+def test_a_move_to_the_path_of_a_deleted_file_survives_an_incomplete_scan(library: Library, break_source):
+    deleted, moved = library.entry_id(SESSION_2), library.entry_id(SESSION_10)
+    library.delete(SESSION_2)
+    library.scan()
+    library.move(SESSION_10, SESSION_2)
+    break_source(DeniedElsewhere)
+    library.scan()
+    break_source(LocalFileSource)
+
+    library.scan()
+
+    assert library.entry_id(SESSION_2) == moved
+    assert library.db.get_one(Entry, deleted).presence == "missing"
+    assert library.count() == 10
+
+
+@pytest.mark.parametrize("is_hidden", [False, True])
+def test_a_new_file_that_cannot_be_read_yet_is_not_taken_for_the_deleted_one(
+    library: Library, break_source, is_hidden: bool
+):
+    class Unreadable(LocalFileSource):
+        def open(self, relative_path: str) -> BinaryIO:
+            if relative_path.endswith("Run A/Session 2.mp4"):
+                raise FileSourceError("unreadable", relative_path)
+
+            return super().open(relative_path)
+
+    old_content_id = library.content_of(SESSION_2).id
+    library.entry(SESSION_2).hidden_at = clock.now() if is_hidden else None
+    library.delete(SESSION_2)
+    library.scan()
+    library.write(SESSION_2, b"another recording")
+    break_source(Unreadable)
+
+    library.scan()
+
+    assert library.run(YEAR).state == "complete"
+    assert (library.entry(SESSION_2).access, library.entry(SESSION_2).content_id) == ("unreadable", None)
+
+    # Nothing about the file changes, only that it can be read.
+    break_source(LocalFileSource)
+    library.scan()
+
+    entry = library.entry(SESSION_2)
+    assert entry.content_id not in (None, old_content_id)
+    assert (entry.access, entry.hidden_at) == ("ok", None)
+    assert len(library.events("file.replaced")) == 1
+
+
+@pytest.mark.parametrize("kind", ["directory", None], ids=["a folder", "unknown"])
+def test_a_folder_whose_facts_cannot_be_read_keeps_its_files(library: Library, break_source, kind):
+    class NoFacts(LocalFileSource):
+        def list_directory(self, relative_path: str) -> DirectoryListing:
+            listing = super().list_directory(relative_path)
+            failing = [entry for entry in listing.entries if entry.name in ("Mobile", "Images")]
+
+            return DirectoryListing(
+                tuple(entry for entry in listing.entries if entry not in failing),
+                complete=listing.complete,
+                errors=tuple(ListingError(entry.relative_path, "unreadable", kind) for entry in failing),
+            )
+
+    before = library.snapshot()
+    break_source(NoFacts)
+
+    library.scan()
+
+    assert library.run(YEAR).state == "incomplete"
+    assert library.dataset(YEAR).health == "degraded"
+    assert library.snapshot() == before
+    assert library.entry(f"{RUN_A}/Mobile").kind == "directory"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read everything")
+def test_a_folder_that_only_lists_its_names_keeps_its_files(library: Library):
+    before = library.snapshot()
+    library.path(RUN_A).chmod(0o644)
+
+    try:
+        library.scan()
+    finally:
+        library.path(RUN_A).chmod(0o755)
+
+    assert library.run(YEAR).state == "incomplete"
+    assert library.snapshot() == before
+    assert library.entry(f"{RUN_A}/Mobile").access == "denied"
+
+    library.scan()
+    assert library.run(YEAR).state == "complete"
+    assert library.entry(f"{RUN_A}/Mobile").access == "ok"
+
+
+def test_a_year_whose_facts_cannot_be_read_is_still_a_year(library: Library, break_source):
+    class NoFacts(LocalFileSource):
+        def list_directory(self, relative_path: str) -> DirectoryListing:
+            listing = super().list_directory(relative_path)
+            years = [entry for entry in listing.entries if entry.relative_path in ("2024", "2027")]
+
+            return DirectoryListing(
+                tuple(entry for entry in listing.entries if entry not in years),
+                complete=listing.complete,
+                errors=tuple(ListingError(entry.relative_path, "denied", "directory") for entry in years),
+            )
+
+    library.path("Recordings/2027").mkdir()
+    break_source(NoFacts)
+
+    library.scan()
+
+    # Each reports for itself, and the loose files next to them are not in doubt.
+    assert library.run(RECORDINGS).state == "complete"
+    assert library.dataset("Recordings/2027").year == 2027
+    assert library.count() == 11
+
+
+def test_a_question_waits_until_every_folder_can_be_read(library: Library, break_source):
+    for path in (SESSION_2, SESSION_10, MOBILE):
+        library.delete(path)
+
+    break_source(DeniedElsewhere)
+    library.scan()
+    assert library.detail(YEAR)["unread"] == ["2024/Hades"]
+
+    with pytest.raises(Conflict, match="2024/Hades") as failure:
+        library.confirm(YEAR)
+
+    assert failure.value.code == "scan_incomplete"
+    assert library.events("scan.confirmed") == []
+
+    break_source(LocalFileSource)
+    library.scan()
+    assert library.confirm(YEAR)["confirmation"] == "applied"
+    assert library.count(presence="missing") == 3
 
 
 def test_a_year_that_disappears_halfway_changes_nothing(library: Library, break_source):

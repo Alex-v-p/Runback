@@ -1,9 +1,13 @@
 from pathlib import Path
+from typing import cast
+from uuid import uuid4
 
 import pytest
 
-from runback.core.config import get_settings
+from runback.core.config import Settings, get_settings
 from runback.core.errors import StartupRefused
+from runback.jobs.contracts import JobContext, PermanentJobError
+from runback.sources.comparison import CompareRequest, run_comparison
 from runback.sources.mounts import ensure_sources_are_read_only, writable_mounts
 
 SOURCES = Path("/sources")
@@ -54,3 +58,15 @@ def test_only_a_real_library_refuses_to_start(stores: Path, tmp_path: Path, monk
         ensure_sources_are_read_only(get_settings(), mount_info)
 
     assert folder in str(refusal.value)
+
+
+def test_a_job_does_not_open_recordings_that_it_could_change(stores: Path, monkeypatch):
+    def refuse(_settings: Settings) -> None:
+        raise StartupRefused("mounted writable")
+
+    monkeypatch.setattr("runback.sources.mounts.ensure_sources_are_read_only", refuse)
+
+    with pytest.raises(PermanentJobError) as failure:
+        run_comparison(cast(JobContext, None), CompareRequest(match_id=uuid4()))
+
+    assert failure.value.code == "sources_writable"

@@ -107,6 +107,23 @@ def test_a_folder_without_permission_is_denied(source: LocalFileSource, root: Pa
         (root / "2024").chmod(0o755)
 
 
+def test_a_child_without_facts_keeps_the_kind_its_folder_lists(source: LocalFileSource, root: Path):
+    if os.geteuid() == 0:
+        pytest.skip("root may read everything")
+
+    (root / "2024").chmod(0o644)
+
+    try:
+        listing = source.list_directory("2024")
+    finally:
+        (root / "2024").chmod(0o755)
+
+    assert {(error.relative_path, error.code, error.kind) for error in listing.errors} == {
+        ("2024/Terraria", "denied", "directory"),
+        ("2024/Session 2.mp4", "denied", "file"),
+    }
+
+
 def test_a_folder_that_becomes_a_link_while_it_is_opened_is_refused(
     source: LocalFileSource, root: Path, monkeypatch: pytest.MonkeyPatch
 ):
