@@ -270,6 +270,49 @@ def test_a_place_just_after_an_excerpt_is_not_its_end(api, share, build, watch):
     assert api.get(f"/positions/{original.content_id}")["finished"] is False
 
 
+@pytest.fixture
+def excerpt(share, build):
+    """Seconds 10 to 20 of Session 10, which takes 32 seconds."""
+    entry = build.video(share.sources["Recordings"], "2024/Excerpt.mp4", duration_ms=10_000)
+    build.pair(share[SESSION_10], entry, offset_ms=10_000)
+
+    return entry
+
+
+def test_after_an_excerpt_the_recording_goes_on_in_the_original(api, share, build, watch, excerpt):
+    original = share[SESSION_10]
+    watch(original, 12_000)
+    assert watch(excerpt, 10_000)["finished"] is True
+
+    [listed] = api.get("/continue-watching")["items"]
+    assert (listed["item"]["id"], listed["position_ms"]) == (str(original.id), 20_000)
+
+    api("DELETE", f"/continue-watching/{build.recording(original).id}")
+    assert api.get("/continue-watching")["items"] == []
+
+
+def test_after_an_excerpt_a_full_copy_replaces_a_missing_original(api, share, build, watch, excerpt):
+    original, mobile = share[SESSION_10], share[MOBILE]
+    watch(excerpt, 10_000)
+    original.presence = "missing"
+    build.db.flush()
+    # Nothing is left that shows the rest.
+    assert api.get("/continue-watching")["items"] == []
+
+    build.pair(original, mobile)
+    [listed] = api.get("/continue-watching")["items"]
+    assert (listed["item"]["id"], listed["position_ms"]) == (str(mobile.id), 20_000)
+
+
+def test_an_excerpt_up_to_the_end_finishes_the_recording(share, build, watch, watching):
+    last_part = build.video(share.sources["Recordings"], "2024/Last part.mp4", duration_ms=12_000)
+    build.pair(share[SESSION_10], last_part, offset_ms=20_000)
+    watch(share[SESSION_10], 12_000)
+    watch(last_part, 12_000)
+
+    assert watching() == []
+
+
 # ---------------------------------------------------------------- playthroughs
 
 
@@ -314,6 +357,23 @@ def test_a_finished_session_offers_the_one_after_it(api, share, build, watch):
 
     watch(share[SESSION_10], 12_000)
     assert api.get("/next-sessions") == []
+
+
+def test_an_excerpt_does_not_finish_a_session(api, share, build, watch, excerpt):
+    first, second = share[SESSION_2], share[SESSION_10]
+    last = share["Recordings/2025/Terraria/Run B/Session 2.mp4"]
+    build.playthrough(share.games["Terraria"], first, second, last)
+    watch(excerpt, 10_000)
+    assert api.get("/next-sessions") == []
+
+    # Session 10 was not watched to its end, so it still comes after Session 2.
+    watch(first, 32_000)
+    [offer] = api.get("/next-sessions")
+    assert offer["next"]["item"]["name"] == "Session 10.mp4"
+
+    watch(second, 32_000)
+    [offer] = api.get("/next-sessions")
+    assert offer["next"]["item"]["path"] == "2025/Terraria/Run B/Session 2.mp4"
 
 
 # ---------------------------------------------------------------- recordings and links

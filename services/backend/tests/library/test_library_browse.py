@@ -2,10 +2,12 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from runback.core import clock
+from runback.core.pagination import encode_cursor
 from runback.media.models import MediaProbe
 from runback.sources.models import Content
 
@@ -186,6 +188,22 @@ def test_a_new_file_does_not_disturb_the_next_page(api, share, build):
 @pytest.mark.parametrize("cursor", ["", "x", "bm90IGpzb24", "WyJhIl0"])
 def test_a_cursor_that_is_not_ours_is_refused(api, share, cursor: str):
     assert api.get("/items", 400, cursor=cursor)["code"] == "invalid_cursor"
+
+
+@pytest.mark.parametrize(
+    ("path", "values"),
+    [
+        ("/continue-watching", ["continue", "2024-01-01T00:00:00", str(UUID(int=1))]),
+        ("/recent", ["recent", "2024-01-01T00:00:00", str(UUID(int=1))]),
+        ("/bookmarks", ["bookmarks", "2024-01-01T00:00:00", str(UUID(int=1))]),
+        ("/search/notes", ["notes", "2024-01-01T00:00:00", str(UUID(int=1))]),
+        ("/search/games", ["games", True, "terraria", str(UUID(int=1))]),
+    ],
+)
+def test_a_cursor_with_values_of_another_type_is_refused(api, share, path: str, values: list):
+    query = {"q": "terraria"} if path.startswith("/search") else {}
+
+    assert api.get(path, 400, cursor=encode_cursor(values), **query)["code"] == "invalid_cursor"
 
 
 def test_a_cursor_only_fits_its_own_order(api, share):

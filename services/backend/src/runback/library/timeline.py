@@ -46,6 +46,19 @@ class Timeline:
     renditions: Sequence[Rendition]
     offsets: dict[UUID, int]
 
+    @property
+    def original_id(self) -> UUID | None:
+        """The whole recording, which the copies are compared with."""
+        originals = (
+            rendition.content_id
+            for rendition in self.renditions
+            if rendition.role == "original"
+            and rendition.part_index == 0
+            and rendition.content_id in self.offsets
+        )
+
+        return next(originals, None)
+
     def convert(self, position_ms: int, from_content_id: UUID, to_content_id: UUID) -> int | None:
         """The same instant in another copy, or None when that is unknown or before its start."""
         if from_content_id == to_content_id:

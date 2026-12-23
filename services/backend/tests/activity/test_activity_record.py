@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent
 from runback.activity.safety import safe_text
 from runback.activity.service import OWNER, ActivityDataTooLarge, Actor, SensitiveActivityData, record
+from runback.api.security import CSRF_COOKIE, SESSION_COOKIE
+from runback.auth.routes import DEVICE_COOKIE
 from runback.core.correlation import correlation
 from runback.core.db import session_scope
 
@@ -115,6 +117,28 @@ def test_secrets_inside_values_are_removed(db: Session):
         (
             "a -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- b",
             "a [removed] b",
+        ),
+        # JSON inside a text, also when it was packed twice or cut off.
+        (r"{\"password\": \"a \\\"b c\", \"page\": 1}", r"{\"password\": [removed], \"page\": 1}"),
+        (r"{\\\"token\\\": \\\"a b\\\"}", r"{\\\"token\\\": [removed]}"),
+        ('{"password": "a b', '{"password": [removed]'),
+        (r"{\"password\": \"a b", r"{\"password\": [removed]"),
+        (r"{\"Cookie\": \"a=b\"}", r"{\"Cookie\": [removed]"),
+        # Headers as Python prints them.
+        ("('cookie', 'session=abcdef')", "('cookie', [removed]"),
+        ("[(b'authorization', b'Basic abc')]", "[(b'authorization', [removed]"),
+        ("[('x-api-key', 'a b'), ('page', '1')]", "[('x-api-key', [removed]), ('page', '1')]"),
+        ("{'secret': b'a b'}", "{'secret': [removed]}"),
+        ("api key: abc", "api key: [removed]"),
+        *(
+            (f"{name}=abcdefghijk", f"{name}=[removed]")
+            for name in (SESSION_COOKIE, CSRF_COOKIE, DEVICE_COOKIE)
+        ),
+        # Innocent, but it cannot be told apart from a secret.
+        ("Secret: behind the waterfall", "Secret: [removed] the waterfall"),
+        (
+            "The secret door, a token of thanks, cookies and milk",
+            "The secret door, a token of thanks, cookies and milk",
         ),
         ("See http://localhost:5210/watch at 12:30", "See http://localhost:5210/watch at 12:30"),
     ],
