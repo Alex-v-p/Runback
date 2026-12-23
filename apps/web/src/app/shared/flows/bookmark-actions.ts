@@ -1,12 +1,13 @@
 /** Saving a whole file to bookmarks and removing a bookmark, the same from every page (M5). */
 
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 
 import { ApiClient } from '../../core/api/api-client';
+import { ApiError } from '../../core/api/api-error';
 import { createChange } from '../../core/api/change';
 import type { components } from '../../core/api/generated/schema';
-import { formatPosition } from '../../core/format/durations';
 import { Messages } from '../../core/messages/messages';
+import { placeWords } from './place-words';
 import { LibraryUndo } from './undo';
 
 type BookmarkChange = components['schemas']['BookmarkChange'];
@@ -18,9 +19,17 @@ export interface RemovableBookmark {
   target: 'moment' | 'file' | 'page';
   /** The second as the card shows it. */
   positionMs: number | null;
+  page?: number | null;
   /** Of a video: a recording; anything else is a file. */
   ofRecording: boolean;
   fileName: string;
+}
+
+export interface RemovalChanges {
+  /** It is gone: take it off the page. */
+  removed?: () => void;
+  /** Undo brought it back. */
+  restored?: () => void;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -30,6 +39,13 @@ export class BookmarkActions {
   private readonly messages = inject(Messages);
 
   private readonly undo = inject(LibraryUndo);
+
+  private readonly removing = signal<ReadonlySet<string>>(new Set());
+
+  /** While its removal is on its way. */
+  isRemoving(id: string): boolean {
+    return this.removing().has(id);
+  }
 
   /** The whole item, without a time. `changed` lets the page look again. */
   saveWhole(entryId: string, fileName: string, changed?: () => void): void {
@@ -41,7 +57,14 @@ export class BookmarkActions {
         next: ({ event_id }) => {
           changed?.();
           this.messages.worked('Saved to bookmarks', {
-            undo: event_id ? () => this.undo.run(event_id, 'The bookmark', changed) : undefined,
+            undo: event_id
+              ? () =>
+                  this.undo.run(
+                    event_id,
+                    { failed: `The bookmark on ${fileName} wasn’t removed.` },
+                    changed,
+                  )
+              : undefined,
           });
         },
         error: (error: unknown) =>
@@ -56,29 +79,68 @@ export class BookmarkActions {
     attempt();
   }
 
-  /** At once, without a question. */
-  remove(bookmark: RemovableBookmark, removed?: () => void): void {
+  /** At once, without a question. A press while it is on its way does nothing. */
+  remove(bookmark: RemovableBookmark, { removed, restored }: RemovalChanges = {}): void {
+    const { id } = bookmark;
+    const place = placeWords(bookmark);
     const change = createChange((context) =>
-      this.api.delete<BookmarkRemoval>(`/library/bookmarks/${bookmark.id}`, context),
+      this.api.delete<BookmarkRemoval>(`/library/bookmarks/${id}`, context),
     );
-    const attempt = () =>
+    const done = (eventId: string | null) => {
+      const words = { failed: `The bookmark ${place} wasn’t brought back.`, place };
+
+      removed?.();
+      this.messages.worked(removedText(bookmark), {
+        undo: eventId ? () => this.undo.run(eventId, words, restored) : undefined,
+      });
+    };
+    const attempt = () => {
+      if (this.isRemoving(id)) {
+        return;
+      }
+
+      this.markRemoving(id, true);
+
       change.run().subscribe({
         next: ({ event_id }) => {
-          removed?.();
-          this.messages.worked(removedText(bookmark), {
-            undo: () => this.undo.run(event_id, 'The bookmark', removed),
-          });
+          this.markRemoving(id, false);
+          done(event_id);
         },
-        error: (error: unknown) =>
+        error: (error: unknown) => {
+          this.markRemoving(id, false);
+
+          // Gone already, which is what was asked; there is no change of ours to undo.
+          if (error instanceof ApiError && error.status === 404) {
+            done(null);
+
+            return;
+          }
+
           this.messages.saveFailed(error, {
             what: 'The bookmark',
-            failed: notRemovedText(bookmark),
+            failed: `The bookmark ${place} wasn’t removed.`,
             detail: 'Runback couldn’t remove this bookmark.',
             retry: attempt,
-          }),
+          });
+        },
       });
+    };
 
     attempt();
+  }
+
+  private markRemoving(id: string, on: boolean): void {
+    this.removing.update((ids) => {
+      const next = new Set(ids);
+
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+
+      return next;
+    });
   }
 }
 
@@ -86,10 +148,4 @@ function removedText({ target, ofRecording }: RemovableBookmark): string {
   const untouched = ofRecording && target !== 'page' ? 'recording' : 'file';
 
   return `Bookmark removed. The ${untouched} is untouched.`;
-}
-
-function notRemovedText({ target, positionMs, fileName }: RemovableBookmark): string {
-  return target === 'moment' && positionMs !== null
-    ? `The bookmark at ${formatPosition(positionMs)} wasn’t removed.`
-    : `The bookmark on ${fileName} wasn’t removed.`;
 }

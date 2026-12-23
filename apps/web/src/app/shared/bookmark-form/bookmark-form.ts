@@ -1,9 +1,12 @@
-import { NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   OnInit,
+  afterNextRender,
+  afterRenderEffect,
   computed,
   inject,
   input,
@@ -20,10 +23,13 @@ import { ApiError } from '../../core/api/api-error';
 import type { components } from '../../core/api/generated/schema';
 import { UNREACHABLE_REASON } from '../../core/availability/reasons';
 import { Drafts } from '../../core/drafts/drafts';
+import { formatClock, formatDate, formatDayAndClock } from '../../core/format/dates';
 import { formatPosition } from '../../core/format/durations';
+import { returnFocus } from '../../core/keyboard/focus';
 import { WindowSize } from '../../core/navigation/window-size';
 import { ServerStatus } from '../../core/server/server-status';
 import { BookmarkActions } from '../flows/bookmark-actions';
+import { placeWords } from '../flows/place-words';
 import { Dialog } from '../layers/dialog';
 import { createDialogSave } from '../layers/dialog-save';
 import type { MenuItem } from '../layers/menus';
@@ -52,6 +58,10 @@ const UNSAVED_LINE = 'The changes to this bookmark are not saved.';
 
 const REMOVED_ELSEWHERE = 'This bookmark was removed on another device.';
 
+const NOTE_LINES = 3;
+
+const NOTE_LINES_AT_MOST = 6;
+
 /**
  * The one form of a bookmark, for a second, a page or a whole file. As a dialog it lies over the
  * page and fills the phone; `inline` stands it beside the video. It takes one bookmark: a page that
@@ -71,6 +81,9 @@ export class BookmarkForm implements OnInit {
   readonly subject = input.required<BookmarkSubject>();
 
   readonly inline = input(false);
+
+  /** Where the cursor is when the form opens: "Add a note" starts in the note. */
+  readonly startAt = input<'name' | 'note'>('name');
 
   /** "Play from here" or "Open", which leads to the file. */
   readonly link = input<Address | null>(null);
@@ -104,7 +117,15 @@ export class BookmarkForm implements OnInit {
 
   protected readonly phone = inject(WindowSize).phone;
 
+  private readonly document = inject(DOCUMENT);
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
   private readonly dialog = viewChild(Dialog);
+
+  private readonly nameField = viewChild('nameField', { read: ElementRef });
+
+  private readonly noteField = viewChild('noteField', { read: ElementRef });
 
   protected readonly title = signal('');
 
@@ -117,6 +138,17 @@ export class BookmarkForm implements OnInit {
   private readonly id = signal<string | null>(null);
 
   protected readonly removedElsewhere = signal(false);
+
+  /** A save that failed after the removal was found out. */
+  private readonly failedSinceRemoval = signal(false);
+
+  /** Another bookmark has the place a new one was asked for. */
+  private readonly taken = signal(false);
+
+  /** When the text that came back from this device was typed. */
+  private readonly keptAt = signal<number | null>(null);
+
+  private destroyed = false;
 
   private thenNext = false;
 
@@ -145,12 +177,25 @@ export class BookmarkForm implements OnInit {
     () => this.tooLong() || (this.exists() && !this.dirty()),
   );
 
+  protected readonly removing = computed(() => {
+    const id = this.id();
+
+    return id !== null && this.actions.isRemoving(id);
+  });
+
+  /** A save that can't work now. */
+  protected readonly saveOff = computed(
+    () => this.nothingToSave() || this.removing() || this.taken(),
+  );
+
   protected readonly save = createDialogSave<BookmarkChange>({
     send: (context) => {
       const id = this.id();
       const text = { title: this.title(), note: this.note() };
+      const stored = this.stored();
 
       this.sent = text;
+      this.taken.set(false);
 
       const request =
         id === null
@@ -161,11 +206,15 @@ export class BookmarkForm implements OnInit {
             )
           : this.api.patch<BookmarkChange>(
               `/library/bookmarks/${id}`,
-              { title: text.title || null, note: text.note || null },
+              // A field the owner didn't change is left out, so another device's text stays.
+              {
+                ...(text.title !== stored.title && { title: text.title || null }),
+                ...(text.note !== stored.note && { note: text.note || null }),
+              },
               context,
             );
 
-      return request.pipe(tap({ error: (error: unknown) => this.noteRemoval(error) }));
+      return request.pipe(tap({ error: (error: unknown) => this.noteRefusal(error) }));
     },
     what: 'Your bookmark',
     detail: () => 'Runback couldn’t save this bookmark.',
@@ -177,20 +226,74 @@ export class BookmarkForm implements OnInit {
     this.serverStatus.isAway() ? UNREACHABLE_REASON : '',
   );
 
-  protected readonly line = computed(() =>
-    this.removedElsewhere() ? REMOVED_ELSEWHERE : this.save.line(),
+  private readonly showsRemoval = computed(
+    () =>
+      this.removedElsewhere() &&
+      !this.serverStatus.isAway() &&
+      !(this.failedSinceRemoval() && this.save.failure()),
   );
 
-  protected readonly mainLabel = computed(() =>
-    this.removedElsewhere() ? 'Save as new' : this.save.label(),
+  private readonly showsTaken = computed(() => this.taken() && !this.serverStatus.isAway());
+
+  protected readonly line = computed(() => {
+    if (this.showsTaken()) {
+      return `There is already a bookmark ${placeWords(this.subject())}.`;
+    }
+
+    return this.showsRemoval() ? REMOVED_ELSEWHERE : this.save.line();
+  });
+
+  protected readonly withDetails = computed(
+    () => !this.showsTaken() && !this.showsRemoval() && !!this.save.failure()?.hasDetails,
   );
+
+  protected readonly mainLabel = computed(() => {
+    if (this.taken()) {
+      return 'Save';
+    }
+
+    return this.showsRemoval() ? 'Save as new' : this.save.label();
+  });
+
+  protected readonly keptLine = computed(() => {
+    const typedAt = this.keptAt();
+
+    if (typedAt === null || !this.dirty() || this.line()) {
+      return '';
+    }
+
+    const when = new Date(typedAt);
+    const today = formatDate(when) === formatDate(new Date());
+    const since = today ? formatClock(when) : formatDayAndClock(when, new Date());
+
+    return `Not saved yet. Kept on this device since ${since}.`;
+  });
 
   constructor() {
     const stop = this.unsavedChanges.register(() =>
       this.dirty() ? { line: UNSAVED_LINE, discard: () => this.discard() } : null,
     );
 
-    inject(DestroyRef).onDestroy(stop);
+    const opener = this.document.activeElement;
+
+    // After the dialog, which puts the cursor in the first field, has done so.
+    afterNextRender(() => queueMicrotask(() => this.focusStart()));
+
+    // Six lines at most, then it scrolls.
+    afterRenderEffect(() => {
+      this.note();
+      this.fitNote();
+    });
+
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      stop();
+
+      // A dialog gives the focus back itself.
+      if (this.inline()) {
+        queueMicrotask(() => this.giveFocusBack(opener));
+      }
+    });
   }
 
   ngOnInit(): void {
@@ -198,20 +301,36 @@ export class BookmarkForm implements OnInit {
     const stored = { title: title ?? '', note: note ?? '' };
     const draft = this.drafts.read(this.draftKey());
 
+    // A field the owner hadn't changed takes what is stored now.
+    const restored = (field: keyof Text, from: string) => {
+      const kept = draft?.fields[field];
+
+      return kept === undefined || kept === draft?.fields[from] ? stored[field] : kept;
+    };
+
     this.id.set(id);
     this.stored.set(stored);
-    this.title.set(draft?.fields['title'] ?? stored.title);
-    this.note.set(draft?.fields['note'] ?? stored.note);
+    this.title.set(restored('title', 'fromTitle'));
+    this.note.set(restored('note', 'fromNote'));
+
+    if (draft) {
+      this.keptAt.set(this.dirty() ? draft.typedAt : null);
+
+      if (!this.dirty()) {
+        this.drafts.remove(this.draftKey());
+      }
+    }
   }
 
   protected typed(field: 'title' | 'note', value: string): void {
     (field === 'title' ? this.title : this.note).set(value);
     this.save.changed();
+    this.taken.set(false);
     this.keepDraft();
   }
 
   protected press(thenNext = false): void {
-    if (this.save.busy()) {
+    if (this.save.busy() || this.removing() || this.taken()) {
       return;
     }
 
@@ -277,10 +396,14 @@ export class BookmarkForm implements OnInit {
         id,
         target: subject.target,
         positionMs: subject.positionMs ?? null,
+        page: subject.page,
         ofRecording: subject.kind === 'video',
         fileName: subject.fileName,
       },
-      () => this.close(),
+      {
+        // Try again in the message can finish after the form is gone.
+        removed: () => (this.destroyed ? this.drafts.remove(this.draftKey()) : this.close()),
+      },
     );
   }
 
@@ -290,6 +413,7 @@ export class BookmarkForm implements OnInit {
     this.id.set(bookmark.id);
     this.stored.set(sent);
     this.removedElsewhere.set(false);
+    this.keptAt.set(null);
     this.saved.emit(bookmark);
 
     // Typed while the answer was awaited: the form stays with it.
@@ -308,12 +432,22 @@ export class BookmarkForm implements OnInit {
     }
   }
 
-  private noteRemoval(error: unknown): void {
-    if (this.id() !== null && error instanceof ApiError && error.status === 404) {
+  private noteRefusal(error: unknown): void {
+    if (this.removedElsewhere()) {
+      this.failedSinceRemoval.set(true);
+    }
+
+    if (!(error instanceof ApiError)) {
+      return;
+    }
+
+    if (this.id() !== null && error.status === 404) {
       this.removedElsewhere.set(true);
       // Save as new makes a new one with what is in the form.
       this.id.set(null);
     }
+
+    this.taken.set(error.status === 409 && error.code === 'already_bookmarked');
   }
 
   private keepDraft(): void {
@@ -321,6 +455,9 @@ export class BookmarkForm implements OnInit {
       this.drafts.keep(this.draftKey(), `The changes to a bookmark in ${this.subject().fileName}`, {
         title: this.title(),
         note: this.note(),
+        // What the typing started from, to tell which fields the owner changed.
+        fromTitle: this.stored().title,
+        fromNote: this.stored().note,
       });
     } else {
       this.drafts.remove(this.draftKey());
@@ -331,6 +468,41 @@ export class BookmarkForm implements OnInit {
     this.drafts.remove(this.draftKey());
     this.title.set(this.stored().title);
     this.note.set(this.stored().note);
+  }
+
+  private focusStart(): void {
+    // A dialog has put the cursor in the name already.
+    if (this.destroyed || (!this.inline() && this.startAt() === 'name')) {
+      return;
+    }
+
+    const field = this.startAt() === 'note' ? this.noteField() : this.nameField();
+
+    field?.nativeElement.querySelector('input, textarea')?.focus();
+  }
+
+  /** Not when the owner, or the form that takes this one's place, has the focus by now. */
+  private giveFocusBack(opener: Element | null): void {
+    const active = this.document.activeElement;
+
+    if (active === null || active === this.document.body || this.host.contains(active)) {
+      returnFocus(opener, this.document);
+    }
+  }
+
+  private fitNote(): void {
+    const area: HTMLTextAreaElement | null | undefined =
+      this.noteField()?.nativeElement.querySelector('textarea');
+
+    if (!area) {
+      return;
+    }
+
+    area.rows = NOTE_LINES;
+
+    while (area.rows < NOTE_LINES_AT_MOST && area.scrollHeight > area.clientHeight) {
+      area.rows += 1;
+    }
   }
 
   private draftKey(): string {

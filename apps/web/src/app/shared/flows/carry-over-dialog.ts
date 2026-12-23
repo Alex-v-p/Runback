@@ -12,7 +12,13 @@ import { Dialog } from '../layers/dialog';
 import { createDialogSave } from '../layers/dialog-save';
 import { SaveFailedLine } from '../layers/save-failed-line';
 import { Button } from '../ui/button';
-import { CarryOverFacts, carriedMessage, carryOverIntro, carryOverRows } from './carry-over';
+import {
+  CarryOverFacts,
+  carriedFacts,
+  carriedMessage,
+  carryOverIntro,
+  carryOverRows,
+} from './carry-over';
 import { LibraryUndo } from './undo';
 
 type CarryOver = components['schemas']['CarryOver'];
@@ -44,7 +50,14 @@ type CarryOver = components['schemas']['CarryOver'];
       }
 
       <ng-container buttons>
-        <button appButton type="button" size="dialog" data-safe (click)="closed.emit()">
+        <button
+          appButton
+          type="button"
+          size="dialog"
+          data-safe
+          [off]="save.busy()"
+          (click)="closed.emit()"
+        >
           Cancel
         </button>
 
@@ -71,6 +84,9 @@ export class CarryOverDialog {
 
   readonly facts = input.required<CarryOverFacts>();
 
+  /** The page's way to look again after Undo, when this dialog is gone. */
+  readonly undone = input<() => void>();
+
   readonly carried = output<void>();
 
   readonly closed = output<void>();
@@ -96,16 +112,24 @@ export class CarryOverDialog {
     failedText: 'Nothing was carried over.',
     detail: () => 'Runback couldn’t carry over to the new version.',
     label: 'Carry over',
-    saved: ({ event_id }) => this.done(event_id),
+    saved: (answer) => this.done(answer),
   });
 
-  private done(eventId: string | null): void {
-    const carried = this.carried;
+  private done(answer: CarryOver): void {
+    const eventId = answer.event_id;
 
-    this.messages.worked(carriedMessage(this.facts()), {
-      undo: eventId ? () => this.undo.run(eventId, 'The undo', () => carried.emit()) : undefined,
-    });
-    carried.emit();
+    if (eventId === null) {
+      this.messages.note('Nothing was carried over.');
+    } else {
+      const undone = this.undone();
+      const words = { failed: 'The undo wasn’t saved.' };
+
+      this.messages.worked(carriedMessage(carriedFacts(this.facts(), answer)), {
+        undo: () => this.undo.run(eventId, words, undone),
+      });
+    }
+
+    this.carried.emit();
     this.closed.emit();
   }
 }
