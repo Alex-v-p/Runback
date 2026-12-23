@@ -85,6 +85,27 @@ def test_guessing_the_setup_token_does_not_keep_the_owner_out(client: TestClient
     assert set_up(client).status_code == 204
 
 
+def test_each_kind_of_guessing_has_its_own_entry_in_the_history(client: TestClient, db: Session):
+    for _attempt in range(limits.CLIENT_LIMIT + 2):
+        set_up(client, token="wrong-token")
+
+    assert set_up(client).status_code == 204
+
+    for _attempt in range(limits.CLIENT_LIMIT + 2):
+        client.post(
+            "/api/auth/reset-password", json={"code": "AAAA-AAAA-AAAA-AAAA", "new_password": "x" * 12}
+        )
+
+    summaries = db.scalars(
+        select(ActivityEvent.summary).where(ActivityEvent.action == "auth.attempts_blocked")
+    ).all()
+
+    assert sorted(summaries) == [
+        "Many wrong reset codes were refused.",
+        "Many wrong setup tokens were refused.",
+    ]
+
+
 def test_the_password_needs_twelve_characters(client: TestClient, db: Session):
     assert set_up(client, password="x" * 11).json()["code"] == "password_too_short"
     assert set_up(client, password="x" * 12).status_code == 204

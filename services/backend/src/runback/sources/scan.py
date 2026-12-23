@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -76,15 +76,20 @@ RUNS_KEPT_PER_DATASET = 100
 # Nothing in a dataset or source with this health can be relied on to be there.
 AWAY: tuple[Health, ...] = ("offline", "denied", "unverified")
 
-ScanTrigger = Literal["owner", "schedule", "added", "growing", "returned", "confirmed"]
+# Why the app started a scan by itself.
+AppTrigger = Literal["schedule", "added", "growing", "returned"]
+ScanTrigger = AppTrigger | Literal["owner", "confirmed"]
 
 
 class ScanRequest(BaseModel):
-    """Everything when both lists are empty. Naming a source includes year folders that are new in it."""
+    """Everything when both lists are empty. Naming a source includes year folders that are new in it.
+
+    Why it was asked for is not in here: a later scan settles the failure of an earlier one only when
+    their payloads are equal.
+    """
 
     source_ids: list[UUID] = []
     dataset_ids: list[UUID] = []
-    trigger: ScanTrigger = "owner"
     # The question the owner answered with "yes, these files are really gone".
     confirmed_run_id: UUID | None = None
 
@@ -96,11 +101,15 @@ def request_scan(
     db: Session,
     request: ScanRequest,
     *,
-    requested_by: Actor = APP,
+    trigger: AppTrigger = "schedule",
+    by_owner: bool = False,
     run_after: datetime | None = None,
     slot: str = "",
 ) -> Job:
-    """Call it last in a transaction: it locks a job that already waits."""
+    """Call it last in a transaction: it locks a job that already waits.
+
+    `trigger` says why the app asks. It means nothing when the owner does.
+    """
     scope = sorted(str(scope_id) for scope_id in (*request.source_ids, *request.dataset_ids))
     parts = [",".join(scope) or "everything", str(request.confirmed_run_id or ""), slot]
     is_one_source = len(request.source_ids) == 1
@@ -111,7 +120,7 @@ def request_scan(
         request,
         dedupe_key="|".join(parts),
         priority=SCAN_PRIORITY,
-        requested_by=requested_by,
+        requested_by=OWNER if by_owner else Actor("app", trigger),
         run_after=run_after,
         source_id=request.source_ids[0] if is_one_source else None,
         target_type="source" if is_one_source else "library",
@@ -119,8 +128,21 @@ def request_scan(
     )
 
 
+def _trigger_of(job: Job, request: ScanRequest) -> ScanTrigger:
+    if request.confirmed_run_id is not None:
+        return "confirmed"
+
+    actor_type, _, label = job.requested_by.partition(":")
+
+    if actor_type == "owner":
+        return "owner"
+
+    # The regular scans are started by the job queue, which gives no reason.
+    return next((trigger for trigger in get_args(AppTrigger) if trigger == label), "schedule")
+
+
 def request_scan_as_owner(db: Session, request: ScanRequest, label: str) -> Job:
-    job = request_scan(db, request, requested_by=OWNER)
+    job = request_scan(db, request, by_owner=True)
     record(
         db,
         actor=OWNER,
@@ -162,7 +184,7 @@ def confirm_question(db: Session, run_id: UUID) -> Job:
         )
 
     dataset = db.get_one(Dataset, run.dataset_id)
-    job = request_scan(db, ScanRequest(trigger="confirmed", confirmed_run_id=run_id), requested_by=OWNER)
+    job = request_scan(db, ScanRequest(confirmed_run_id=run_id), by_owner=True)
     record(
         db,
         actor=OWNER,
@@ -407,12 +429,14 @@ class _Scan:
 
     def _open_runs(self, target: _Target) -> None:
         with self._context.db() as db:
+            trigger = _trigger_of(db.get_one(Job, self._context.job_id), self._request)
+
             for dataset in target.datasets.values():
                 generation = db.scalar(select(Dataset.generation).where(Dataset.id == dataset.id)) or 0
                 run = ScanRun(
                     dataset_id=dataset.id,
                     generation=generation + 1,
-                    trigger=self._request.trigger,
+                    trigger=trigger,
                     started_at=self._started_at,
                 )
                 db.add(run)
@@ -873,7 +897,8 @@ class _Conclusion:
         # Every scan that sees the same growing file asks for the same moment, so the looks do not add up.
         request_scan(
             self._db,
-            ScanRequest(dataset_ids=sorted(dataset_ids), trigger="growing"),
+            ScanRequest(dataset_ids=sorted(dataset_ids)),
+            trigger="growing",
             run_after=datetime.fromtimestamp(slot * wait.total_seconds(), self._now.tzinfo),
             slot=str(slot),
         )

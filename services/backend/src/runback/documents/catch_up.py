@@ -3,13 +3,26 @@
 Only files whose reading ended without a result are looked at, and new work is queued only when the
 file opens. So an offline source costs one check per file, not a failing job per file.
 
-It also marks work that will never run: cut off with its worker, or cancelled while it was queued.
+It also marks work that will never run: cut off with its worker, or cancelled while it was queued or
+waited for its next try. Cancelled work is not picked up again.
 """
 
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, String, cast, exists, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    cast,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -112,48 +125,63 @@ def _mark_cut_off_work(context: JobContext) -> None:
 
 
 def _mark_cancelled_readings(context: JobContext) -> None:
-    """A job cancelled while it was queued never ran, so it left no trace with the file."""
-    later = aliased(Job)
-    is_active = exists().where(
-        later.kind == Job.kind, later.dedupe_key == Job.dedupe_key, later.state.in_(ACTIVE_STATES)
+    """A job cancelled while it was queued left no trace with the file, or that of its last failed try."""
+    other = aliased(Job)
+    is_overtaken = exists().where(
+        other.kind == Job.kind, other.dedupe_key == Job.dedupe_key, _is_active_or_ended_after(other, Job)
     )
 
     with context.db() as db:
         payloads = db.scalars(
-            select(Job.payload).where(Job.kind == READ_KIND, Job.state == "cancelled", ~is_active)
+            select(Job.payload).where(Job.kind == READ_KIND, Job.state == "cancelled", ~is_overtaken)
         ).all()
 
         for saved in payloads:
             payload = ReadPayload.model_validate(saved)
             info_table = ImageInfo if payload.kind == "image" else DocumentInfo
 
+            waits_for_source = and_(
+                DocumentReading.state == "failed", DocumentReading.error_code.in_(UNAVAILABLE_CODES)
+            )
+
             if db.get(info_table, payload.content_id) is not None:
+                # It was a second look: the earlier result stands.
+                db.execute(
+                    delete(DocumentReading).where(
+                        DocumentReading.content_id == payload.content_id,
+                        DocumentReading.kind == payload.kind,
+                        waits_for_source,
+                    )
+                )
                 continue
 
+            cancelled = {
+                "state": "failed",
+                "error_code": CANCELLED_CODE,
+                "error_detail": READING_CANCELLED,
+                "updated_at": clock.now(),
+            }
             db.execute(
                 insert(DocumentReading)
-                .values(
-                    content_id=payload.content_id,
-                    kind=payload.kind,
-                    state="failed",
-                    error_code=CANCELLED_CODE,
-                    error_detail=READING_CANCELLED,
-                    updated_at=clock.now(),
+                .values(content_id=payload.content_id, kind=payload.kind, **cancelled)
+                .on_conflict_do_update(
+                    index_elements=[DocumentReading.content_id, DocumentReading.kind],
+                    set_=cancelled,
+                    where=waits_for_source,
                 )
-                .on_conflict_do_nothing()
             )
 
 
 def _mark_cancelled_recognitions(context: JobContext) -> None:
+    never_started = and_(TextRecognition.state == "pending", TextRecognition.started_at.is_(None))
+    waits_for_source = and_(
+        TextRecognition.state == "failed", TextRecognition.error_code.in_(UNAVAILABLE_CODES)
+    )
+
     with context.db() as db:
         db.execute(
             update(TextRecognition)
-            .where(
-                TextRecognition.state == "pending",
-                TextRecognition.started_at.is_(None),
-                _has_recognition_job("cancelled"),
-                ~_has_recognition_job(*ACTIVE_STATES),
-            )
+            .where(or_(never_started, waits_for_source), _recognition_was_cancelled())
             .values(
                 state="failed",
                 error_code=CANCELLED_CODE,
@@ -163,15 +191,39 @@ def _mark_cancelled_recognitions(context: JobContext) -> None:
         )
 
 
-def _has_recognition_job(*states: str) -> ColumnElement[bool]:
-    """Whether the page of a `TextRecognition` row has a job in one of these states."""
+def _recognition_was_cancelled() -> ColumnElement[bool]:
+    """Whether the latest job for the page of a `TextRecognition` row was cancelled."""
     # The keys `queue_recognition` makes: the row does not say which kind the file was read as.
     keys = [
         func.concat(cast(TextRecognition.content_id, String), f":{kind}:", TextRecognition.page_number)
         for kind in ("image", "pdf")
     ]
 
-    return exists().where(Job.kind == RECOGNISE_KIND, Job.dedupe_key.in_(keys), Job.state.in_(states))
+    cancelled = aliased(Job)
+    other = aliased(Job)
+    is_overtaken = (
+        exists()
+        .where(
+            other.kind == RECOGNISE_KIND,
+            other.dedupe_key.in_(keys),
+            _is_active_or_ended_after(other, cancelled),
+        )
+        .correlate(TextRecognition, cancelled)
+    )
+
+    return exists().where(
+        cancelled.kind == RECOGNISE_KIND,
+        cancelled.dedupe_key.in_(keys),
+        cancelled.state == "cancelled",
+        ~is_overtaken,
+    )
+
+
+def _is_active_or_ended_after(other: type[Job], job: type[Job]) -> ColumnElement[bool]:
+    # Not `created_at`: trying an old job again reuses its row.
+    ended_after = tuple_(other.finished_at, other.id) > tuple_(job.finished_at, job.id)
+
+    return or_(other.state.in_(ACTIVE_STATES), ended_after)
 
 
 def _read_again(context: JobContext, payload: ReadPayload) -> int:

@@ -7,6 +7,7 @@ as a whole. It is the only place in `sources` that does so.
 Every move returns the ids it touched, so that undoing it takes back exactly those rows.
 """
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 from runback.core.db import Base, Json
 from runback.documents.models import DocumentInfo
 from runback.games.models import CompanionLink, GameRule, Playthrough, Recording, Rendition
+from runback.library.inputs import NOTE_LENGTH
 from runback.library.models import Bookmark, Note, OpenedItem, PlaybackPosition
 from runback.media.models import MediaProbe
 from runback.moments.models import Moment
@@ -30,6 +32,10 @@ TITLE_FIELDS = ("title",)
 DATE_FIELDS = ("recorded_local", "recorded_precision", "recorded_origin")
 PLAYTHROUGH_FIELDS = ("playthrough_id", "playthrough_origin", "position")
 FIELDS_BY_NAME = {"title": TITLE_FIELDS, "date": DATE_FIELDS, "playthrough": PLAYTHROUGH_FIELDS}
+
+PAGE_TEXT_FIELDS = ("title", "note")
+# The texts before and after go into one event of the history, which holds 128 KiB.
+MAX_JOINED_BYTES = 64 * 1024
 
 POSITION_FIELDS = ("position_ms", "duration_ms", "finished", "dismissed_at", "updated_at")
 
@@ -69,7 +75,8 @@ def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> O
     """What an earlier version has and the current one misses.
 
     Work on the whole recording is not left behind while another file still shows that recording, and
-    neither is a value that the owner also set, or a page they also marked, for the current version.
+    neither is a value that the owner also set for the current version. The same goes for a page they also
+    marked there, unless the earlier bookmark has a title or note that the newer one lacks.
     """
     recording = _recording_of(db, content_id)
     current = None if current_content_id is None else _recording_of(db, current_content_id)
@@ -84,7 +91,7 @@ def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> O
     missed_pages = _page_bookmarks(content_id)
 
     if current_content_id is not None:
-        missed_pages = and_(missed_pages, ~_page_is_marked(current_content_id))
+        missed_pages = and_(missed_pages, ~_page_is_marked(current_content_id, with_same_text=True))
 
     groups = [] if recording is None else _owner_groups(recording)
     missed_groups = [group for group in groups if group not in set_again]
@@ -135,7 +142,8 @@ def move_between_contents(
     db: Session, old_content_id: UUID, new_content_id: UUID, *, with_recording: bool
 ) -> Json:
     """Moves the owner's work to other bytes. What does not fit there stays where it is: a mark after
-    the end of the new video, or a second bookmark on the same page.
+    the end of the new video, or a second bookmark on the same page. The title and note of such a
+    bookmark are added to the one that is there.
 
     Without `with_recording`, the notes and corrections of the whole recording stay on it, because
     another file still shows it.
@@ -167,6 +175,7 @@ def move_between_contents(
             moved["fields"] = _move_owner_fields(old_recording, new_recording)
 
     moved["notes"] = _repoint(db, Note, Note.content_id == old_content_id, {"content_id": new_content_id})
+    moved["joined_pages"] = _join_page_texts(db, old_content_id, new_content_id)
     moved["pages"] = _repoint(
         db,
         Bookmark,
@@ -226,6 +235,7 @@ def undo_move_between_contents(db: Session, record: Mapping[str, Any]) -> list[s
 
     _put_back(db, Note, moved["notes"], on_old)
     _put_back(db, Bookmark, moved["pages"], on_old)
+    kept += _take_page_texts_back(db, moved.get("joined_pages", []))
 
     if moved["position"] is not None:
         kept += _move_position_back(db, old_content_id, new_content_id, moved["position"])
@@ -356,14 +366,34 @@ def _rules_of(recording_id: UUID) -> ColumnElement[bool]:
     return and_(GameRule.recording_id == recording_id, GameRule.revoked_at.is_(None))
 
 
-def _page_is_marked(content_id: UUID) -> ColumnElement[bool]:
+def _page_is_marked(content_id: UUID, *, with_same_text: bool = False) -> ColumnElement[bool]:
+    """Whether the page of a `Bookmark` is also marked in this content."""
     marked = aliased(Bookmark)
+    is_marked = exists().where(_is_same_page(marked, content_id))
 
-    return exists().where(
+    return is_marked.where(_has_text_of_bookmark(marked)) if with_same_text else is_marked
+
+
+def _is_same_page(marked: type[Bookmark], content_id: UUID) -> ColumnElement[bool]:
+    return and_(
         marked.entry_id == Bookmark.entry_id,
         marked.content_id == content_id,
         marked.page_number == Bookmark.page_number,
         marked.deleted_at.is_(None),
+    )
+
+
+def _has_text_of_bookmark(marked: type[Bookmark]) -> ColumnElement[bool]:
+    """Whether `marked` holds the title and note of `Bookmark`, as `_join_page_texts` leaves them."""
+    note = func.coalesce(marked.note, "")
+
+    return and_(
+        or_(
+            Bookmark.title.is_(None),
+            func.coalesce(marked.title, "") == Bookmark.title,
+            func.strpos(note, Bookmark.title) > 0,
+        ),
+        or_(Bookmark.note.is_(None), func.strpos(note, Bookmark.note) > 0),
     )
 
 
@@ -391,6 +421,71 @@ def _recording_of(db: Session, content_id: UUID) -> Recording | None:
         recording = db.get_one(Recording, recording.merged_into_id)
 
     return recording
+
+
+# ---------------------------------------------------------------- two bookmarks on one page
+
+
+def _join_page_texts(db: Session, old_content_id: UUID, new_content_id: UUID) -> list[Json]:
+    """Adds the text of a page bookmark to the one the owner made on that page of the new version.
+
+    Returns the text before and after for each changed bookmark. One whose text does not fit is left
+    out, so the file stays listed with something left behind.
+    """
+    newer = aliased(Bookmark)
+    pairs = db.execute(
+        select(Bookmark, newer)
+        .join(newer, _is_same_page(newer, new_content_id))
+        .where(_page_bookmarks(old_content_id), ~_has_text_of_bookmark(newer))
+        .order_by(Bookmark.entry_id, Bookmark.page_number)
+    ).all()
+    joined: list[Json] = []
+    recorded_bytes = 0
+
+    for old_page, new_page in pairs:
+        before = _values(new_page, PAGE_TEXT_FIELDS)
+        after = _joined_text(old_page, new_page)
+        change = {"bookmark_id": str(new_page.id), "before": before, "after": after}
+        change_bytes = len(json.dumps(change, ensure_ascii=False).encode())
+
+        if len(after["note"] or "") > NOTE_LENGTH or recorded_bytes + change_bytes > MAX_JOINED_BYTES:
+            continue
+
+        recorded_bytes += change_bytes
+        new_page.title = after["title"]
+        new_page.note = after["note"]
+        joined.append(change)
+
+    return joined
+
+
+def _joined_text(old_page: Bookmark, new_page: Bookmark) -> Json:
+    """The newer title stays; an earlier one that differs goes into the note."""
+    title = new_page.title or old_page.title
+    parts = [new_page.note or ""]
+
+    if old_page.title and old_page.title != title:
+        parts.append(old_page.title)
+
+    if old_page.note and old_page.note not in parts[0]:
+        parts.append(old_page.note)
+
+    return {"title": title, "note": "\n\n".join(part for part in parts if part) or None}
+
+
+def _take_page_texts_back(db: Session, joined: Iterable[Mapping[str, Any]]) -> list[str]:
+    was_changed_since = False
+
+    for change in joined:
+        bookmark = db.get_one(Bookmark, UUID(change["bookmark_id"]))
+
+        if _values(bookmark, PAGE_TEXT_FIELDS) == change["after"]:
+            bookmark.title = change["before"]["title"]
+            bookmark.note = change["before"]["note"]
+        else:
+            was_changed_since = True
+
+    return ["page bookmarks"] if was_changed_since else []
 
 
 # ---------------------------------------------------------------- values the owner set

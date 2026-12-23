@@ -1,12 +1,15 @@
 """Owner data on the earlier version of a replaced file."""
 
+from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 import pytest
 
 from runback.core.errors import Conflict
 from runback.documents.models import DocumentInfo
 from runback.games.models import Game, GameRule, Recording, Rendition
+from runback.library.inputs import NOTE_LENGTH
 from runback.library.models import Bookmark, Note, PlaybackPosition
 from runback.media.models import MediaProbe
 from runback.moments.models import Moment
@@ -193,6 +196,85 @@ def test_a_page_marked_again_in_the_new_version_is_not_left_behind(library: Libr
 
     assert old_page.content_id == old_content_id
     assert versions.changed_files(db) == []
+
+
+@dataclass
+class TwiceMarked:
+    """A page that is marked in the earlier and in the current version of a PDF."""
+
+    entry_id: UUID
+    old_content_id: UUID
+    old_page: Bookmark
+    new_page: Bookmark
+
+
+def mark_page_in_both_versions(library: Library, earlier: dict, newer: dict) -> TwiceMarked:
+    entry = library.entry(NOTES_PDF)
+    old_content_id = library.content_of(NOTES_PDF).id
+    old_page = Bookmark(entry_id=entry.id, content_id=old_content_id, page_number=3, **earlier)
+    library.db.add(old_page)
+    library.db.flush()
+
+    library.write(NOTES_PDF, b"%PDF-1.4 another version")
+    library.scan()
+    new_content_id = library.content_of(NOTES_PDF).id
+    new_page = Bookmark(entry_id=entry.id, content_id=new_content_id, page_number=3, **newer)
+    library.db.add(new_page)
+    library.db.flush()
+
+    return TwiceMarked(entry.id, old_content_id, old_page, new_page)
+
+
+def test_a_note_on_a_page_that_was_marked_again_is_not_lost_from_sight(library: Library):
+    db = library.db
+    marked = mark_page_in_both_versions(
+        library,
+        {"title": "The map", "note": "The cave is behind the waterfall"},
+        {"title": "Map", "note": "Better scan"},
+    )
+    [changed] = versions.changed_files(db)
+    assert [version.owner_data.bookmarks for version in changed.versions] == [1, 1]
+
+    versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
+    db.expire_all()
+
+    assert marked.new_page.title == "Map"
+    assert marked.new_page.note == "Better scan\n\nThe map\n\nThe cave is behind the waterfall"
+    assert marked.old_page.note == "The cave is behind the waterfall"
+    assert versions.changed_files(db) == []
+
+    versions.undo_carry_over(db, marked.entry_id, ignore)
+    db.expire_all()
+
+    assert (marked.new_page.title, marked.new_page.note) == ("Map", "Better scan")
+    assert len(versions.changed_files(db)) == 1
+
+
+def test_undoing_keeps_a_page_note_that_was_changed_since(library: Library):
+    db = library.db
+    marked = mark_page_in_both_versions(library, {"note": "Behind the waterfall"}, {})
+    versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
+    db.expire_all()
+    marked.new_page.note = "Behind the second waterfall"
+    db.flush()
+
+    versions.undo_carry_over(db, marked.entry_id, ignore)
+    db.expire_all()
+
+    assert marked.new_page.note == "Behind the second waterfall"
+    kept = library.changes(versions.CARRY_OVER_UNDONE)["kept_on_new_version"]
+    assert kept == ["page bookmarks"]
+
+
+def test_a_page_note_that_does_not_fit_stays_listed(library: Library):
+    db = library.db
+    marked = mark_page_in_both_versions(library, {"note": "a" * NOTE_LENGTH}, {"note": "Better scan"})
+
+    versions.carry_over(db, marked.entry_id, marked.old_content_id, ignore)
+    db.expire_all()
+
+    assert marked.new_page.note == "Better scan"
+    assert len(versions.changed_files(db)) == 1
 
 
 # ---------------------------------------------------------------- what is really left behind
