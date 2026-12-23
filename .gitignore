@@ -1,0 +1,50 @@
+# Local task plans; the Claude Code setup (CLAUDE.md, .claude/, docs/workflows/) is tracked.
+/.agents/
+
+# Local environment and credentials; safe examples stay trackable.
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python environments and generated files.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Frontend dependencies and generated output.
+node_modules/
+.angular/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+
+# Local private data and runtime artifacts.
+/exports/
+/derived/
+/cache/
+/backups/
+/data/
+*.dump
+*.log
+
+# Operating-system files.
+.DS_Store
+Thumbs.db
+
+# Local worktrees and Claude Code
+/.claude/worktrees/
+/compose.worktree.yaml
+/.worktree.json
+/.claude/settings.local.json
+/.claude/crew/

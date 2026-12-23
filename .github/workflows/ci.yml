@@ -1,0 +1,24 @@
+name: CI
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+permissions:
+  contents: read
+jobs:
+  tooling-checks:
+    name: Tooling checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Hook and script tests
+        run: node --test .claude/hooks/guard.test.mjs scripts/check-changed.test.mjs
+      - name: Bundled fixtures
+        run: |
+          python3 docs/handover/fixtures/check_library.py
+          python3 docs/handover/fixtures/mixed-smb/materialize.py --out "$RUNNER_TEMP/shares"
+          python3 docs/handover/mock/server.py --check

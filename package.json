@@ -1,0 +1,13 @@
+{
+  "name": "runback-tooling",
+  "private": true,
+  "description": "Repository tooling scripts only; the applications keep their own package files.",
+  "scripts": {
+    "wt:new": "node scripts/wt.mjs new",
+    "wt:rm": "node scripts/wt.mjs rm",
+    "wt:list": "node scripts/wt.mjs list",
+    "wt:up": "node scripts/wt.mjs up",
+    "wt:down": "node scripts/wt.mjs down",
+    "check:changed": "node scripts/check-changed.mjs"
+  }
+}
