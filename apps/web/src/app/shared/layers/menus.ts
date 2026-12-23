@@ -1,8 +1,8 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 
 import { BackCloses, BackHandle } from '../../core/navigation/back-closes';
-
 import type { IconName } from '../ui/icon-paths';
+import { createOutletStack } from './outlet-stack';
 
 export interface MenuEntry {
   id: string;
@@ -43,11 +43,13 @@ export class Menus {
 
   private readonly request = signal<OpenMenu | null>(null);
 
-  private readonly outlets = signal<object[]>([]);
+  private readonly outlets = createOutletStack();
 
   readonly current = this.request.asReadonly();
 
-  readonly topOutlet = computed(() => this.outlets().at(-1));
+  readonly topOutlet = this.outlets.top;
+
+  readonly addOutlet = this.outlets.add;
 
   /** Resolves with the chosen entry, or null when it was closed. */
   open(menu: MenuRequest): Promise<string | null> {
@@ -66,22 +68,8 @@ export class Menus {
     const open = this.request();
 
     this.request.set(null);
-
-    const steppingBack = this.backHandle?.release() ?? null;
-
+    this.backHandle?.release();
     this.backHandle = null;
-
-    // What was chosen may navigate, so the step back comes first.
-    if (steppingBack) {
-      void steppingBack.then(() => open?.answer(chosen));
-    } else {
-      open?.answer(chosen);
-    }
-  }
-
-  addOutlet(outlet: object): () => void {
-    this.outlets.update((all) => [...all, outlet]);
-
-    return () => this.outlets.update((all) => all.filter((each) => each !== outlet));
+    open?.answer(chosen);
   }
 }
