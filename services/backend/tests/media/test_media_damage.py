@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from runback import features
 from runback.activity.service import APP
 from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
+from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
 from runback.media import service
 from runback.media.contracts import MediaToolError, PreviewPlan
@@ -251,6 +253,18 @@ def test_a_check_that_took_too_long_is_not_an_unreadable_file(
     db.expire_all()
     assert service.get_probe(db, slow_video).state == "ok"
     assert service.list_problems(db) == []
+
+
+def test_the_app_tries_a_slow_check_again_by_itself(db: Session, run_jobs, slow_video: UUID, monkeypatch):
+    """Through the real schedule, as nothing else announces a file that did not change."""
+    retries = [periodic for periodic in features.PERIODIC_JOBS if periodic.kind == RETRY_JOB]
+    monkeypatch.setattr(features, "PERIODIC_JOBS", retries)
+
+    enqueue_periodic_jobs()
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, slow_video).state == "ok"
 
 
 def test_the_owner_can_try_a_slow_check_again(
