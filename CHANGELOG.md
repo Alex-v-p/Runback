@@ -8,3 +8,4 @@ User-visible changes to Runback.
 - You set a password on first start with the server's setup token, then sign in. Too many wrong tries pause sign-in without blocking browsers you used before, a command on the server resets a forgotten password, and your theme follows you to other browsers.
 - Activity history can be filtered, searched and paged, groups the steps of one task, and lets you undo changes where that is safe.
 - Background work now runs side by side, survives restarts and crashes, shows the real reason when it fails, and can be paused, resumed, cancelled, reordered and tried again, also for all failed work of one source.
+- Images and PDFs show their size, preview pictures and page text, and printed text in pictures and scanned pages is recognised without AI. Locked, damaged and temporarily unreadable files are told apart, files are read again when their folder is back, and pages that were not read are reported.

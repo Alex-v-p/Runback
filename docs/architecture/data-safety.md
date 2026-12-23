@@ -3,7 +3,7 @@
 - **Originals.** Source roots are mounted read-only and opened read-only. Resolve every path inside its root: no `..`, no symlink that escapes. Never repair, transcode over, rename or clean up an original.
 - **Stores.** Database, derived files, cache, job scratch space, exports and saved files are separate. Saved files are what the owner chose to keep, such as single frames: they cannot be rebuilt, so clearing derived files or cache never touches them and a backup includes them. Partial output stays in scratch space and is promoted only after validation. Deleting a recap, clearing the cache and unlinking a file are different actions, and none deletes footage.
 - **Availability.** Only a complete, successful enumeration of a verified root can mark a file missing. Offline, denied and interrupted scans keep the last known state and show its age.
-- **Subprocesses.** Pass argument lists, never a shell string. File names are data.
+- **Subprocesses.** Pass argument lists, never a shell string. File names are data. Readers of images and PDFs run as processes of their own with limits on time, memory and output (`runback.documents.tools`).
 - **Access.** One owner, Argon2id password hash, server-side sessions with expiry and revocation, rate-limited login, CSRF protection on changes. Every API route needs the session, media ranges included.
   - Limits: 5 wrong tries per address (or known browser) in 15 minutes, and 20 in total in 5 minutes, pause further tries. Setup, sign-in, sign-in from a known browser, password change and reset are counted separately.
   - Forgotten password: run `docker compose exec api python -m runback.auth.reset_code` on the server. The code works once, for 15 minutes, also while sign-in is paused.

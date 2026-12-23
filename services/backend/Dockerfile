@@ -11,7 +11,7 @@ FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM python:3.13.18-slim-trixie AS base
 
 RUN apt-get update \
-  && apt-get install --yes --no-install-recommends ffmpeg poppler-utils \
+  && apt-get install --yes --no-install-recommends ffmpeg poppler-utils tesseract-ocr tesseract-ocr-eng \
   && rm -rf /var/lib/apt/lists/*
 
 # The virtual environment lives outside the source tree, so a bind mount cannot hide it.

@@ -15,7 +15,7 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 
 ## Code placement
 
-- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. One exception: `library` is the read side, so it may join other features' tables to *read* a list page. Foreign keys may point at another feature's tables.
+- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. Two exceptions: `library` is the read side, so it may join other features' tables to *read* a list page, and `documents` reads `sources` rows and records its pictures in `derived_asset` directly, because no service functions exist for that yet. Foreign keys may point at another feature's tables.
 - `services/backend/src/runback/features.py`: the explicit list of features: routers, public routers, job handlers, periodic jobs and the listeners that queue work for a new file.
 - `services/backend/src/runback/core/`, `api/`, `worker/`: shared basics, the API process and the worker process.
 - `services/backend/migrations/`: Alembic, one head. The schema and its rules: [data model](data-model.md).
@@ -32,6 +32,7 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 - Set cookies without a `Domain`, so that stacks on different `*.localhost` names stay apart.
 - Lists return `{items, next_cursor, total?}`.
 - A request is one transaction, committed before the response is sent.
+- An original image or PDF is served with `nosniff` and a sandbox Content-Security-Policy, and inline only when its bytes are a picture or a PDF. Anything else is a download. Browsers may refuse to show a sandboxed PDF inline: use the page pictures, or `?download=true`.
 
 ## Client address
 
@@ -46,6 +47,7 @@ Keep these behind their own interface, with a demo and a real implementation ([c
 
 - **File source**: enumerates and reads a read-only root.
 - **Media tools**: FFprobe and FFmpeg calls.
+- **Document tools**: Poppler for PDFs and Tesseract for printed text (`RUNBACK_OCR_LANGUAGES`, English by default), both without AI.
 - **AI provider**: the fake provider with canned observations, and an OpenAI-compatible adapter with an address set at deployment.
 
 ## Identities

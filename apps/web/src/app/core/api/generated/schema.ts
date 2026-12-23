@@ -208,6 +208,111 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/documents/files/{entry_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get File Details */
+    get: operations['get_file_details'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/documents/files/{entry_id}/original': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Original File
+     * @description The file exactly as it is. Shown in the browser only when its content is a picture or a PDF.
+     */
+    get: operations['get_original_file'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/documents/files/{entry_id}/pages/{page_number}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Page Details */
+    get: operations['get_page_details'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/documents/files/{entry_id}/pages/{page_number}/picture': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Page Picture */
+    get: operations['get_page_picture'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/documents/files/{entry_id}/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry File */
+    post: operations['retry_file'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/documents/files/{entry_id}/thumbnail': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Thumbnail */
+    get: operations['get_thumbnail'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/health': {
     parameters: {
       query?: never;
@@ -608,6 +713,55 @@ export interface components {
        */
       source_id: string;
     };
+    /** FileDetails */
+    FileDetails: {
+      /**
+       * Availability
+       * @enum {string}
+       */
+      availability:
+        'available' | 'offline' | 'denied' | 'missing' | 'changed' | 'unreadable' | 'unknown';
+      /** Content Id */
+      content_id: string | null;
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Extension */
+      extension: string | null;
+      /** Has Thumbnail */
+      has_thumbnail: boolean;
+      /** Hidden */
+      hidden: boolean;
+      image?: components['schemas']['ImageDetails'] | null;
+      /** Media Kind */
+      media_kind: string | null;
+      /** Modified At */
+      modified_at: string | null;
+      /** Name */
+      name: string;
+      /** Next Image Id */
+      next_image_id?: string | null;
+      /** Parent Id */
+      parent_id: string | null;
+      pdf?: components['schemas']['PdfDetails'] | null;
+      /** Previous Image Id */
+      previous_image_id?: string | null;
+      /** Relative Path */
+      relative_path: string;
+      /** Size Bytes */
+      size_bytes: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'ok' | 'waiting' | 'unreadable' | 'locked' | 'damaged' | 'unparsed' | 'unsupported';
+    };
     /** Health */
     Health: {
       /**
@@ -616,6 +770,25 @@ export interface components {
        * @constant
        */
       status: 'ok';
+    };
+    /** ImageDetails */
+    ImageDetails: {
+      /** Format */
+      format: string | null;
+      /** Height */
+      height: number | null;
+      /** Orientation */
+      orientation: number | null;
+      /** Recognised Text */
+      recognised_text: string | null;
+      /** Taken Local */
+      taken_local: string | null;
+      /** Taken Utc Offset Minutes */
+      taken_utc_offset_minutes: number | null;
+      /** Text State */
+      text_state: ('pending' | 'found' | 'nothing' | 'failed') | null;
+      /** Width */
+      width: number | null;
     };
     /** JobAttemptView */
     JobAttemptView: {
@@ -731,6 +904,23 @@ export interface components {
       /** Target Type */
       target_type: string | null;
     };
+    /** PageDetails */
+    PageDetails: {
+      /** Has Picture */
+      has_picture: boolean;
+      /** Page Count */
+      page_count: number;
+      /** Page Number */
+      page_number: number;
+      /** Recognised Text */
+      recognised_text: string | null;
+      /** Recognition State */
+      recognition_state: ('pending' | 'found' | 'nothing' | 'failed' | 'not_read') | null;
+      /** Text */
+      text: string | null;
+      /** Text Source */
+      text_source: ('embedded' | 'ocr') | null;
+    };
     /** Page[ActivityListItem] */
     Page_ActivityListItem_: {
       /** Items */
@@ -755,6 +945,21 @@ export interface components {
       current_password: string;
       /** New Password */
       new_password: string;
+    };
+    /** PdfDetails */
+    PdfDetails: {
+      /** Page Count */
+      page_count: number | null;
+      /** Pages Failed Text */
+      pages_failed_text: number;
+      /** Pages Not Read */
+      pages_not_read: number;
+      /** Pages Waiting For Text */
+      pages_waiting_for_text: number;
+      /** Pages With Text */
+      pages_with_text: number;
+      /** Title */
+      title: string | null;
     };
     /** Preferences */
     Preferences: {
@@ -1260,6 +1465,194 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AuthStatus'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_file_details: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileDetails'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_original_file: {
+    parameters: {
+      query?: {
+        download?: boolean;
+      };
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': string;
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_page_details: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+        page_number: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PageDetails'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_page_picture: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+        page_number: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': string;
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  retry_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_thumbnail: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': string;
         };
       };
       /** @description The request failed. */

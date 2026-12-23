@@ -1,5 +1,28 @@
+from datetime import timedelta
+
+from runback.documents import catch_up, processing
+from runback.documents.work import (
+    CATCH_UP_KIND,
+    READ_KIND,
+    RECOGNISE_KIND,
+    CatchUpPayload,
+    ReadPayload,
+    RecognisePayload,
+)
 from runback.jobs.contracts import JobHandler, PeriodicJob
 
-HANDLERS: list[JobHandler] = []
+CATCH_UP_INTERVAL = timedelta(minutes=10)
 
-PERIODIC: list[PeriodicJob] = []
+HANDLERS: list[JobHandler] = [
+    JobHandler(READ_KIND, ReadPayload, "cpu", processing.read_file),
+    JobHandler(RECOGNISE_KIND, RecognisePayload, "cpu", processing.recognise),
+    JobHandler(CATCH_UP_KIND, CatchUpPayload, "cpu", catch_up.catch_up),
+]
+
+PERIODIC: list[PeriodicJob] = [
+    PeriodicJob(
+        CATCH_UP_KIND,
+        interval=lambda db: CATCH_UP_INTERVAL,
+        payloads=lambda db: {"all": CatchUpPayload()},
+    ),
+]
