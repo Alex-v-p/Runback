@@ -85,6 +85,50 @@ def test_a_share_that_is_gone_is_offline_as_a_whole(library: Library):
     assert library.snapshot() == before
 
 
+def test_a_share_that_is_gone_before_its_first_scan_does_not_stop_the_others(shares: Library):
+    shares.move(ARCHIVE, "aside")
+
+    shares.scan()
+
+    archive = shares.source(ARCHIVE)
+    assert (archive.health, archive.last_complete_scan_at, archive.identity) == ("offline", None, None)
+    assert shares.source(RECORDINGS).last_complete_scan_at is not None
+    assert shares.entry(SESSION_2).content_id is not None
+
+    shares.move("aside", ARCHIVE)
+    shares.scan()
+
+    assert shares.source(ARCHIVE).health == "healthy"
+    assert shares.source(ARCHIVE).last_complete_scan_at is not None
+
+
+def test_a_share_that_goes_away_during_its_first_scan_was_never_scanned(shares: Library, break_source):
+    class Disappearing(LocalFileSource):
+        def check(self, dataset_path: str) -> RootStatus:
+            archive = self._mount / ARCHIVE
+
+            # The source itself was reachable, so its datasets exist by now.
+            if self._root_path == ARCHIVE and archive.exists() and self._was_checked:
+                archive.rename(self._mount / "aside")
+
+            self._was_checked = True
+
+            return super().check(dataset_path)
+
+        _was_checked = False
+
+    break_source(Disappearing)
+
+    # The second scan finds datasets without a single entry.
+    for _ in range(2):
+        shares.scan()
+
+        assert shares.dataset(ARCHIVE).health == "offline"
+        assert shares.source(ARCHIVE).health == "offline"
+        assert shares.source(ARCHIVE).last_complete_scan_at is None
+        assert shares.source(RECORDINGS).last_complete_scan_at is not None
+
+
 def test_an_empty_share_is_not_an_emptied_one(library: Library):
     before = library.snapshot()
     library.move(ARCHIVE, "aside")

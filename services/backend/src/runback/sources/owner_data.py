@@ -55,7 +55,8 @@ def on_content(db: Session, content_id: UUID) -> OwnerData:
     recording = _recording_of(db, content_id)
 
     return OwnerData(
-        bookmarks=_count_marks(db, content_id),
+        bookmarks=_count(db, Moment, _owner_moments(content_id))
+        + _count(db, Bookmark, _page_bookmarks(content_id)),
         notes=_count(db, Note, _notes(content_id, recording)),
         has_position=db.get(PlaybackPosition, content_id) is not None,
         corrections=0
@@ -68,7 +69,7 @@ def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> O
     """What an earlier version has and the current one misses.
 
     Work on the whole recording is not left behind while another file still shows that recording, and
-    neither is a value that the owner also set for the current version.
+    neither is a value that the owner also set, or a page they also marked, for the current version.
     """
     recording = _recording_of(db, content_id)
     current = None if current_content_id is None else _recording_of(db, current_content_id)
@@ -80,11 +81,16 @@ def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> O
     if is_shown_by_a_file(db, content_id):
         recording = None
 
+    missed_pages = _page_bookmarks(content_id)
+
+    if current_content_id is not None:
+        missed_pages = and_(missed_pages, ~_page_is_marked(current_content_id))
+
     groups = [] if recording is None else _owner_groups(recording)
     missed_groups = [group for group in groups if group not in set_again]
 
     return OwnerData(
-        bookmarks=_count_marks(db, content_id),
+        bookmarks=_count(db, Moment, _owner_moments(content_id)) + _count(db, Bookmark, missed_pages),
         notes=_count(db, Note, _notes(content_id, recording)),
         has_position=db.get(PlaybackPosition, content_id) is not None and not has_newer_position,
         corrections=len(missed_groups)
@@ -493,10 +499,6 @@ def _move_position_back(
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def _count_marks(db: Session, content_id: UUID) -> int:
-    return _count(db, Moment, _owner_moments(content_id)) + _count(db, Bookmark, _page_bookmarks(content_id))
 
 
 def _count(db: Session, table: type[Base], condition: ColumnElement[bool]) -> int:

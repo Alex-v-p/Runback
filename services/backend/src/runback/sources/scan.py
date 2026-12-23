@@ -687,21 +687,25 @@ class _Conclusion:
         source.health = health
         source.health_detail = detail
         source.health_checked_at = self._now
-        in_use = set(self._db.scalars(select(Dataset.id).where(Dataset.source_id == source.id, _is_in_use())))
-        states_of_runs = [
-            self._runs[dataset.id].state for dataset in self._datasets.values() if dataset.id in in_use
-        ]
 
-        if target.is_whole and all(state == "complete" for state in states_of_runs):
-            source.last_complete_scan_at = self._now
-            source.identity = next(
-                dataset.identity
-                for dataset in self._datasets.values()
-                if dataset.source_id == source.id and dataset.relative_path == ""
-            )
+        if target.is_whole and target.health == "healthy":
+            self._save_complete_scan(source)
 
         if target.health in AWAY or before in AWAY:
             self._record_health(before, health, "source", source.id, source.display_name, detail)
+
+    def _save_complete_scan(self, source: Source) -> None:
+        """Only when every dataset in use was seen completely."""
+        in_use = set(self._db.scalars(select(Dataset.id).where(Dataset.source_id == source.id, _is_in_use())))
+        scanned = [dataset for dataset in self._datasets.values() if dataset.id in in_use]
+        # The loose items are always in use, so without them nothing was scanned.
+        root = next((dataset for dataset in scanned if dataset.relative_path == ""), None)
+
+        if root is None or any(self._runs[dataset.id].state != "complete" for dataset in scanned):
+            return
+
+        source.last_complete_scan_at = self._now
+        source.identity = root.identity
 
     def _asked_before(self, dataset_id: UUID, question: Question) -> bool:
         previous = open_question(self._db, dataset_id)
@@ -949,11 +953,11 @@ def _judge(
 
 def _is_in_use() -> ColumnElement[bool]:
     """Leaves out a year folder that is gone and that nothing is known about any more. One that refuses
-    to be opened is there, so it counts.
+    to be opened is there, so it counts. So does the source folder itself, whatever its state.
     """
-    return (Dataset.health != "offline") | exists().where(
-        Entry.dataset_id == Dataset.id, Entry.presence == "present"
-    )
+    has_entries = exists().where(Entry.dataset_id == Dataset.id, Entry.presence == "present")
+
+    return (Dataset.relative_path == "") | (Dataset.health != "offline") | has_entries
 
 
 def _is_other_disk(before: Json | None, now: Json) -> bool:

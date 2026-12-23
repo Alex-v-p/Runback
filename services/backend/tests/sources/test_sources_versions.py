@@ -166,6 +166,33 @@ def test_page_bookmarks_follow_only_to_pages_that_exist(library: Library):
     db.expire_all()
 
     assert [page.content_id for page in pages] == [new_content_id, old_content_id]
+    # The second page has no place in the new file, so the owner still gets to see it.
+    [changed] = versions.changed_files(db)
+    assert [version.owner_data.bookmarks for version in changed.versions] == [1, 1]
+
+
+def test_a_page_marked_again_in_the_new_version_is_not_left_behind(library: Library):
+    db = library.db
+    entry = library.entry(NOTES_PDF)
+    old_content_id = library.content_of(NOTES_PDF).id
+    old_page = Bookmark(entry_id=entry.id, content_id=old_content_id, page_number=3)
+    db.add(old_page)
+    db.flush()
+
+    library.write(NOTES_PDF, b"%PDF-1.4 another version")
+    library.scan()
+    new_content_id = library.content_of(NOTES_PDF).id
+    assert [file.entry.id for file in versions.changed_files(db)] == [entry.id]
+
+    db.add(Bookmark(entry_id=entry.id, content_id=new_content_id, page_number=3))
+    db.flush()
+    assert versions.changed_files(db) == []
+
+    versions.carry_over(db, entry.id, old_content_id, ignore)
+    db.expire_all()
+
+    assert old_page.content_id == old_content_id
+    assert versions.changed_files(db) == []
 
 
 # ---------------------------------------------------------------- what is really left behind
