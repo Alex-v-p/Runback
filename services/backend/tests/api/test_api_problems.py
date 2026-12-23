@@ -1,4 +1,6 @@
-"""The error format and the transaction around a request."""
+"""The error format, the log line and the transaction around a request."""
+
+import logging
 
 import pytest
 from fastapi import APIRouter
@@ -92,3 +94,13 @@ def test_handlers_see_the_correlation_id_of_their_request(failing_client: TestCl
 
 def test_a_failing_commit_is_not_reported_as_saved(failing_client: TestClient, committed_database):
     assert failing_client.get("/api/failing-commit").status_code == 500
+
+
+@pytest.mark.parametrize(("path", "status"), [("correlation", 200), ("crash", 500)])
+def test_a_request_is_logged_without_its_query(failing_client: TestClient, caplog, path: str, status: int):
+    with caplog.at_level(logging.INFO, logger="runback"):
+        response = failing_client.get(f"/api/{path}?q=private-words")
+
+    assert response.status_code == status
+    assert f"GET '/api/{path}' {status}" in caplog.text
+    assert "private-words" not in caplog.text

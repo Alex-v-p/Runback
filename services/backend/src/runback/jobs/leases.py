@@ -8,6 +8,7 @@ still tries to save is refused. All times are the database's, so worker clocks d
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
@@ -17,6 +18,7 @@ from runback.core.config import JobResource
 from runback.core.db import Json
 from runback.jobs.contracts import LeaseLost
 from runback.jobs.models import AttemptOutcome, Job, JobAttempt, JobState
+from runback.jobs.registry import find_handler
 
 FIRST_RETRY_DELAY = timedelta(seconds=10)
 LONGEST_RETRY_DELAY = timedelta(hours=1)
@@ -96,11 +98,20 @@ def finish_cancelled(db: Session, claimed: ClaimedJob) -> None:
     _release(db, lock_owned(db, claimed), "cancelled", "cancelled")
 
 
-def finish_paused(db: Session, claimed: ClaimedJob) -> None:
+def finish_stopped(db: Session, claimed: ClaimedJob, outcome: Literal["paused", "interrupted"]) -> None:
+    """Ends an attempt that `check_stop` broke off, by what the owner wants now.
+
+    The owner may have cancelled or resumed the job since `check_stop` looked.
+    """
     job = lock_owned(db, claimed)
-    # Pausing is not a failure, so it does not use up one of the attempts.
+
+    if job.cancel_requested_at is not None:
+        _release(db, job, "cancelled", "cancelled")
+        return
+
+    # Stopping is not a failure, so it does not use up one of the attempts.
     job.max_attempts += 1
-    _release(db, job, "paused", "paused")
+    _release(db, job, "paused" if job.pause_requested_at is not None else "queued", outcome)
 
 
 def finish_failed(
@@ -178,10 +189,39 @@ def _release(
     job.error_code = error_code
     job.error_detail = error_detail
 
-    if state in ("succeeded", "failed", "cancelled"):
+    is_finished = state in ("succeeded", "failed", "cancelled")
+
+    if is_finished:
         job.finished_at = func.clock_timestamp()
 
     _close_attempt(db, job, outcome, error_code, error_detail)
+    db.flush()
+
+    if is_finished and job.rerun_requested_at is not None:
+        _queue_again(db, job)
+
+
+def _queue_again(db: Session, job: Job) -> None:
+    """A fresh job for the same work, because its input may have changed after `job` read it."""
+    handler = find_handler(job.kind)
+
+    job.rerun_requested_at = None
+    db.add(
+        Job(
+            kind=job.kind,
+            payload=job.payload,
+            dedupe_key=job.dedupe_key,
+            resource=job.resource,
+            priority=job.priority,
+            max_attempts=handler.max_attempts if handler else 1,
+            correlation_id=job.correlation_id,
+            requested_by=job.requested_by,
+            parent_id=job.parent_id,
+            source_id=job.source_id,
+            target_type=job.target_type,
+            target_id=job.target_id,
+        )
+    )
     db.flush()
 
 

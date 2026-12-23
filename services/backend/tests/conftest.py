@@ -37,6 +37,8 @@ from runback.worker.loop import WorkerLoop
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = BACKEND_ROOT.parent.parent / "docs" / "handover" / "fixtures"
 
+STORE_NAMES = ("derived", "cache", "scratch", "exports", "saved")
+
 TEST_DATABASE_VARIABLE = "RUNBACK_TEST_DATABASE_URL"
 # A test that waits for its own lock fails instead of hanging the run.
 FAIL_ON_LONG_LOCK = {"options": "-c lock_timeout=10s"}
@@ -59,7 +61,7 @@ def stores(tmp_path: Path) -> Path:
     """The folder that holds this test's `sources` root and writable stores."""
     folder = tmp_path / "runback"
 
-    for name in ("sources", "derived", "cache", "scratch", "exports"):
+    for name in ("sources", *STORE_NAMES):
         (folder / name).mkdir(parents=True)
 
     return folder
@@ -77,7 +79,7 @@ def settings_environment(stores: Path, monkeypatch: pytest.MonkeyPatch) -> Itera
     monkeypatch.setenv("RUNBACK_SOURCES_ROOT", str(stores / "sources"))
     monkeypatch.setenv("RUNBACK_DEMO_FIXTURES_DIR", str(FIXTURES))
 
-    for name in ("derived", "cache", "scratch", "exports"):
+    for name in STORE_NAMES:
         monkeypatch.setenv(f"RUNBACK_{name.upper()}_DIR", str(stores / name))
 
     get_settings.cache_clear()

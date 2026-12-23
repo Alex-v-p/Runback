@@ -28,8 +28,9 @@ def test_the_mode_must_be_chosen(monkeypatch):
         Settings()
 
 
-def test_a_store_inside_the_sources_is_refused(monkeypatch, stores: Path):
-    monkeypatch.setenv("RUNBACK_CACHE_DIR", str(stores / "sources" / "cache"))
+@pytest.mark.parametrize("store", ["CACHE", "SAVED"])
+def test_a_store_inside_the_sources_is_refused(monkeypatch, stores: Path, store: str):
+    monkeypatch.setenv(f"RUNBACK_{store}_DIR", str(stores / "sources" / "store"))
 
     with pytest.raises(ValidationError, match="overlap"):
         Settings()

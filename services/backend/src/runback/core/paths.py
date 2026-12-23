@@ -1,6 +1,11 @@
-"""Resolving a stored relative path inside its root, without ever leaving it."""
+"""Storing a relative path as text, and resolving it inside its root without ever leaving it."""
 
+import os
+import re
 from pathlib import Path
+
+# A byte that is not UTF-8 (a lone surrogate in Python), or a backslash that would read as such an escape.
+NEEDS_ESCAPE = re.compile(r"[\udc80-\udcff]|\\(?=x[0-9a-f]{2})")
 
 
 class UnsafePath(Exception):
@@ -33,3 +38,14 @@ def resolve_inside(root: Path, relative_path: str) -> Path:
         raise UnsafePath("The path leads outside its root.")
 
     return real_path
+
+
+def storable_path(relative_path: str) -> tuple[str, bytes | None]:
+    """A path from the file system as PostgreSQL text, plus its exact bytes when the two differ.
+
+    Bytes that are not UTF-8 become `\\xe9` and so on. Different paths always get different texts:
+    a name that literally contains such an escape is escaped as well.
+    """
+    escaped = NEEDS_ESCAPE.sub(lambda found: f"\\x{os.fsencode(found.group())[0]:02x}", relative_path)
+
+    return escaped, None if escaped == relative_path else os.fsencode(relative_path)

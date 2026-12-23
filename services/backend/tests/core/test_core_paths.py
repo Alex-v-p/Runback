@@ -1,8 +1,9 @@
+import os
 from pathlib import Path
 
 import pytest
 
-from runback.core.paths import UnsafePath, resolve_inside
+from runback.core.paths import UnsafePath, resolve_inside, storable_path
 
 
 @pytest.fixture
@@ -37,3 +38,19 @@ def test_a_symlink_inside_the_root_is_followed(root: Path):
     (root / "latest").symlink_to("2024")
 
     assert resolve_inside(root, "latest") == root / "2024"
+
+
+def test_paths_that_are_not_utf_8_are_stored_without_colliding():
+    paths = [
+        os.fsdecode(name)
+        for name in (b"caf\xe9/a.mp4", b"caf\xe8/a.mp4", b"caf\\xe9/a.mp4", b"caf\\x5cxe9/a.mp4")
+    ]
+    stored = [storable_path(path) for path in paths]
+
+    assert stored[0] == ("caf\\xe9/a.mp4", b"caf\xe9/a.mp4")
+    assert len({text for text, _ in stored}) == len(paths)
+    assert [os.fsdecode(exact or b"") for _, exact in stored] == paths
+
+
+def test_an_ordinary_path_is_stored_as_it_is():
+    assert storable_path("Café/ses\\sion.mp4") == ("Café/ses\\sion.mp4", None)

@@ -12,6 +12,7 @@ from runback.sources.contracts import (
     ContentHandle,
     ContentUnavailable,
     FileErrorCode,
+    FileFacts,
     FileSource,
     FileSourceError,
     UnavailableReason,
@@ -47,7 +48,7 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
         select(Entry, Source, Dataset)
         .join(Source, Source.id == Entry.source_id)
         .join(Dataset, Dataset.id == Entry.dataset_id)
-        .where(Entry.content_id == content_id, Source.enabled)
+        .where(Entry.content_id == content_id, Source.enabled, Source.removed_at.is_(None))
         .order_by(Entry.id)
     ).all()
     expected_size = db.scalar(select(Content.size_bytes).where(Content.id == content_id))
@@ -69,8 +70,7 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
             reasons.add(REASON_BY_FILE_ERROR[error.code])
             continue
 
-        # Replaced since the last scan: serving it would show other footage under this name.
-        if facts.kind != "file" or facts.size_bytes != expected_size:
+        if facts.size_bytes != expected_size or _was_replaced(entry, facts):
             reasons.add("changed")
             continue
 
@@ -80,7 +80,7 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
 
 
 def entry_path(entry: Entry) -> str:
-    """The path that opens the file, also when its name is not valid UTF-8."""
+    """The path that opens the file, also when `relative_path` is an escaped form of it."""
     return entry.relative_path if entry.path_bytes is None else os.fsdecode(entry.path_bytes)
 
 
@@ -94,6 +94,16 @@ def announce_content_ready(db: Session, content: Content, entry: Entry) -> None:
 
     for listener in CONTENT_LISTENERS:
         listener(db, content, entry)
+
+
+def _was_replaced(entry: Entry, facts: FileFacts) -> bool:
+    """Whether the file changed since the last scan: it may show other footage under this name.
+
+    `FileFacts` and PostgreSQL both keep microseconds, so an untouched file compares equal.
+    """
+    return (
+        facts.kind != "file" or facts.size_bytes != entry.size_bytes or facts.modified_at != entry.modified_at
+    )
 
 
 def _known_problem(entry: Entry, source: Source, dataset: Dataset) -> UnavailableReason | None:

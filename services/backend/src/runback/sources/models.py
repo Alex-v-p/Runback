@@ -162,6 +162,14 @@ class ContentMatch(Base):
         one_of("reason", MatchReason),
         one_of("state", ReviewState),
         CheckConstraint("content_id <> other_content_id", name="two_contents"),
+        # In either order, so a pair the owner rejected is not suggested again.
+        Index(
+            "uq_content_match_pair",
+            "reason",
+            text("LEAST(content_id, other_content_id)"),
+            text("GREATEST(content_id, other_content_id)"),
+            unique=True,
+        ),
     )
 
 
@@ -179,7 +187,8 @@ class Entry(Base):
     kind: Mapped[EntryKind] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     relative_path: Mapped[str] = mapped_column(Text)
-    # Only for names that are not valid UTF-8: the exact bytes needed to open the file.
+    # The exact bytes needed to open the file, when `relative_path` is an escaped form of them: some
+    # part of the path, a parent folder included, is not valid UTF-8. Both come from `storable_path`.
     path_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
     name_key: Mapped[str] = mapped_column(Text)
     # "C" collation: natural_sort_key relies on plain byte order.

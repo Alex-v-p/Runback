@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     cache_dir: Path = Path("/data/cache")
     scratch_dir: Path = Path("/data/scratch")
     exports_dir: Path = Path("/data/exports")
+    # What the owner chose to keep, such as single frames. Not rebuildable, so part of a backup.
+    saved_dir: Path = Path("/data/saved")
+    # Set by compose.real.yaml: a host folder is mounted at `sources_root`, not the demo volume.
+    host_sources: bool = False
 
     # Guards the first-time setup page. Without it, setup stays closed.
     setup_token: SecretStr | None = None
@@ -58,6 +62,7 @@ class Settings(BaseSettings):
             "RUNBACK_CACHE_DIR": self.cache_dir,
             "RUNBACK_SCRATCH_DIR": self.scratch_dir,
             "RUNBACK_EXPORTS_DIR": self.exports_dir,
+            "RUNBACK_SAVED_DIR": self.saved_dir,
         }
 
     @property

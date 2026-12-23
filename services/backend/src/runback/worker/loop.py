@@ -37,7 +37,7 @@ class WorkerLoop:
         self._stop = threading.Event()
 
     def stop(self) -> None:
-        """Finishes the current job, then ends `run`."""
+        """Ends `run` after the current job, which goes back to the queue at its next `check_stop`."""
         self._stop.set()
 
     def run(self) -> None:
@@ -61,5 +61,7 @@ class WorkerLoop:
         if claimed is None:
             return False
 
-        run_claimed_job(claimed, scratch_root=self._scratch_root, lease=self._lease)
+        run_claimed_job(
+            claimed, scratch_root=self._scratch_root, lease=self._lease, worker_stopping=self._stop
+        )
         return True

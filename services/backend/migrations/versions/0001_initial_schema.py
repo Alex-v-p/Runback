@@ -175,6 +175,29 @@ def upgrade() -> None:
         postgresql_ops={"title_key": "gin_trgm_ops"},
     )
     op.create_table(
+        "source",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("key", sa.Text(), nullable=False),
+        sa.Column("display_name", sa.Text(), nullable=False),
+        sa.Column("root_path", sa.Text(), nullable=False),
+        sa.Column("origin", sa.Text(), nullable=False),
+        sa.Column("enabled", sa.Boolean(), nullable=False),
+        sa.Column("identity", postgresql.JSONB(none_as_null=True, astext_type=sa.Text()), nullable=True),
+        sa.Column("health", sa.Text(), nullable=False),
+        sa.Column("health_detail", sa.Text(), nullable=True),
+        sa.Column("health_checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_complete_scan_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("removed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "health IN ('healthy', 'degraded', 'offline', 'denied', 'unverified', 'unknown')",
+            name=op.f("ck_source_health"),
+        ),
+        sa.CheckConstraint("origin IN ('demo', 'configured')", name=op.f("ck_source_origin")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_source")),
+        sa.UniqueConstraint("key", name=op.f("uq_source_key")),
+    )
+    op.create_table(
         "job",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
@@ -191,6 +214,7 @@ def upgrade() -> None:
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("cancel_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("pause_requested_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("rerun_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("progress_done", sa.Double(), nullable=True),
         sa.Column("progress_total", sa.Double(), nullable=True),
         sa.Column("progress_unit", sa.Text(), nullable=True),
@@ -201,6 +225,9 @@ def upgrade() -> None:
         sa.Column("correlation_id", sa.Uuid(), nullable=True),
         sa.Column("requested_by", sa.Text(), nullable=False),
         sa.Column("parent_id", sa.Uuid(), nullable=True),
+        sa.Column("source_id", sa.Uuid(), nullable=True),
+        sa.Column("target_type", sa.Text(), nullable=True),
+        sa.Column("target_id", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
@@ -212,10 +239,13 @@ def upgrade() -> None:
             name=op.f("ck_job_state"),
         ),
         sa.ForeignKeyConstraint(["parent_id"], ["job.id"], name=op.f("fk_job_parent_id_job")),
+        sa.ForeignKeyConstraint(["source_id"], ["source.id"], name=op.f("fk_job_source_id_source")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_job")),
     )
     op.create_index(op.f("ix_job_correlation_id"), "job", ["correlation_id"], unique=False)
     op.create_index(op.f("ix_job_parent_id"), "job", ["parent_id"], unique=False)
+    op.create_index(op.f("ix_job_source_id_state"), "job", ["source_id", "state"], unique=False)
+    op.create_index(op.f("ix_job_target_type_target_id"), "job", ["target_type", "target_id"], unique=False)
     op.create_index(
         op.f("ix_job_state_resource_priority_created_at"),
         "job",
@@ -264,29 +294,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_saved_search")),
     )
     op.create_table(
-        "source",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("key", sa.Text(), nullable=False),
-        sa.Column("display_name", sa.Text(), nullable=False),
-        sa.Column("root_path", sa.Text(), nullable=False),
-        sa.Column("origin", sa.Text(), nullable=False),
-        sa.Column("enabled", sa.Boolean(), nullable=False),
-        sa.Column("identity", postgresql.JSONB(none_as_null=True, astext_type=sa.Text()), nullable=True),
-        sa.Column("health", sa.Text(), nullable=False),
-        sa.Column("health_detail", sa.Text(), nullable=True),
-        sa.Column("health_checked_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("last_complete_scan_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("removed_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint(
-            "health IN ('healthy', 'degraded', 'offline', 'denied', 'unverified', 'unknown')",
-            name=op.f("ck_source_health"),
-        ),
-        sa.CheckConstraint("origin IN ('demo', 'configured')", name=op.f("ck_source_origin")),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_source")),
-        sa.UniqueConstraint("key", name=op.f("uq_source_key")),
-    )
-    op.create_table(
         "content_match",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("content_id", sa.Uuid(), nullable=False),
@@ -314,6 +321,16 @@ def upgrade() -> None:
     op.create_index(op.f("ix_content_match_content_id"), "content_match", ["content_id"], unique=False)
     op.create_index(
         op.f("ix_content_match_other_content_id"), "content_match", ["other_content_id"], unique=False
+    )
+    op.create_index(
+        "uq_content_match_pair",
+        "content_match",
+        [
+            "reason",
+            sa.text("LEAST(content_id, other_content_id)"),
+            sa.text("GREATEST(content_id, other_content_id)"),
+        ],
+        unique=True,
     )
     op.create_table(
         "copy_candidate",
@@ -343,6 +360,16 @@ def upgrade() -> None:
     op.create_index(op.f("ix_copy_candidate_content_id"), "copy_candidate", ["content_id"], unique=False)
     op.create_index(
         op.f("ix_copy_candidate_other_content_id"), "copy_candidate", ["other_content_id"], unique=False
+    )
+    op.create_index(
+        "uq_copy_candidate_pair",
+        "copy_candidate",
+        [
+            "relation",
+            sa.text("LEAST(content_id, other_content_id)"),
+            sa.text("GREATEST(content_id, other_content_id)"),
+        ],
+        unique=True,
     )
     op.create_table(
         "dataset",
@@ -464,7 +491,8 @@ def upgrade() -> None:
         sa.Column("width", sa.Integer(), nullable=True),
         sa.Column("height", sa.Integer(), nullable=True),
         sa.Column("orientation", sa.Integer(), nullable=True),
-        sa.Column("taken_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("taken_local", sa.DateTime(timezone=False), nullable=True),
+        sa.Column("taken_utc_offset_minutes", sa.Integer(), nullable=True),
         sa.Column("error_code", sa.Text(), nullable=True),
         sa.Column("error_detail", sa.Text(), nullable=True),
         sa.CheckConstraint("state IN ('ok', 'failed')", name=op.f("ck_image_info_state")),
@@ -485,7 +513,7 @@ def upgrade() -> None:
         sa.Column("error_code", sa.Text(), nullable=True),
         sa.Column("error_detail", sa.Text(), nullable=True),
         sa.CheckConstraint(
-            "outcome IN ('succeeded', 'failed', 'retrying', 'cancelled', 'paused', 'lost')",
+            "outcome IN ('succeeded', 'failed', 'retrying', 'cancelled', 'paused', 'interrupted', 'lost')",
             name=op.f("ck_job_attempt_outcome"),
         ),
         sa.ForeignKeyConstraint(["job_id"], ["job.id"], name=op.f("fk_job_attempt_job_id_job")),
@@ -656,6 +684,7 @@ def upgrade() -> None:
         sa.Column("game_id", sa.Uuid(), nullable=True),
         sa.Column("game_origin", sa.Text(), nullable=True),
         sa.Column("playthrough_id", sa.Uuid(), nullable=True),
+        sa.Column("playthrough_origin", sa.Text(), nullable=True),
         sa.Column("title", sa.Text(), nullable=True),
         sa.Column("position", sa.Integer(), nullable=True),
         sa.Column("recorded_local", sa.DateTime(timezone=False), nullable=True),
@@ -668,6 +697,9 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("origin IN ('suggested', 'owner')", name=op.f("ck_recording_origin")),
         sa.CheckConstraint("game_origin IN ('suggested', 'owner')", name=op.f("ck_recording_game_origin")),
+        sa.CheckConstraint(
+            "playthrough_origin IN ('suggested', 'owner')", name=op.f("ck_recording_playthrough_origin")
+        ),
         sa.CheckConstraint(
             "recorded_origin IN ('owner', 'file_name', 'year_folder')",
             name=op.f("ck_recording_recorded_origin"),
@@ -741,11 +773,39 @@ def upgrade() -> None:
     op.create_table(
         "bookmark",
         sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("moment_id", sa.Uuid(), nullable=False),
+        sa.Column("moment_id", sa.Uuid(), nullable=True),
+        sa.Column("entry_id", sa.Uuid(), nullable=True),
+        sa.Column("content_id", sa.Uuid(), nullable=True),
+        sa.Column("page_number", sa.Integer(), nullable=True),
+        sa.Column("title", sa.Text(), nullable=True),
+        sa.Column("note", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("num_nonnulls(moment_id, entry_id) = 1", name=op.f("ck_bookmark_one_target")),
+        sa.CheckConstraint(
+            "page_number IS NULL OR (page_number >= 1 AND entry_id IS NOT NULL AND content_id IS NOT NULL)",
+            name=op.f("ck_bookmark_page_of_a_file"),
+        ),
+        sa.ForeignKeyConstraint(["content_id"], ["content.id"], name=op.f("fk_bookmark_content_id_content")),
+        sa.ForeignKeyConstraint(["entry_id"], ["entry.id"], name=op.f("fk_bookmark_entry_id_entry")),
         sa.ForeignKeyConstraint(["moment_id"], ["moment.id"], name=op.f("fk_bookmark_moment_id_moment")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bookmark")),
+    )
+    op.create_index(op.f("ix_bookmark_content_id"), "bookmark", ["content_id"], unique=False)
+    op.create_index(
+        "uq_bookmark_live_entry",
+        "bookmark",
+        ["entry_id"],
+        unique=True,
+        postgresql_where=sa.text("deleted_at IS NULL AND page_number IS NULL"),
+    )
+    op.create_index(
+        "uq_bookmark_live_page",
+        "bookmark",
+        ["entry_id", "content_id", "page_number"],
+        unique=True,
+        postgresql_where=sa.text("deleted_at IS NULL AND page_number IS NOT NULL"),
     )
     op.create_index(
         "uq_bookmark_live_moment",

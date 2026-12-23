@@ -1,6 +1,7 @@
-"""Errors as `application/problem+json`, and the correlation id every request gets."""
+"""Errors as `application/problem+json`, and the correlation id and log line every request gets."""
 
 import logging
+import time
 from http import HTTPStatus
 from typing import Any
 from uuid import UUID
@@ -39,7 +40,11 @@ class ProblemResponse(JSONResponse):
 
 
 class CorrelationMiddleware:
-    """Gives each request an id of our own making; one sent by the client is not trusted."""
+    """Gives each request an id of our own making; one sent by the client is not trusted.
+
+    Also logs the request, instead of Uvicorn: its access log shows the query string, which holds
+    the owner's search words.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
@@ -51,15 +56,28 @@ class CorrelationMiddleware:
 
         correlation_id = new_id()
         scope.setdefault("state", {})["correlation_id"] = correlation_id
+        started = time.monotonic()
+        # What the client gets when the app raises before it answers.
+        status = 500
 
         async def send_with_id(message: Message) -> None:
+            nonlocal status
+
             if message["type"] == "http.response.start":
+                status = message["status"]
                 MutableHeaders(scope=message)[CORRELATION_HEADER] = str(correlation_id)
 
             await send(message)
 
-        with correlation(correlation_id):
-            await self._app(scope, receive, send_with_id)
+        try:
+            with correlation(correlation_id):
+                await self._app(scope, receive, send_with_id)
+        finally:
+            duration_ms = round((time.monotonic() - started) * 1000)
+            # %r: a path may hold a line break, which would fake a second log line.
+            logger.info(
+                "%s %r %d %d ms %s", scope["method"], scope["path"], status, duration_ms, correlation_id
+            )
 
 
 def install_problem_handlers(app: FastAPI) -> None:

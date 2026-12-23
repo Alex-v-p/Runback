@@ -19,6 +19,8 @@ from runback.api.security import SESSION_REQUIRED
 from runback.core.config import get_settings
 from runback.core.db import configure_database, create_database_engine, session_scope
 from runback.core.library_mode import ensure_library_mode
+from runback.core.logs import configure_logging
+from runback.demo.service import ensure_sources_match_mode
 from runback.features import PUBLIC_ROUTERS, ROUTERS
 
 API_PREFIX = "/api"
@@ -29,7 +31,12 @@ MAX_BODY_BYTES = 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    configure_logging()
     settings = get_settings()
+
+    # Raises StartupRefused, like the check below. First: a wrong mount must not stamp the database.
+    ensure_sources_match_mode(settings)
+
     engine = create_database_engine(settings.database_url.get_secret_value())
     configure_database(engine)
 

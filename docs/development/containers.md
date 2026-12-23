@@ -2,17 +2,20 @@
 
 Builds, dependency installs and locks, generators, migrations and the running app all use Docker. Git, editing and search run on the host.
 
-- `compose.yaml` is the production-like stack (`./scripts/up`); `compose.dev.yaml` adds live reload.
+- `compose.yaml` is the production-like stack (`./scripts/up`); `compose.dev.yaml` adds live reload, and `compose.real.yaml` replaces the demo library with real recordings.
 - `./scripts/up-dev` starts the dev stack of the main checkout, after `cp .env.example .env`. `npm run wt:up -- <name>` starts a worktree's own stack, with project `runback-wt-<name>`, its own volumes and its own ports (`52x0` web, `92x0` API; the main checkout uses 5200 and 9200).
+- Open a worktree's app as `http://<name>.localhost:<web port>`, not as `localhost`: browsers share cookies between the ports of one host, so stacks on the same host name would sign each other out.
 - Names the scripts rely on: services `web` (port 8080), `api` (port 8000), `worker` and `postgres` (user and database `runback`, `POSTGRES_PASSWORD`); a `development` build target in `apps/web/Dockerfile` and `services/backend/Dockerfile`; placeholder values in `.env.example` that are enough to start the demo.
 - Docker is shared with other projects. Never stop or remove containers, volumes or projects you did not start.
 
 ## The stack
 
 - `migrate` (`alembic upgrade head`) and `demo-library` (`python -m runback.demo`) run once and exit. The API and the worker wait for both.
-- `demo-library` is the only service that can write to the demo volume; it does nothing when `RUNBACK_MODE` is `real`. The API and the worker see `/sources` read-only. For real recordings, `RUNBACK_SOURCES_PATH` puts a host folder there instead. Never add `:z` or `:Z` to that mount: it relabels the originals.
+- `demo-library` is the only service that can write to the demo volume; it does nothing when `RUNBACK_MODE` is `real`. The API and the worker see `/sources` read-only. For real recordings, set `RUNBACK_SOURCES_PATH`: `up`, `up-dev` and `wt:up` then add `compose.real.yaml`, which mounts that folder instead. It must exist, because Docker would otherwise create it, possibly on the NAS. Never add `:z` or `:Z` to that mount: it relabels the originals.
+- The API and the worker refuse to start when `RUNBACK_MODE` does not match what is mounted: a demo needs the marker of the demo builder, a real library needs `compose.real.yaml`.
 - A stack holds one demo library and one mode. To change either, use another stack, or remove this one with its volumes.
-- Volumes: `postgres`, `demo-library`, `derived`, `cache`, `scratch` and `exports`.
+- Volumes: `postgres`, `demo-library`, `derived`, `cache`, `scratch`, `exports` and `saved`. A backup needs `postgres` and `saved`.
+- Logs never hold a query string, because it contains the owner's search words: Uvicorn's access log is off, the API logs its own requests, and nginx logs the path only.
 - Containers in `compose.yaml` run without root, with a read-only file system and a memory limit. Ports are bound to this computer.
 
 ## Live reload

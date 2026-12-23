@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -27,8 +27,18 @@ def enqueue(
     requested_by: Actor,
     run_after: datetime | None = None,
     parent_id: UUID | None = None,
+    source_id: UUID | None = None,
+    target_type: str | None = None,
+    target_id: str | None = None,
 ) -> Job:
-    """Adds a job in the caller's transaction, or returns the active one with this dedupe key."""
+    """Adds a job in the caller's transaction, or returns the active one with this dedupe key.
+
+    An active job that has already started may have read its input before the caller changed it. The
+    same work then runs once more, as a new job after this one ends. That job repeats the first
+    payload, so the dedupe key must cover everything in the payload that matters.
+
+    A job about a file names its source and its target.
+    """
     handler = find_handler(kind)
 
     if handler is None:
@@ -50,6 +60,9 @@ def enqueue(
             correlation_id=correlation_id or current_correlation_id(),
             requested_by=_requester(requested_by),
             parent_id=parent_id,
+            source_id=source_id,
+            target_type=target_type,
+            target_id=target_id,
         )
         .on_conflict_do_nothing(index_elements=[Job.kind, Job.dedupe_key], index_where=ACTIVE_JOB_PREDICATE)
         .returning(Job)
@@ -62,15 +75,28 @@ def enqueue(
         if added is not None:
             return added
 
-        active = _find_active(db, kind, dedupe_key)
+        # The lock lasts until the caller commits: until then the job can neither start nor end.
+        active = db.scalars(
+            _active_jobs(kind, dedupe_key)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        ).one_or_none()
 
-        if active is not None:
-            return active
+        if active is None:
+            continue
+
+        if active.attempts > 0:
+            active.rerun_requested_at = clock.now()
+            db.flush()
+
+        return active
 
 
 def request_cancel(db: Session, job_id: UUID) -> Job:
     """A running job stops at its next `check_stop`. A finished job stays as it is."""
     job = _lock_job(db, job_id)
+    # Also takes back a rerun that was asked for before.
+    job.rerun_requested_at = None
 
     if job.state in ("queued", "paused"):
         job.state = "cancelled"
@@ -119,7 +145,7 @@ def retry(db: Session, job_id: UUID) -> Job:
     if job.state not in ("failed", "cancelled"):
         raise _wrong_state(job, "retried")
 
-    if _find_active(db, job.kind, job.dedupe_key) is not None:
+    if db.scalars(_active_jobs(job.kind, job.dedupe_key)).one_or_none() is not None:
         raise Conflict("The same work is already waiting or running.", code="job_already_active")
 
     handler = find_handler(job.kind)
@@ -147,10 +173,9 @@ def set_priority(db: Session, job_id: UUID, priority: int) -> Job:
     return job
 
 
-def _find_active(db: Session, kind: str, dedupe_key: str) -> Job | None:
-    return db.scalars(
-        select(Job).where(Job.kind == kind, Job.dedupe_key == dedupe_key, Job.state.in_(ACTIVE_STATES))
-    ).one_or_none()
+def _active_jobs(kind: str, dedupe_key: str) -> Select[Job]:
+    """At most one, by the partial unique index."""
+    return select(Job).where(Job.kind == kind, Job.dedupe_key == dedupe_key, Job.state.in_(ACTIVE_STATES))
 
 
 def _lock_job(db: Session, job_id: UUID) -> Job:

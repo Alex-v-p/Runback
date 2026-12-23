@@ -12,7 +12,7 @@ from runback.core.enums import one_of
 from runback.core.ids import new_id
 
 JobState = Literal["queued", "running", "paused", "succeeded", "failed", "cancelled"]
-AttemptOutcome = Literal["succeeded", "failed", "retrying", "cancelled", "paused", "lost"]
+AttemptOutcome = Literal["succeeded", "failed", "retrying", "cancelled", "paused", "interrupted", "lost"]
 
 # While a job is in one of these states, no second job with the same kind and dedupe key exists.
 ACTIVE_STATES: tuple[JobState, ...] = ("queued", "running", "paused")
@@ -41,6 +41,8 @@ class Job(Base):
     lease_expires_at: Mapped[datetime | None]
     cancel_requested_at: Mapped[datetime | None]
     pause_requested_at: Mapped[datetime | None]
+    # The same work was asked for after this job had started: it is queued again when this job ends.
+    rerun_requested_at: Mapped[datetime | None]
 
     progress_done: Mapped[float | None]
     progress_total: Mapped[float | None]
@@ -53,6 +55,10 @@ class Job(Base):
     correlation_id: Mapped[UUID | None] = mapped_column(index=True)
     requested_by: Mapped[str] = mapped_column(Text)
     parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id"), index=True)
+    # What the job is about, so that work can be counted and retried per source and per file.
+    source_id: Mapped[UUID | None] = mapped_column(ForeignKey("source.id"))
+    target_type: Mapped[str | None] = mapped_column(Text)
+    target_id: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
@@ -68,6 +74,8 @@ class Job(Base):
             postgresql_where=ACTIVE_JOB_PREDICATE,
         ),
         Index(None, "state", "resource", "priority", "created_at"),
+        Index(None, "source_id", "state"),
+        Index(None, "target_type", "target_id"),
     )
 
 

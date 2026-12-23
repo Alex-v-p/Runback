@@ -3,9 +3,16 @@ from pathlib import Path
 
 import pytest
 
+from runback.core.config import Settings
+from runback.core.errors import StartupRefused
 from runback.demo import service
 from runback.demo.__main__ import main
-from runback.demo.service import MARKER_NAME, DemoLibraryError, build_demo_library
+from runback.demo.service import (
+    MARKER_NAME,
+    DemoLibraryError,
+    build_demo_library,
+    ensure_sources_match_mode,
+)
 from tests.conftest import FIXTURES
 
 ANSWER_KEYS = {"expected.json", "labels.json", "manifest.json"}
@@ -113,3 +120,32 @@ def test_nothing_is_built_for_a_real_library(sources: Path, monkeypatch):
 
     assert main() == 0
     assert list(sources.iterdir()) == []
+
+
+def test_a_demo_starts_on_its_own_library_only(sources: Path, monkeypatch):
+    with pytest.raises(StartupRefused):
+        ensure_sources_match_mode(Settings())
+
+    build_demo_library(sources, FIXTURES, "signal-ridge")
+
+    with pytest.raises(StartupRefused, match="signal-ridge"):
+        ensure_sources_match_mode(Settings())
+
+    monkeypatch.setenv("RUNBACK_DEMO_LIBRARY", "signal-ridge")
+    ensure_sources_match_mode(Settings())
+
+
+def test_a_real_library_starts_on_mounted_recordings_only(sources: Path, monkeypatch):
+    monkeypatch.setenv("RUNBACK_MODE", "real")
+
+    with pytest.raises(StartupRefused):
+        ensure_sources_match_mode(Settings())
+
+    # Empty is fine: a share that is offline must not stop the app.
+    monkeypatch.setenv("RUNBACK_HOST_SOURCES", "true")
+    ensure_sources_match_mode(Settings())
+
+    (sources / MARKER_NAME).write_text("not JSON", encoding="utf-8")
+
+    with pytest.raises(StartupRefused):
+        ensure_sources_match_mode(Settings())

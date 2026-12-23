@@ -10,13 +10,20 @@ import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('./check-changed.mjs', import.meta.url))
 
-// Stands in for Docker: every command passes, except pytest, which ends as the test asks.
+// Stands in for Docker: every command passes, except pytest, which ends as the test asks. With
+// FAKE_EXPECT_LOCK it also fails when the build lock is free during a build or held at another time.
 const FAKE_DOCKER = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
 
 const args = process.argv.slice(2)
 const idFile = args[args.indexOf('--iidfile') + 1]
 
+if (process.env.FAKE_EXPECT_LOCK) {
+  const isLocked = spawnSync('flock', ['-n', process.env.FAKE_EXPECT_LOCK, 'true']).status !== 0
+
+  if (isLocked !== (args[0] === 'build')) process.exit(1)
+}
 if (args[0] === 'build') writeFileSync(idFile, 'sha256:synthetic')
 if (args.includes('pytest') && args.includes('-q') && args.some((item) => item.startsWith('tests/test_new'))) {
   console.log(process.env.FAKE_PYTEST_OUTPUT)
@@ -59,6 +66,7 @@ function runWithNewFiles(files, environment, options) {
       encoding: 'utf8',
       env: {
         ...process.env,
+        RUNBACK_BUILD_LOCK: '',
         PATH: join(directory, 'bin') + delimiter + process.env.PATH,
         ...environment,
       },
@@ -121,4 +129,18 @@ test('a file name that every feature has selects the tests of its own feature on
 
   assert.match(pytestCommand, /test_games_rules\.py/)
   assert.doesNotMatch(pytestCommand, /test_jobs_leases\.py/)
+})
+
+test('the build lock is held during image builds only', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'build-lock-'))
+  const lock = join(directory, 'lock')
+
+  try {
+    const files = { added: { 'services/backend/tests/test_other.py': '' } }
+    const result = runWithNewFiles(files, { RUNBACK_BUILD_LOCK: lock, FAKE_EXPECT_LOCK: lock }, [])
+
+    assert.equal(result.status, 0, result.stdout)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

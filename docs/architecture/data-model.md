@@ -18,7 +18,7 @@ One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns 
 
 ## Conventions
 
-- Ids are UUIDv7, times are `timestamptz` in UTC (except `recording.recorded_local`), positions are integer milliseconds and intervals are half-open.
+- Ids are UUIDv7, times are `timestamptz` in UTC (except `recording.recorded_local` and `image_info.taken_local`), positions are integer milliseconds and intervals are half-open.
 - Enums are `text` with a CHECK. The allowed values are a `Literal` in the owning `models.py`.
 - Every foreign key has an index, and none cascades: removing something is always an explicit step.
 - Defaults are set by the models, not by the database.
@@ -26,7 +26,7 @@ One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns 
 
 ## Location and availability
 
-- `source.root_path` is relative to `RUNBACK_SOURCES_ROOT`. `entry.relative_path` is relative to its source, also for entries in a year dataset. `entry.path_bytes` is only set for a name that is not valid UTF-8.
+- `source.root_path` is relative to `RUNBACK_SOURCES_ROOT`. `entry.relative_path` is relative to its source, also for entries in a year dataset. When any part of a path is not valid UTF-8, `relative_path` and `name` hold an escaped form and `entry.path_bytes` the exact bytes of the whole path. `core.paths.storable_path` makes both, so that different paths never get the same text.
 - Each source has a dataset with path `''` for loose items. Each year folder is its own dataset, so one can be offline alone.
 - "Offline" is never written to an entry. Readers derive availability from the health of the source and dataset plus `entry.presence`.
 - `dataset.identity` holds the file system facts of the last confirmed scan (device, file system type, top-level names). It only hints that another disk is mounted at that path; comparing the known entries decides. Until then the dataset is `unverified`, and a scan that stops for the owner is `needs_confirmation`.
@@ -40,16 +40,21 @@ One PostgreSQL schema, created by Alembic revision `0001`. Each table's columns 
 - `content` is one row per distinct file content. Exact duplicates, proven by a `full` fingerprint, share it and keep their own entries. Files that only share a `sampled` fingerprint get a row each and a `content_match`.
 - Everything the owner makes hangs on `content`, `recording` or `entry`, never on a path.
 - A `recording` is one logical session of play. Every video content gets one with a single `rendition`, until a pair of copies is confirmed. PDFs and images never get one.
-- `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known.
-- A `moment` is stored once and reused by bookmarks, search and recaps. Its positions are on the timeline of its `content_id`. A moment has at most one live `bookmark`.
+- `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known. `image_info.taken_local` works the same way; `taken_utc_offset_minutes` is only set when the file states it.
+- `recording.game_origin` and `playthrough_origin` say who chose the value. `owner` also counts when the value is NULL: the owner took the recording out, and grouping must not put it back.
+- A pair of contents has one `copy_candidate` per relation and one `content_match` per reason, in either order. A rejected pair therefore stays rejected.
+- A `moment` is stored once and reused by bookmarks, search and recaps. Its positions are on the timeline of its `content_id`.
+- A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes.
 - `game_rule` holds owner corrections only; a folder rule points at the directory's entry. A NULL `game_id` there means "not a game, or unknown". `game_assignment` is the result: it can be recomputed at any time, and rules always win.
 
 ## History and jobs
 
 - `activity_event` is append-only: a trigger rejects UPDATE and DELETE. A correction is a new event that refers to the old one.
 - An event is written in the same transaction as the change. A repeated `idempotency_key` adds nothing.
-- At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index).
+- At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index). Asking for the same work after the job started sets `rerun_requested_at`: when the job ends, a fresh one is queued, so a change that the job did not see is not lost.
 - A worker owns a job only while the row carries its `lease_token`. Every commit of a handler checks this, so a worker that lost its lease cannot save late results.
+- A job about a file carries `source_id` and its target, so work can be counted and retried per source.
+- A pause or a worker that shuts down does not use up an attempt. A worker that is killed does.
 
 ## Demo and real
 

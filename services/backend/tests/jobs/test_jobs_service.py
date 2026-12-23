@@ -106,3 +106,19 @@ def test_a_finished_job_cannot_be_paused_or_resumed(db: Session):
 def test_an_unknown_job_is_not_found(db: Session):
     with pytest.raises(NotFound):
         service.set_priority(db, uuid4(), 1)
+
+
+def test_only_a_job_that_has_started_is_marked_to_run_again(db: Session):
+    job = enqueue(db)
+    assert enqueue(db).rerun_requested_at is None
+
+    # Paused halfway: what it already read may be out of date.
+    job.state = "paused"
+    job.attempts = 1
+    db.flush()
+
+    assert enqueue(db).id == job.id
+    assert job.rerun_requested_at is not None
+
+    service.request_cancel(db, job.id)
+    assert job.rerun_requested_at is None

@@ -1,5 +1,7 @@
 """Two workers and one job. Needs real commits, because the workers use their own connections."""
 
+import time
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
@@ -12,9 +14,9 @@ from runback.core.db import session_scope
 from runback.core.models import AppSetting
 from runback.jobs import service
 from runback.jobs.contracts import JobHandler, LeaseLost
-from runback.jobs.leases import ClaimedJob, claim_next, finish_succeeded
+from runback.jobs.leases import ClaimedJob, claim_next, finish_stopped, finish_succeeded
 from runback.jobs.models import Job, JobAttempt
-from runback.jobs.runner import LeasedJobContext
+from runback.jobs.runner import LeasedJobContext, remove_abandoned_scratch, run_claimed_job
 
 EXPIRED = timedelta(seconds=-1)
 LONG = timedelta(minutes=5)
@@ -33,7 +35,15 @@ def queued_job(committed_database: Engine, add_job_handler) -> None:
     )
 
     with session_scope() as session:
-        service.enqueue(session, "test.work", Work(), dedupe_key="one", requested_by=OWNER)
+        service.enqueue(
+            session,
+            "test.work",
+            Work(),
+            dedupe_key="one",
+            requested_by=OWNER,
+            target_type="entry",
+            target_id="1",
+        )
 
 
 def claim(worker: str, lease: timedelta) -> ClaimedJob | None:
@@ -116,3 +126,96 @@ def test_a_job_whose_workers_keep_disappearing_fails():
             ("first", "lost"),
             ("second", "lost"),
         ]
+
+
+def test_a_handler_may_take_longer_than_its_lease(add_job_handler, tmp_path: Path):
+    lease = timedelta(seconds=1.5)
+    claims_meanwhile: list[ClaimedJob | None] = []
+
+    def work(_context, _work) -> None:
+        time.sleep(2.5)
+        claims_meanwhile.append(claim("second", lease))
+
+    add_job_handler(JobHandler(kind="test.slow", payload=Work, resource="cpu", run=work))
+
+    with session_scope() as session:
+        # The job of the fixture must not be what the second worker finds.
+        service.request_cancel(session, session.scalars(select(Job.id)).one())
+        job_id = service.enqueue(session, "test.slow", Work(), dedupe_key="slow", requested_by=OWNER).id
+
+    claimed = claim("first", lease)
+    assert claimed
+
+    run_claimed_job(claimed, scratch_root=tmp_path, lease=lease)
+
+    with session_scope() as session:
+        job = session.get_one(Job, job_id)
+        assert (claims_meanwhile, job.state, job.attempts) == ([None], "succeeded", 1)
+
+
+@pytest.mark.parametrize(
+    ("change_of_mind", "state"),
+    [(service.resume, "queued"), (service.request_cancel, "cancelled")],
+    ids=["resumed", "cancelled"],
+)
+def test_a_pause_that_was_withdrawn_does_not_stick(change_of_mind: Callable, state: str):
+    claimed = claim("first", LONG)
+    assert claimed
+
+    with session_scope() as session:
+        service.request_pause(session, claimed.id)
+
+    # The owner acts between the handler's `check_stop` and the end of the attempt.
+    with session_scope() as session:
+        change_of_mind(session, claimed.id)
+
+    with session_scope() as session:
+        finish_stopped(session, claimed, "paused")
+
+    with session_scope() as session:
+        assert session.get_one(Job, claimed.id).state == state
+
+
+def test_a_request_during_the_last_moments_of_a_job_is_not_lost():
+    claimed = claim("first", LONG)
+    assert claimed
+
+    with session_scope() as session:
+        service.enqueue(session, "test.work", Work(), dedupe_key="one", requested_by=OWNER)
+
+    with session_scope() as session:
+        finish_succeeded(session, claimed, None)
+
+    successor = claim("second", LONG)
+
+    assert successor is not None
+    assert successor.id != claimed.id
+
+    with session_scope() as session:
+        assert session.get_one(Job, successor.id).target_id == "1"
+        finish_succeeded(session, successor, None)
+
+    # Once: nobody asked for it again while the second one ran.
+    assert claim("third", LONG) is None
+
+
+def test_only_the_scratch_folders_of_running_attempts_are_kept(stores: Path):
+    lost = claim("first", EXPIRED)
+    running = claim("second", LONG)
+    assert lost and running
+
+    scratch = stores / "scratch"
+    folders = {
+        name: scratch / name
+        for name in (f"{lost.id}_{lost.lease_token}", f"{running.id}_{running.lease_token}", "other-files")
+    }
+
+    for folder in folders.values():
+        folder.mkdir()
+
+    remove_abandoned_scratch(scratch)
+
+    assert {folder.name for folder in scratch.iterdir()} == {
+        f"{running.id}_{running.lease_token}",
+        "other-files",
+    }

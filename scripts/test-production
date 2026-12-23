@@ -1,0 +1,58 @@
+#!/bin/sh
+# Builds and starts the production images as a stack of its own with the demo library, checks what no
+# development image shows, and removes the stack again. CI runs it on every pull request.
+
+set -eu
+
+script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repository_root=$(dirname -- "$script_directory")
+cd "$repository_root"
+
+# Not the ports of a stack that a developer may have running.
+export WEB_PORT="${WEB_PORT:-5290}" API_PORT="${API_PORT:-9290}"
+web="http://127.0.0.1:$WEB_PORT"
+
+compose() {
+  docker compose -p "runback-production-test-$$" --env-file .env.example -f compose.yaml "$@"
+}
+
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+
+finish() {
+  status=$?
+  [ "$status" -eq 0 ] || compose logs --tail 50
+  compose down --volumes --rmi local
+  exit "$status"
+}
+trap finish EXIT
+
+compose up -d --build --wait
+
+curl --fail --silent --show-error "$web/api/health" > /dev/null
+curl --fail --silent --show-error --dump-header - "$web/" | grep -qi '^content-security-policy:' \
+  || fail 'the page has no Content-Security-Policy'
+
+# Search words are in query strings. One request reaches the API, one the page, one an unknown route.
+for path in /api/health /search /api/nothing-here; do
+  curl --silent --output /dev/null --header 'Referer: http://x.test/?q=private-words' "$web$path?q=private-words"
+done
+
+# With the API gone, nginx also has an error to report.
+compose stop api
+curl --silent --output /dev/null "$web/api/health?q=private-words"
+
+logs=$(compose logs)
+echo "$logs" | grep -q '/api/nothing-here' || fail 'requests are not logged at all'
+! echo "$logs" | grep -q 'private-words' || fail 'a query string is in a log'
+
+answer_keys=$(compose run --rm --no-deps -T migrate sh -c '
+  find / -xdev \( -name expected.json -o -name labels.json -o -name conflicts.json \
+    -o -path "*/generated/manifest.json" \) 2> /dev/null
+  grep -lE "\"(query|hit_pages)\"" /workspace/docs/handover/fixtures/mixed-smb/manifest.json || true
+')
+[ -z "$answer_keys" ] || fail "answer keys are in the backend image: $answer_keys"
+
+echo 'PASS: the production stack starts, serves the page and logs no query strings'

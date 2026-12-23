@@ -10,6 +10,9 @@
 //                 project (runback-check-<random>), removed with `down --volumes` afterwards
 //   --verbose     show the output of passing steps too (failures always show their output)
 //
+// With RUNBACK_BUILD_LOCK=<file>, each image build waits for that lock (flock), so parallel checks
+// do not build at the same time. Do not hold the lock yourself around this script.
+//
 // Test selection rules (never the full suite of a service or of the web app):
 //   web      *.spec.ts changed, or a <stem>.spec.ts next to a changed <stem>.ts -> ng test --include;
 //            tests/*.test.mjs changed -> node --test on exactly those files.
@@ -120,7 +123,7 @@ function runStep(area, check, command, args, { skipReason, ...runOptions } = {})
   }
 
   const startedAt = Date.now()
-  const needsDaemon = command === 'docker' && !args.includes('config')
+  const needsDaemon = [command, ...args].includes('docker') && !args.includes('config')
 
   if (needsDaemon && !isDockerRunning()) {
     console.log('  Docker is not running.')
@@ -156,9 +159,10 @@ function buildImage(area, tag, dockerfile) {
   const idFile = join(idDirectory, 'iid')
 
   // The CI tag is still applied (handy for manual docker run), but only the id is used below.
-  const ok = runStep(area, `build ${tag}`, 'docker', [
-    'build', '--target', 'development', '--iidfile', idFile, '-t', tag, '-f', dockerfile, '.',
-  ])
+  const build = ['docker', 'build', '--target', 'development', '--iidfile', idFile, '-t', tag, '-f', dockerfile, '.']
+  const lock = process.env.RUNBACK_BUILD_LOCK
+  const [command, ...args] = lock ? ['flock', lock, ...build] : build
+  const ok = runStep(area, `build ${tag}`, command, args)
 
   if (ok && !options.dryRun) imageIds.set(tag, readFileSync(idFile, 'utf8').trim())
   if (ok && options.dryRun) imageIds.set(tag, tag)
@@ -377,10 +381,13 @@ function checkCompose(changed) {
     const variants = [
       [],
       ['-f', 'compose.yaml', '-f', 'compose.dev.yaml'],
+      ['-f', 'compose.yaml', '-f', 'compose.real.yaml'],
     ]
+    // compose.real.yaml refuses to work without a folder; `config` does not look for it.
+    const env = { ...process.env, RUNBACK_SOURCES_PATH: '/synthetic/recordings' }
 
     for (const files of variants) {
-      runStep(area, `config ${files.filter((part) => part !== '-f').join(' + ') || 'default'}`, 'docker', ['compose', ...envFile, ...files, 'config', '--quiet'])
+      runStep(area, `config ${files.filter((part) => part !== '-f').join(' + ') || 'default'}`, 'docker', ['compose', ...envFile, ...files, 'config', '--quiet'], { env })
     }
   }
 }

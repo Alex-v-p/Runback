@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -5,8 +6,10 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from runback.core import clock
 from runback.sources.contracts import ContentUnavailable
-from runback.sources.models import Content, Dataset, Entry, Source
+from runback.sources.local import LocalFileSource
+from runback.sources.models import Content, ContentMatch, Dataset, Entry, Source
 from runback.sources.service import open_content
 
 FOOTAGE = b"synthetic footage"
@@ -37,10 +40,13 @@ def add_location(db: Session, stores: Path, content: Content):
         db.add(dataset)
         db.flush()
 
+        facts = LocalFileSource(stores / "sources" / key).stat("run.mp4")
         entry = Entry(
             source_id=source.id,
             dataset_id=dataset.id,
             kind="file",
+            size_bytes=facts.size_bytes,
+            modified_at=facts.modified_at,
             name="run.mp4",
             relative_path="run.mp4",
             name_key="runmp4",
@@ -62,6 +68,8 @@ def test_an_exact_copy_stands_in_for_an_offline_one(db: Session, content: Conten
     _, _, second_entry = add_location("Recordings-Archive")
     first_source.health = "offline"
     db.flush()
+    # As PostgreSQL returns it: the stored time must equal the time of the untouched file.
+    db.expire(second_entry)
 
     handle = open_content(db, content.id)
 
@@ -83,14 +91,34 @@ def test_offline_is_not_reported_as_missing(db: Session, content: Content, add_l
     assert failure.value.reason == "offline"
 
 
-def test_a_file_that_was_replaced_is_not_served(db: Session, content: Content, add_location, stores: Path):
-    add_location("Recordings")
-    (stores / "sources" / "Recordings" / "run.mp4").write_bytes(b"other")
+@pytest.mark.parametrize("replacement", [b"other", FOOTAGE[::-1]], ids=["another size", "the same size"])
+def test_a_file_that_was_replaced_is_not_served(
+    db: Session, content: Content, add_location, stores: Path, replacement: bytes
+):
+    _, _, entry = add_location("Recordings")
+    file = stores / "sources" / "Recordings" / "run.mp4"
+    file.write_bytes(replacement)
+    later = file.stat().st_mtime + 60
+    os.utime(file, (later, later))
+    # As PostgreSQL returns it, not as this test wrote it.
+    db.expire(entry)
 
     with pytest.raises(ContentUnavailable) as failure:
         open_content(db, content.id)
 
     assert failure.value.reason == "changed"
+
+
+def test_a_removed_source_is_not_read(db: Session, content: Content, add_location):
+    removed_source, _, _ = add_location("Recordings")
+    removed_source.removed_at = clock.now()
+    db.flush()
+
+    with pytest.raises(ContentUnavailable):
+        open_content(db, content.id)
+
+    _, _, remaining_entry = add_location("Recordings-Archive")
+    assert open_content(db, content.id).entry is remaining_entry
 
 
 def test_an_unknown_content_is_unavailable(db: Session):
@@ -139,3 +167,19 @@ def test_only_full_fingerprints_are_unique(db: Session):
 
     with pytest.raises(IntegrityError):
         add_content("full")
+
+
+def test_a_pair_is_matched_once_in_either_order(db: Session, content: Content):
+    other = Content(media_kind="video", size_bytes=1, fingerprint="g", fingerprint_kind="sampled")
+    db.add(other)
+    db.flush()
+
+    db.add(
+        ContentMatch(
+            content_id=content.id, other_content_id=other.id, reason="possible_move", state="rejected"
+        )
+    )
+    db.flush()
+
+    with pytest.raises(IntegrityError), db.begin_nested():
+        db.add(ContentMatch(content_id=other.id, other_content_id=content.id, reason="possible_move"))

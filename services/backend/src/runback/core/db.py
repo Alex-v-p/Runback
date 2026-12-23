@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
+import psycopg
 from fastapi import Depends
-from sqlalchemy import Connection, DateTime, Engine, MetaData, Uuid, create_engine
+from sqlalchemy import Connection, DateTime, Engine, ExceptionContext, MetaData, Uuid, create_engine, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -36,7 +37,24 @@ _sessions: sessionmaker[Session] = sessionmaker(expire_on_commit=False)
 
 def create_database_engine(url: str) -> Engine:
     # The timeout keeps a request from hanging for minutes when the database host is unreachable.
-    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    # hide_parameters: a logged SQL error must not repeat search words, note text or token hashes.
+    engine = create_engine(url, pool_pre_ping=True, hide_parameters=True, connect_args={"connect_timeout": 5})
+    event.listen(engine, "handle_error", _drop_quoted_values)
+
+    return engine
+
+
+def _drop_quoted_values(context: ExceptionContext) -> None:
+    """Leaves out the DETAIL that PostgreSQL adds to an error: it quotes the row or key it refused."""
+    error = context.original_exception
+
+    if not isinstance(error, psycopg.Error) or error.diag.message_primary is None:
+        return
+
+    error.args = (error.diag.message_primary,)
+
+    if context.sqlalchemy_exception is not None:
+        context.sqlalchemy_exception.args = (f"({type(error).__name__}) {error.diag.message_primary}",)
 
 
 def configure_database(bind: Engine | Connection) -> None:

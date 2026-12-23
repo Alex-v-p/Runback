@@ -2,7 +2,6 @@
 
 import logging
 import shutil
-import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,7 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,24 +21,30 @@ from runback.jobs import leases
 from runback.jobs.contracts import (
     JobCancelled,
     JobError,
+    JobInterrupted,
     JobPaused,
     LeaseLost,
     PermanentJobError,
     RetryableJobError,
 )
 from runback.jobs.leases import ClaimedJob
-from runback.jobs.models import JobCheckpoint
+from runback.jobs.models import Job, JobCheckpoint
 from runback.jobs.registry import find_handler
 
 logger = logging.getLogger(__name__)
+
+UUID_LENGTH = 36
 
 
 class LeasedJobContext:
     """The `JobContext` of a claimed job. Every write is refused once the lease is lost."""
 
-    def __init__(self, claimed: ClaimedJob, scratch_dir: Path) -> None:
+    def __init__(
+        self, claimed: ClaimedJob, scratch_dir: Path, worker_stopping: threading.Event | None = None
+    ) -> None:
         self._claimed = claimed
         self._scratch_dir = scratch_dir
+        self._worker_stopping = worker_stopping or threading.Event()
 
     @property
     def job_id(self) -> UUID:
@@ -95,6 +100,9 @@ class LeasedJobContext:
             if job.pause_requested_at is not None:
                 raise JobPaused
 
+        if self._worker_stopping.is_set():
+            raise JobInterrupted
+
     def _fence(self, session: Session) -> None:
         # Savepoints also fire this event. Locking the job that early would block the job's own
         # progress reports until the outer transaction ends, so only the real commit is fenced.
@@ -102,10 +110,16 @@ class LeasedJobContext:
             leases.lock_owned(session, self._claimed)
 
 
-def run_claimed_job(claimed: ClaimedJob, *, scratch_root: Path, lease: timedelta) -> None:
+def run_claimed_job(
+    claimed: ClaimedJob,
+    *,
+    scratch_root: Path,
+    lease: timedelta,
+    worker_stopping: threading.Event | None = None,
+) -> None:
     """Runs the job and saves how it ended. Only a database failure is raised."""
     with correlation(claimed.correlation_id), _scratch_folder(scratch_root, claimed) as scratch_dir:
-        context = LeasedJobContext(claimed, scratch_dir)
+        context = LeasedJobContext(claimed, scratch_dir, worker_stopping)
 
         try:
             with _keep_lease(claimed, lease):
@@ -124,7 +138,10 @@ def _run_and_finish(claimed: ClaimedJob, context: LeasedJobContext) -> None:
             leases.finish_cancelled(session, claimed)
     except JobPaused:
         with session_scope() as session:
-            leases.finish_paused(session, claimed)
+            leases.finish_stopped(session, claimed, "paused")
+    except JobInterrupted:
+        with session_scope() as session:
+            leases.finish_stopped(session, claimed, "interrupted")
     except RetryableJobError as error:
         _finish_failed(claimed, error, retryable=True, retry_after=error.retry_after)
     except PermanentJobError as error:
@@ -195,9 +212,52 @@ def _keep_lease(claimed: ClaimedJob, lease: timedelta) -> Iterator[None]:
 @contextmanager
 def _scratch_folder(scratch_root: Path, claimed: ClaimedJob) -> Iterator[Path]:
     scratch_root.mkdir(parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix=f"{claimed.id}-", dir=scratch_root))
+
+    # An earlier attempt whose worker was killed could not clean up. Its lease is gone, so nothing of
+    # it can be saved any more.
+    for leftover in scratch_root.glob(f"{claimed.id}_*"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+    folder = scratch_root / f"{claimed.id}_{claimed.lease_token}"
+    folder.mkdir()
 
     try:
         yield folder
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def remove_abandoned_scratch(scratch_root: Path) -> None:
+    """Removes the scratch folders of killed workers. Those of attempts that still run are kept."""
+    if not scratch_root.is_dir():
+        return
+
+    # Listed before the leases are read: a claim is committed before its folder is made, so a folder
+    # that another worker makes meanwhile is either not listed or has its lease in the database.
+    folders = {
+        folder: token for folder in scratch_root.iterdir() if (token := _lease_token_of(folder)) is not None
+    }
+
+    with session_scope() as session:
+        held = set(
+            session.scalars(
+                select(Job.lease_token).where(Job.state == "running", Job.lease_token.in_(folders.values()))
+            )
+        )
+
+    for folder, token in folders.items():
+        if token not in held:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _lease_token_of(folder: Path) -> UUID | None:
+    """None for a folder that was not made by `_scratch_folder`."""
+    job_id, separator, token = folder.name.partition("_")
+
+    if not separator or len(job_id) != UUID_LENGTH or len(token) != UUID_LENGTH:
+        return None
+
+    try:
+        return UUID(token)
+    except ValueError:
+        return None

@@ -1,6 +1,6 @@
 """What a feature needs to define background work: a handler, its context and its errors."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -39,7 +39,11 @@ class JobContext(Protocol):
     def load_checkpoint(self, key: str) -> Json | None: ...
 
     def check_stop(self) -> None:
-        """Raises `JobCancelled` or `JobPaused` on request. Call it between units of work."""
+        """Ends the attempt when the owner cancels or pauses the job, or when the worker shuts down.
+
+        Call it between units of work and let the exception pass: `JobCancelled`, `JobPaused` or
+        `JobInterrupted`. A handler that does not call it for 30 s loses its work at a restart.
+        """
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,20 @@ class JobHandler:
     # The payload is an instance of `payload`; Any lets a handler name its own payload type.
     run: Callable[[JobContext, Any], Json | None]
     max_attempts: int = 3
+
+
+@dataclass(frozen=True)
+class PeriodicJob:
+    """Work the app starts by itself. A package lists its own in `PERIODIC` in its `jobs.py`.
+
+    Nothing schedules these yet: the jobs slice adds that, with one job per kind, target and time slot.
+    """
+
+    kind: str
+    # Read again for every slot, so the owner can change it. None: switched off.
+    interval: Callable[[Session], timedelta | None]
+    # The payload per target. The key is stable, such as a dataset id, and part of the dedupe key.
+    payloads: Callable[[Session], Mapping[str, BaseModel]]
 
 
 class JobError(Exception):
@@ -81,6 +99,10 @@ class JobCancelled(Exception):
 
 class JobPaused(Exception):
     pass
+
+
+class JobInterrupted(Exception):
+    """The worker is shutting down. The job goes back to the queue without using up an attempt."""
 
 
 class LeaseLost(Exception):

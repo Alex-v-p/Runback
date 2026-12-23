@@ -2,6 +2,8 @@
 
 This is the only code that writes below a sources root. It therefore works in demo mode only, and
 only in a folder that is empty or that it filled itself: never in a folder with recordings.
+
+The marker it leaves also tells the API and the worker whether they see the demo or real recordings.
 """
 
 import json
@@ -14,7 +16,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from runback.core.config import DemoLibrary
+from runback.core.config import DemoLibrary, Settings
+from runback.core.errors import StartupRefused
 
 # Next to the share roots, never inside one, so the library does not show them.
 MARKER_NAME = ".runback-demo.json"
@@ -72,6 +75,37 @@ def build_demo_library(sources_root: Path, fixtures: Path, library: DemoLibrary)
     shutil.rmtree(staging)
 
     return added
+
+
+def ensure_sources_match_mode(settings: Settings) -> None:
+    """Refuses to start a demo on real recordings, or a real library on the demo or on nothing."""
+    library = _marked_library(settings.sources_root)
+
+    if settings.mode == "demo" and library != settings.demo_library:
+        found = f"the {library} demo library" if library else "no demo library"
+        raise StartupRefused(
+            f"RUNBACK_MODE is demo and RUNBACK_DEMO_LIBRARY is {settings.demo_library}, but the sources "
+            f"folder holds {found}. For your own recordings, set RUNBACK_MODE to real."
+        )
+
+    if settings.mode == "real" and (library is not None or not settings.host_sources):
+        raise StartupRefused(
+            "RUNBACK_MODE is real, but your recordings are not mounted. Set RUNBACK_SOURCES_PATH to "
+            "their folder and start with ./scripts/up."
+        )
+
+
+def _marked_library(sources_root: Path) -> str | None:
+    try:
+        marker = (sources_root / MARKER_NAME).read_text(encoding="utf-8")
+    except OSError:
+        # No marker, or a share that is offline, which must not stop a real library from starting.
+        return None
+
+    try:
+        return DemoMarker.model_validate_json(marker).library
+    except ValidationError:
+        return "damaged"
 
 
 def _build_mixed_smb(fixtures: Path, staging: Path) -> None:

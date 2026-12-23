@@ -37,6 +37,17 @@ jobs:
         run: |
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example -f compose.yaml -f compose.dev.yaml config --quiet
+          RUNBACK_SOURCES_PATH=/synthetic/recordings \
+            docker compose --env-file .env.example -f compose.yaml -f compose.real.yaml config --quiet
+
+  production-stack:
+    name: Production stack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build, start and check the production images
+        run: ./scripts/test-production
 
   web-checks:
     name: Web checks

@@ -18,6 +18,7 @@ from runback.jobs.contracts import (
     RetryableJobError,
 )
 from runback.jobs.models import Job, JobAttempt
+from runback.worker.loop import WorkerLoop
 
 
 class Work(BaseModel):
@@ -175,3 +176,22 @@ def test_urgent_jobs_run_first(db: Session, add_job_handler, run_jobs):
 
     assert run_jobs() == 3
     assert order == ["first", "normal", "later"]
+
+
+def test_a_worker_that_shuts_down_puts_its_job_back(db: Session, add_job_handler, stores: Path):
+    loop = WorkerLoop(name="test-worker", resources=["cpu"], scratch_root=stores / "scratch")
+
+    def work(context: JobContext, _work: Work) -> None:
+        loop.stop()
+        context.check_stop()
+        raise AssertionError("not reached")
+
+    add_job_handler(JobHandler(kind="test.work", payload=Work, resource="cpu", run=work))
+    job = service.enqueue(db, "test.work", Work(), dedupe_key="one", requested_by=OWNER)
+    db.commit()
+
+    loop.run_once()
+    db.refresh(job)
+
+    assert (job.state, job.max_attempts - job.attempts) == ("queued", 3)
+    assert outcomes(db) == ["interrupted"]

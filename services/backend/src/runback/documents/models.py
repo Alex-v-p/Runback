@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Computed, ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy import Computed, DateTime, ForeignKey, Index, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,7 +27,10 @@ class ImageInfo(Base):
     width: Mapped[int | None]
     height: Mapped[int | None]
     orientation: Mapped[int | None]
-    taken_at: Mapped[datetime | None]
+    # As written in the file, which usually names no time zone. Never converted to UTC.
+    taken_local: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    # Only when the file states it.
+    taken_utc_offset_minutes: Mapped[int | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
 

@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  viewChild,
+} from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 
 import { AppInfo } from '../core/app-info/app-info';
@@ -7,6 +14,7 @@ import { ServerStatus } from '../core/server/server-status';
 const STATUS_TEXT = {
   checking: 'Checking the server…',
   reachable: 'Server is reachable',
+  failing: 'The server has a problem',
   unreachable: 'Server is not reachable',
 } as const;
 
@@ -24,6 +32,9 @@ export class Shell {
   readonly demoMode = this.appInfo.demoMode;
   readonly reachability = this.serverStatus.reachability;
   readonly statusText = STATUS_TEXT;
+  readonly serverHasTrouble = computed(() =>
+    ['failing', 'unreachable'].includes(this.reachability()),
+  );
 
   constructor() {
     this.appInfo.load();

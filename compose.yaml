@@ -1,4 +1,5 @@
 # The production-like stack. compose.dev.yaml adds live reload on top of it.
+# compose.real.yaml replaces the demo library with real recordings; the scripts add it when needed.
 # Settings come from .env (see .env.example); docs/development/containers.md explains the parts.
 
 x-hardening: &hardening
@@ -21,11 +22,12 @@ x-backend: &backend
 
 # Recordings are read-only here. Only demo-library may write, and only to the demo volume.
 x-library-volumes: &library-volumes
-  - ${RUNBACK_SOURCES_PATH:-demo-library}:/sources:ro
+  - demo-library:/sources:ro
   - derived:/data/derived
   - cache:/data/cache
   - scratch:/data/scratch
   - exports:/data/exports
+  - saved:/data/saved
 
 x-after-setup: &after-setup
   postgres:
@@ -40,6 +42,8 @@ services:
     <<: *hardening
     image: postgres:17.12-trixie
     user: postgres
+    # terse: without the DETAIL lines, which quote the refused row or key.
+    command: [postgres, -c, log_error_verbosity=terse]
     tmpfs: [/tmp, '/var/run/postgresql:uid=999,gid=999']
     environment:
       POSTGRES_USER: runback
@@ -142,3 +146,4 @@ volumes:
   cache:
   scratch:
   exports:
+  saved:

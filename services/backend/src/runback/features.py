@@ -26,7 +26,7 @@ from runback.games import service as games_service
 from runback.jobs import jobs as jobs_jobs
 from runback.jobs import models as jobs_models
 from runback.jobs import routes as jobs_routes
-from runback.jobs.contracts import JobHandler
+from runback.jobs.contracts import JobHandler, PeriodicJob
 from runback.library import jobs as library_jobs
 from runback.library import models as library_models
 from runback.library import routes as library_routes
@@ -85,6 +85,19 @@ JOB_HANDLERS: list[JobHandler] = [
     *moments_jobs.HANDLERS,
     *library_jobs.HANDLERS,
     *demo_jobs.HANDLERS,
+]
+
+PERIODIC_JOBS: list[PeriodicJob] = [
+    *auth_jobs.PERIODIC,
+    *activity_jobs.PERIODIC,
+    *jobs_jobs.PERIODIC,
+    *sources_jobs.PERIODIC,
+    *media_jobs.PERIODIC,
+    *documents_jobs.PERIODIC,
+    *games_jobs.PERIODIC,
+    *moments_jobs.PERIODIC,
+    *library_jobs.PERIODIC,
+    *demo_jobs.PERIODIC,
 ]
 
 CONTENT_LISTENERS: list[ContentListener] = [

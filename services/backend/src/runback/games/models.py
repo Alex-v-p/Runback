@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import REAL, BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text
+from sqlalchemy import REAL, BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from runback.core import clock
@@ -80,6 +80,8 @@ class Recording(Base):
     game_id: Mapped[UUID | None] = mapped_column(ForeignKey("game.id"), index=True)
     game_origin: Mapped[Origin | None] = mapped_column(Text)
     playthrough_id: Mapped[UUID | None] = mapped_column(ForeignKey("playthrough.id"), index=True)
+    # "owner" also with a NULL playthrough_id: taken out of one, so grouping must not put it back.
+    playthrough_origin: Mapped[Origin | None] = mapped_column(Text)
     title: Mapped[str | None] = mapped_column(Text)
     position: Mapped[int | None]
     # The local date and time as written in the evidence. No time zone, and never converted to UTC.
@@ -94,6 +96,7 @@ class Recording(Base):
 
     __table_args__ = (
         one_of("game_origin", Origin),
+        one_of("playthrough_origin", Origin),
         one_of("recorded_precision", DatePrecision),
         one_of("recorded_origin", DateOrigin),
         one_of("origin", Origin),
@@ -176,6 +179,14 @@ class CopyCandidate(Base):
         one_of("relation", CopyRelation),
         one_of("state", ReviewState),
         CheckConstraint("content_id <> other_content_id", name="two_contents"),
+        # In either order, so a pair the owner rejected is not suggested again.
+        Index(
+            "uq_copy_candidate_pair",
+            "relation",
+            text("LEAST(content_id, other_content_id)"),
+            text("GREATEST(content_id, other_content_id)"),
+            unique=True,
+        ),
     )
 
 

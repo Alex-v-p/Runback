@@ -10,7 +10,7 @@ A local chat is for simple, actionable results, fast. No plan mode for small fix
 2. **Branch.** Never edit the main checkout: `npm run wt:new -- <name> --branch <type/name>` gives a worktree from fresh `origin/dev` with a `.env` from `.env.example`, its own Compose project (own database) and its own ports. Add `--up` to start its dev stack.
 3. **Edit** only the files of this task.
 4. **Check.** `npm run check:changed` only. Fix what fails in your files; report failures elsewhere. No full matrix locally unless Alex asks: CI runs it on the PR.
-5. **See it.** For anything user-facing, open the worktree's app (`http://localhost:<web port>` from `npm run wt:list`) in the browser pane and use it as a user would, with synthetic data.
+5. **See it.** For anything user-facing, open the worktree's app (`http://<name>.localhost:<web port>` from `npm run wt:list`) in the browser pane and use it as a user would, with synthetic data.
 6. **Ship** when asked to commit or open a PR: commit, push the work branch and open the PR into `dev` as a draft (`create-pr`). Fix CI failures from `gh run view <id> --log-failed`. Never merge.
 7. **Report.** A few lines: what changed, where (clickable paths), and **"Not verified:"**. Then `npm run wt:rm -- <name>` once the work is pushed or merged.
 

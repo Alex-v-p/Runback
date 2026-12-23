@@ -1,13 +1,9 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import { ApiClient } from '../api/api-client';
+import type { components } from '../api/generated/schema';
 
-// Mirrors `GET /api/app-info`; switch to the generated type once the contract has it.
-export interface AppInfoResponse {
-  mode: 'demo' | 'real';
-  version: string;
-  time_zone: string;
-}
+type AppInfoResponse = components['schemas']['AppInfo'];
 
 @Injectable({ providedIn: 'root' })
 export class AppInfo {
