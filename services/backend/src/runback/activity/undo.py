@@ -18,7 +18,9 @@ without `changes` of its own only groups its parts: whatever it changed itself m
 or in a part.
 
 A value that history could not keep exactly, because it held something like a password, is never
-restored (`not_kept`).
+restored (`not_kept`). This includes innocent text such as "Secret: behind the waterfall": keeping
+secrets out matters more than undo. While such a line is in a note, no edit of that note can be undone,
+nor can a task that holds such an edit. The note itself is never changed by this.
 """
 
 from collections.abc import Callable, Mapping, Sequence

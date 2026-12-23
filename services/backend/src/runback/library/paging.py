@@ -82,10 +82,21 @@ def read_text(value: Any) -> str:
 
 
 def read_integer(value: Any) -> int:
-    if not isinstance(value, int) or abs(value) >= 2**63:
+    # To Python, `True` is an integer; to PostgreSQL it is not.
+    if isinstance(value, bool) or not isinstance(value, int) or abs(value) >= 2**63:
         raise ValueError("not an integer")
 
     return int(value)
+
+
+def read_instant(value: Any) -> datetime:
+    instant = datetime.fromisoformat(value)
+
+    # One without a zone cannot be compared with stored times.
+    if instant.tzinfo is None:
+        raise ValueError("not an instant")
+
+    return instant
 
 
 def read_flag(value: Any) -> bool:

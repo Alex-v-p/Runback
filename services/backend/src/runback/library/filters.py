@@ -39,6 +39,7 @@ from runback.library.inputs import Milliseconds
 from runback.library.paging import (
     SortColumn,
     read_flag,
+    read_instant,
     read_integer,
     read_text,
 )
@@ -308,10 +309,10 @@ def sort_columns(sort: SortKey, direction: SortDirection, *, folders_first: bool
         case "path":
             columns.append(SortColumn(Entry.relative_path, read_text, descending))
         case "added":
-            columns.append(SortColumn(Entry.first_seen_at, datetime.fromisoformat, descending))
+            columns.append(SortColumn(Entry.first_seen_at, read_instant, descending))
         case "modified":
             earliest = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
-            columns += known(Entry.modified_at, earliest, datetime.fromisoformat)
+            columns += known(Entry.modified_at, earliest, read_instant)
         case "recorded":
             columns += known(recorded_moment(), datetime.min, datetime.fromisoformat)
         case "size":

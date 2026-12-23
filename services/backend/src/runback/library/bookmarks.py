@@ -32,7 +32,7 @@ from runback.library.inputs import (
 from runback.library.items import LibraryItem, load_items
 from runback.library.locations import Location, locate_contents
 from runback.library.models import Bookmark
-from runback.library.paging import make_cursor, read_cursor_values
+from runback.library.paging import make_cursor, read_cursor_values, read_instant
 from runback.library.timeline import (
     current_recording_id,
     load_lengths,
@@ -561,7 +561,7 @@ def list_bookmarks(db: Session, query: BookmarkListQuery) -> Page[LibraryBookmar
     total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
 
     if query.cursor is not None:
-        last_time, last_id = read_cursor_values("bookmarks", [datetime.fromisoformat, UUID], query.cursor)
+        last_time, last_id = read_cursor_values("bookmarks", [read_instant, UUID], query.cursor)
         statement = statement.where(tuple_(Bookmark.created_at, Bookmark.id) < tuple_(last_time, last_id))
 
     rows = db.execute(statement.limit(query.limit + 1)).all()
