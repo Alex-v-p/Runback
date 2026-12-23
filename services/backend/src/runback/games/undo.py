@@ -460,8 +460,8 @@ class _Undo:
             playthrough = self.db.get_one(Playthrough, playthrough_id)
             arriving = [recording for recording, _ in group if recording.id in on_their_way]
             # Some of the group can be in it already, because their folder suggests it.
-            present = {item.id: item for item in (*self._owner_members(playthrough), *(row for row, _ in group))}
-            others = [item for item in present.values() if item.id not in on_their_way]
+            present = {*self._owner_members(playthrough), *(recording for recording, _ in group)}
+            others = [item for item in sorted(present, key=_id_of) if item.id not in on_their_way]
             misfits |= {item.id for item in arriving} - self._fitting(playthrough, others, arriving)
 
         if misfits:
@@ -800,6 +800,10 @@ class _Undo:
 
 def _field(row: Base, name: str) -> Field:
     return TYPE_NAMES[type(row)], row_id(row), name
+
+
+def _id_of(recording: Recording) -> UUID:
+    return recording.id
 
 
 def _games_of(recordings: Iterable[Recording]) -> frozenset[UUID]:
