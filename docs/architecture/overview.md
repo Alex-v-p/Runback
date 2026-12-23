@@ -38,7 +38,7 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 
 nginx overwrites `X-Forwarded-For` with the address that connected to it, and the API uses that as `request.client`. A client therefore cannot choose its own address. Two limits:
 
-- Behind another HTTPS proxy, every device has the address of that proxy. Its limit on wrong tries is then shared, and a second limit counts all addresses together. Each purpose (setup, sign-in, sign-in from a known browser, password change, reset) has its own budget. While somebody keeps guessing, a browser that never signed in can stay blocked; the owner still gets in from a browser that signed in before, or with a [reset code](data-safety.md).
+- Behind another HTTPS proxy, every device has the address of that proxy. Its limit on wrong tries is then shared, and a second limit counts all addresses together. Each purpose (setup, sign-in, sign-in from a known browser, password change, reset) has its own budget. While somebody keeps guessing, a browser that never signed in can stay blocked; the owner still gets in from a browser that signed in before, or with a [reset code](data-safety.md); a right setup token always works too ([limits and the token's minimum length](data-safety.md)).
 - The scheme the API sees is always `http`. Nothing may be derived from it: secure cookies follow `RUNBACK_COOKIE_SECURE`.
 
 ## Interfaces that outlive the demo
