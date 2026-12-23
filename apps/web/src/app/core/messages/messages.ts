@@ -44,6 +44,8 @@ export interface FailedOptions {
 export interface SaveFailedOptions {
   /** Starts the sentence, for example "Your bookmark at 1:38:22". */
   what: string;
+  /** The whole sentence, where the boards give another one than "… wasn’t saved." */
+  failed?: string;
   /** The sentence of What went wrong. */
   detail: string;
   retry: () => void;
@@ -111,8 +113,9 @@ export class Messages {
   }
 
   /** A change that wasn't saved (S-3, S-4, S-19), with the buttons that fit. */
-  saveFailed(error: unknown, { what, detail, retry, showIt, about }: SaveFailedOptions): number {
-    const failure = failureOf(error, what);
+  saveFailed(error: unknown, options: SaveFailedOptions): number {
+    const { what, failed, detail, retry, showIt, about } = options;
+    const failure = failureOf(error, what, failed);
     const when = new Date();
 
     const elsewhere = failure.kind === 'changedElsewhere' && showIt;

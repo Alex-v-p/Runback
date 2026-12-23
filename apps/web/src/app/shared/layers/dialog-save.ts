@@ -12,6 +12,8 @@ export interface DialogSaveOptions<Result> {
   send: (context: HttpContext) => Observable<Result>;
   /** Starts the sentence when it fails, for example "The new name". */
   what: string;
+  /** The whole sentence, where the boards give another one than "… wasn’t saved." */
+  failedText?: string;
   /** The sentence of What went wrong. */
   detail: () => string;
   /** The name of the main button, such as "Save". */
@@ -89,7 +91,7 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
           options.saved(result);
         },
         error: (error: unknown) => {
-          const failed = failureOf(error, options.what);
+          const failed = failureOf(error, options.what, options.failedText);
 
           busy.set(false);
           failedAt = new Date();

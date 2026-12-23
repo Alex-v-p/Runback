@@ -58,6 +58,14 @@ export function formatClock(instant: string | Date): string {
 }
 
 /** `22 December at 21:04`; the year is added when it is not the present one. */
+/** "18 December", with the year when it is another one. */
+export function formatDay(instant: string | Date, now: Date): string {
+  const then = inBrussels(instant);
+  const thisYear = then.year === inBrussels(now).year;
+
+  return thisYear ? writeDayAndMonth(then, 'long') : writeDate(then, 'long');
+}
+
 export function formatDayAndClock(instant: string | Date, now: Date): string {
   const then = inBrussels(instant);
   const thisYear = then.year === inBrussels(now).year;

@@ -20,8 +20,11 @@ export interface SaveFailure {
 // ASSUMPTION(D67): the API has no general version check yet; this is the code of the one it has.
 const CHANGED_ELSEWHERE_CODES: ReadonlySet<string> = new Set(['organisation_changed']);
 
-/** `what` starts the sentence, for example "The new name". */
-export function failureOf(error: unknown, what: string): SaveFailure {
+/**
+ * `what` starts the sentence, for example "The new name". `failed` is the whole sentence where the
+ * boards give another one, such as "Nothing was carried over."
+ */
+export function failureOf(error: unknown, what: string, failed?: string): SaveFailure {
   if (error instanceof ApiError && error.code === NO_ANSWER) {
     return {
       kind: 'noAnswer',
@@ -46,7 +49,7 @@ export function failureOf(error: unknown, what: string): SaveFailure {
 
   return {
     kind: 'notSaved',
-    text: ERROR_TEXT.notSaved(what),
+    text: failed ?? ERROR_TEXT.notSaved(what),
     canTryAgain: true,
     hasDetails: true,
     reference: id ? formatReference(id) : null,
