@@ -1,4 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  booleanAttribute,
+  computed,
+  input,
+} from '@angular/core';
 
 import type { StateTone } from '../../core/availability/states';
 import { Icon } from './icon';
@@ -16,7 +22,13 @@ import { TONE_TEXT } from './state-look';
     <app-icon [class]="colour()" [name]="icon()" [size]="28" />
 
     <div class="flex flex-col gap-1">
-      <h2 class="text-panel">{{ heading() }}</h2>
+      @if (asTitle()) {
+        <h1 class="text-panel" data-page-title tabindex="-1">
+          {{ heading() }}
+        </h1>
+      } @else {
+        <h2 class="text-panel">{{ heading() }}</h2>
+      }
 
       @if (text()) {
         <p class="max-w-prose text-muted">{{ text() }}</p>
@@ -41,6 +53,9 @@ export class StatePanel {
   readonly text = input('');
 
   readonly tone = input<StateTone>('muted');
+
+  /** The panel is the whole page, so its heading is the title of the page. */
+  readonly asTitle = input(false, { transform: booleanAttribute });
 
   protected readonly colour = computed(() => TONE_TEXT[this.tone()]);
 }

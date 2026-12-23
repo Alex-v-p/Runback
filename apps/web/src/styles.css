@@ -21,9 +21,22 @@
     text-decoration: underline;
   }
 
-  :focus-visible {
+  :focus-visible,
+  [data-ringed] {
     outline: 3px solid var(--ring, var(--focus));
     outline-offset: 2px;
+  }
+
+  /* A title takes the focus when its page opens, without a ring. */
+  h1[data-page-title]:focus {
+    outline: none;
+  }
+
+  /* The bar and the tabs of the phone never lie over what has the focus. */
+  @media (width < 768px), (height < 500px) {
+    html {
+      scroll-padding-block: 4rem;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

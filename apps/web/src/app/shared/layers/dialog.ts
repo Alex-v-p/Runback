@@ -13,6 +13,7 @@ import {
 import { DOCUMENT } from '@angular/common';
 
 import { returnFocus } from '../../core/keyboard/focus';
+import { BackCloses } from '../../core/navigation/back-closes';
 import { Button } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { nextId } from '../ui/ids';
@@ -68,16 +69,23 @@ export class Dialog {
 
     afterNextRender(() => this.open());
 
+    const backHandle = inject(BackCloses).register(() => this.requestClose());
+
     inject(DestroyRef).onDestroy(() => {
+      void backHandle.release();
+
       // After the dialog has left the page, or the browser puts the focus somewhere else.
       queueMicrotask(() => returnFocus(opener, this.document));
     });
   }
 
-  /** Esc, the cross, Cancel and a click outside. */
-  requestClose(): void {
+  /**
+   * Esc, the cross, Cancel, a click outside and the back button of the phone. False when the dialog
+   * stays: it saves, or it asks about what was typed.
+   */
+  requestClose(): boolean {
     if (this.busy()) {
-      return;
+      return false;
     }
 
     if (this.asking()) {
@@ -88,7 +96,11 @@ export class Dialog {
       this.focusSoon('[data-keep]');
     } else {
       this.closed.emit();
+
+      return true;
     }
+
+    return false;
   }
 
   protected keepEditing(): void {

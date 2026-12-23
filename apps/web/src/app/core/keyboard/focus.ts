@@ -2,7 +2,11 @@
 
 /** The title of the page, else the main area. */
 export function focusPageTitle(document: Document): void {
-  const title = document.querySelector<HTMLElement>('main h1, main');
+  // On the phone the title stands in the top bar, outside the main part.
+  const title =
+    document.querySelector<HTMLElement>('main h1') ??
+    document.querySelector<HTMLElement>('h1[data-page-title]') ??
+    document.querySelector<HTMLElement>('main');
 
   if (!title) {
     return;

@@ -1,4 +1,6 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+
+import { BackCloses, BackHandle } from '../../core/navigation/back-closes';
 
 import type { IconName } from '../ui/icon-paths';
 
@@ -33,6 +35,10 @@ interface OpenMenu extends MenuRequest {
 /** Opens one menu at a time; the outlet on top draws it, so a menu also works inside a dialog. */
 @Injectable({ providedIn: 'root' })
 export class Menus {
+  private readonly backCloses = inject(BackCloses);
+
+  private backHandle: BackHandle | null = null;
+
   private readonly request = signal<OpenMenu | null>(null);
 
   private readonly outlets = signal<object[]>([]);
@@ -45,6 +51,12 @@ export class Menus {
   open(menu: MenuRequest): Promise<string | null> {
     this.close();
 
+    this.backHandle = this.backCloses.register(() => {
+      this.close();
+
+      return true;
+    });
+
     return new Promise((resolve) => this.request.set({ ...menu, answer: resolve }));
   }
 
@@ -52,7 +64,17 @@ export class Menus {
     const open = this.request();
 
     this.request.set(null);
-    open?.answer(chosen);
+
+    const steppingBack = this.backHandle?.release() ?? null;
+
+    this.backHandle = null;
+
+    // What was chosen may navigate, so the step back comes first.
+    if (steppingBack) {
+      void steppingBack.then(() => open?.answer(chosen));
+    } else {
+      open?.answer(chosen);
+    }
   }
 
   addOutlet(outlet: object): () => void {

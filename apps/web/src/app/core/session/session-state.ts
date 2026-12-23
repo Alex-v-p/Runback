@@ -5,7 +5,12 @@ import { Injectable, signal } from '@angular/core';
 export class SessionState {
   private readonly signedOutState = signal(false);
 
+  private readonly hadSessionState = signal(false);
+
   readonly signedOut = this.signedOutState.asReadonly();
+
+  /** A page was opened with a session: when it ends, the owner signs in again over that page. */
+  readonly hadSession = this.hadSessionState.asReadonly();
 
   markSignedOut(): void {
     this.signedOutState.set(true);
@@ -13,5 +18,12 @@ export class SessionState {
 
   markSignedIn(): void {
     this.signedOutState.set(false);
+    this.hadSessionState.set(true);
+  }
+
+  /** The owner signed out: the next page goes to Sign in. */
+  end(): void {
+    this.signedOutState.set(true);
+    this.hadSessionState.set(false);
   }
 }

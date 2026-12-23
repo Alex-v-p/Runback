@@ -1,0 +1,90 @@
+import { Location } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { Router } from '@angular/router';
+
+import { addresses } from '../core/addresses/addresses';
+import { MenuFacts } from '../core/navigation/menu-facts';
+import { PageHead } from '../core/navigation/page-head';
+import { QuickOpen } from '../core/navigation/quick-open';
+import { SignOut } from '../core/session/sign-out';
+import { MenuItem, Menus } from '../shared/layers/menus';
+import { Icon } from '../shared/ui/icon';
+import { Logo } from './logo';
+import { UPKEEP_LINKS } from './menu-entries';
+
+/** The bar on top of the phone. */
+@Component({
+  selector: 'app-top-bar',
+  imports: [Icon, Logo],
+  templateUrl: './top-bar.html',
+  host: { class: 'sticky top-0 z-20 block border-b border-line bg-bg' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class TopBar {
+  /** The name of Runback with search and menu, or an arrow back. */
+  readonly brand = input.required<boolean>();
+
+  private readonly facts = inject(MenuFacts);
+
+  private readonly pageHead = inject(PageHead);
+
+  private readonly quickOpen = inject(QuickOpen);
+
+  private readonly menus = inject(Menus);
+
+  private readonly signOut = inject(SignOut);
+
+  private readonly router = inject(Router);
+
+  private readonly location = inject(Location);
+
+  protected readonly title = computed(() => {
+    const heading = this.pageHead.heading();
+
+    return heading?.inBar ? heading.title : '';
+  });
+
+  protected readonly toDecide = this.facts.toDecide;
+
+  protected readonly menuName = computed(() =>
+    this.toDecide() > 0 ? `Menu, ${this.toDecide()} to decide` : 'Menu',
+  );
+
+  protected search(): void {
+    this.quickOpen.open();
+  }
+
+  protected back(): void {
+    // A page opened from a link has nothing before it.
+    const state = this.location.getState() as { navigationId?: number } | null;
+
+    if ((state?.navigationId ?? 1) > 1) {
+      this.location.back();
+    } else {
+      void this.router.navigate(addresses.home().commands);
+    }
+  }
+
+  protected async openMenu(anchor: HTMLElement): Promise<void> {
+    const links: MenuItem[] = UPKEEP_LINKS.map(({ name, icon }) => ({
+      id: name,
+      icon,
+      label:
+        name === 'Check-up' && this.toDecide() > 0 ? `${name}, ${this.toDecide()} to decide` : name,
+    }));
+    const chosen = await this.menus.open({
+      title: 'Menu',
+      anchor,
+      items: [...links, 'divider', { id: 'sign-out', label: 'Sign out', icon: 'power' }],
+    });
+    const link = UPKEEP_LINKS.find(({ name }) => name === chosen);
+
+    if (link) {
+      void this.router.navigate(link.address.commands, {
+        state: { mainMenu: true },
+      });
+    } else if (chosen === 'sign-out') {
+      this.signOut.run();
+    }
+  }
+}

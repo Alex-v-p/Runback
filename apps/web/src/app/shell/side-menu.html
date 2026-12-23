@@ -1,0 +1,104 @@
+<a
+  class="flex items-center gap-2.5 px-6 pb-5 pt-8 text-section text-text no-underline"
+  [class.justify-center]="narrow()"
+  [routerLink]="addresses.home().commands"
+  [state]="mark"
+>
+  <app-logo />
+
+  <span [class.sr-only]="narrow()">Runback</span>
+</a>
+
+<nav class="flex flex-1 flex-col px-3 pb-4" aria-label="Main menu">
+  @for (links of groups; track $index) {
+    <ul class="flex flex-col gap-0.5" [class.mt-auto]="$last">
+      @for (link of links; track link.name) {
+        <li>
+          <a
+            class="group relative flex items-center rounded-control border border-transparent font-medium text-muted no-underline aria-[current=page]:border-edge aria-[current=page]:bg-surface aria-[current=page]:font-semibold aria-[current=page]:text-text"
+            [class]="
+              narrow()
+                ? 'min-h-14 flex-col justify-center gap-1 text-center text-tab wrap-anywhere'
+                : 'min-h-11 gap-3 px-3 py-1 text-body'
+            "
+            [routerLink]="link.address.commands"
+            [state]="mark"
+            routerLinkActive
+            ariaCurrentWhenActive="page"
+            [routerLinkActiveOptions]="{
+              paths: link.exact ? 'exact' : 'subset',
+              queryParams: 'ignored',
+              fragment: 'ignored',
+              matrixParams: 'ignored',
+            }"
+          >
+            <app-icon
+              class="group-aria-[current=page]:text-accent"
+              [name]="link.icon"
+              [size]="18"
+            />
+
+            <span [class.flex-1]="!narrow()">{{ link.name }}</span>
+
+            @if (link.name === 'Check-up' && toDecide() > 0) {
+              <span
+                class="rounded-full border border-edge px-1.5 text-tab text-text"
+                [class]="narrow() ? 'absolute right-1 top-0.5 bg-side' : ''"
+              >
+                {{ toDecide() }}
+
+                <span class="sr-only">to decide</span>
+              </span>
+            }
+          </a>
+        </li>
+      }
+    </ul>
+
+    @if ($first && !narrow() && sources(); as list) {
+      @if (list.length === 0) {
+        <p class="px-3 pt-6 text-small text-muted">No sources yet</p>
+      } @else {
+        <h2 class="px-3 pb-1 pt-6 text-small font-semibold text-muted">Your sources</h2>
+
+        <ul class="mb-4 flex flex-col gap-0.5">
+          @for (source of list; track source.id) {
+            <li
+              class="flex items-center"
+              [appMenuFor]="sourceMenu?.items(source) ?? []"
+              [menuTitle]="source.name"
+              (menuChosen)="sourceMenu?.chosen(source, $event)"
+            >
+              <a
+                class="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-control px-3 py-1 text-control text-text no-underline"
+                [routerLink]="addresses.folder(source.key).commands"
+                [state]="mark"
+              >
+                <app-icon class="text-muted" name="folder" [size]="18" />
+
+                <span class="min-w-0 wrap-anywhere">
+                  <span class="block">{{ source.name }}</span>
+
+                  <span class="block text-small" [class]="toneText[source.line.tone]">
+                    {{ source.line.text }}
+                  </span>
+                </span>
+              </a>
+
+              @if (source.line.needsWarning) {
+                <a
+                  class="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-warn"
+                  [attr.aria-label]="'What is wrong with ' + source.name"
+                  [routerLink]="addresses.sources(source.key).commands"
+                  [state]="mark"
+                >
+                  <app-icon [name]="signIcons[source.line.sign ?? 'alert']" [size]="18" />
+                </a>
+              }
+            </li>
+          }
+        </ul>
+      }
+    }
+  }
+</nav>
