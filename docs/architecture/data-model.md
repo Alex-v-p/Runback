@@ -48,6 +48,8 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - Of a long PDF, text is read up to page 2000, and pictures and text recognition stop at page 500 (`document_info.recognition_read_to`). The API reports the pages that were left out.
 - A `moment` is stored once and reused by bookmarks, search and recaps. Its positions are on the timeline of its `content_id`.
 - A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes.
+- `bookmark.deleted_at`, `note.deleted_at` and `saved_search.deleted_at` mark what the owner removed. The rows stay, so a removal can be undone.
+- `rendition.offset_ms` is where that copy starts on the timeline of its recording. Copies share the playback position, bookmarks and links only through a `verified` alignment.
 - `game_rule` holds owner corrections only; a folder rule points at the directory's entry. A NULL `game_id` there means "not a game, or unknown". `game_assignment` is the result: it can be recomputed at any time, and rules always win.
 
 ## History and jobs

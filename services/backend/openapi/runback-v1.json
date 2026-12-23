@@ -631,6 +631,499 @@
         "title": "AuthStatus",
         "type": "object"
       },
+      "BookmarkChange": {
+        "properties": {
+          "bookmark": {
+            "$ref": "#/components/schemas/LibraryBookmark"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give it to undo; null when nothing changed.",
+            "title": "Event Id"
+          }
+        },
+        "required": [
+          "bookmark",
+          "event_id"
+        ],
+        "title": "BookmarkChange",
+        "type": "object"
+      },
+      "BookmarkInput": {
+        "additionalProperties": false,
+        "description": "Either a second in a video (`content_id`, `position_ms`) or a file (`entry_id`), with\n`page_number` for one page of a PDF. A name and a note can come later.",
+        "properties": {
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "position_ms": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ms"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "BookmarkInput",
+        "type": "object"
+      },
+      "BookmarkRemoval": {
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "text_removed": {
+            "description": "A name or note went with it. Undoing brings it back.",
+            "title": "Text Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text_removed",
+          "event_id"
+        ],
+        "title": "BookmarkRemoval",
+        "type": "object"
+      },
+      "BookmarkText": {
+        "additionalProperties": false,
+        "description": "Fields that are left out stay as they are; an empty one is cleared.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "BookmarkText",
+        "type": "object"
+      },
+      "Breadcrumb": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path"
+        ],
+        "title": "Breadcrumb",
+        "type": "object"
+      },
+      "BrowseStateValues": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item that was at the top of the screen.",
+            "title": "Anchor Id"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "offset_px": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": -100000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far past its top.",
+            "title": "Offset Px"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "name",
+                  "path",
+                  "added",
+                  "modified",
+                  "recorded",
+                  "size",
+                  "duration"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "list",
+                  "grid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View"
+          }
+        },
+        "title": "BrowseStateValues",
+        "type": "object"
+      },
+      "BulkBookmarkChange": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "already_bookmarked": {
+            "title": "Already Bookmarked",
+            "type": "integer"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          }
+        },
+        "required": [
+          "added",
+          "already_bookmarked",
+          "event_id"
+        ],
+        "title": "BulkBookmarkChange",
+        "type": "object"
+      },
+      "BulkBookmarkInput": {
+        "properties": {
+          "entry_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Entry Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry_ids"
+        ],
+        "title": "BulkBookmarkInput",
+        "type": "object"
+      },
+      "CarryOver": {
+        "properties": {
+          "bookmarks": {
+            "title": "Bookmarks",
+            "type": "integer"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give it to undo; null when nothing was carried over.",
+            "title": "Event Id"
+          },
+          "left_behind": {
+            "items": {
+              "$ref": "#/components/schemas/LeftBehind"
+            },
+            "title": "Left Behind",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bookmarks",
+          "notes",
+          "position",
+          "left_behind",
+          "event_id"
+        ],
+        "title": "CarryOver",
+        "type": "object"
+      },
+      "CarryOverInput": {
+        "additionalProperties": false,
+        "properties": {
+          "from_content_id": {
+            "format": "uuid",
+            "title": "From Content Id",
+            "type": "string"
+          },
+          "pages": {
+            "additionalProperties": {
+              "maximum": 1000000.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "description": "Another page for a bookmark whose page is not in the new version, by bookmark.",
+            "maxProperties": 500,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Pages",
+            "type": "object"
+          }
+        },
+        "required": [
+          "from_content_id"
+        ],
+        "title": "CarryOverInput",
+        "type": "object"
+      },
+      "ContinueItem": {
+        "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "item": {
+            "$ref": "#/components/schemas/LibraryItem"
+          },
+          "position_ms": {
+            "title": "Position Ms",
+            "type": "integer"
+          },
+          "recording_id": {
+            "format": "uuid",
+            "title": "Recording Id",
+            "type": "string"
+          },
+          "recording_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Title"
+          },
+          "watched_at": {
+            "format": "date-time",
+            "title": "Watched At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording_id",
+          "recording_title",
+          "item",
+          "position_ms",
+          "duration_ms",
+          "watched_at"
+        ],
+        "title": "ContinueItem",
+        "type": "object"
+      },
+      "EarlierVersion": {
+        "properties": {
+          "bookmarks": {
+            "title": "Bookmarks",
+            "type": "integer"
+          },
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "has_position": {
+            "title": "Has Position",
+            "type": "boolean"
+          },
+          "in_another_place": {
+            "description": "The earlier version is still in the library elsewhere, so its data stays there.",
+            "title": "In Another Place",
+            "type": "boolean"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "replaced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced At"
+          }
+        },
+        "required": [
+          "content_id",
+          "replaced_at",
+          "bookmarks",
+          "notes",
+          "has_position",
+          "in_another_place"
+        ],
+        "title": "EarlierVersion",
+        "type": "object"
+      },
       "FailedWork": {
         "properties": {
           "kind": {
@@ -862,6 +1355,232 @@
         "title": "FileDetails",
         "type": "object"
       },
+      "FolderFacts": {
+        "description": "Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.",
+        "properties": {
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "default": 0,
+            "title": "Folders",
+            "type": "integer"
+          },
+          "hidden_files": {
+            "default": 0,
+            "title": "Hidden Files",
+            "type": "integer"
+          },
+          "images": {
+            "default": 0,
+            "title": "Images",
+            "type": "integer"
+          },
+          "missing_files": {
+            "default": 0,
+            "description": "Gone after a complete scan; not part of `files`.",
+            "title": "Missing Files",
+            "type": "integer"
+          },
+          "other_files": {
+            "default": 0,
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "default": 0,
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "has_items",
+              "empty",
+              "excluded",
+              "no_access",
+              "unreachable",
+              "not_checked",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "videos": {
+            "default": 0,
+            "title": "Videos",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "FolderFacts",
+        "type": "object"
+      },
+      "GameCounts": {
+        "description": "Only files that lists show: hidden and missing files are left out.",
+        "properties": {
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "default": 0,
+            "title": "Folders",
+            "type": "integer"
+          },
+          "images": {
+            "default": 0,
+            "title": "Images",
+            "type": "integer"
+          },
+          "other_files": {
+            "default": 0,
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "default": 0,
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "suggested_files": {
+            "default": 0,
+            "description": "The game is a suggestion the owner has not confirmed.",
+            "title": "Suggested Files",
+            "type": "integer"
+          },
+          "unavailable_files": {
+            "default": 0,
+            "description": "Known, but their source or folder cannot be read now.",
+            "title": "Unavailable Files",
+            "type": "integer"
+          },
+          "videos": {
+            "default": 0,
+            "title": "Videos",
+            "type": "integer"
+          }
+        },
+        "title": "GameCounts",
+        "type": "object"
+      },
+      "GamePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGame"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "unmatched_files": {
+            "description": "Files that no game is known for.",
+            "title": "Unmatched Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "unmatched_files"
+        ],
+        "title": "GamePage",
+        "type": "object"
+      },
+      "GameYear": {
+        "properties": {
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "default": 0,
+            "title": "Folders",
+            "type": "integer"
+          },
+          "images": {
+            "default": 0,
+            "title": "Images",
+            "type": "integer"
+          },
+          "other_files": {
+            "default": 0,
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "default": 0,
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "suggested_files": {
+            "default": 0,
+            "description": "The game is a suggestion the owner has not confirmed.",
+            "title": "Suggested Files",
+            "type": "integer"
+          },
+          "unavailable_files": {
+            "default": 0,
+            "description": "Known, but their source or folder cannot be read now.",
+            "title": "Unavailable Files",
+            "type": "integer"
+          },
+          "videos": {
+            "default": 0,
+            "title": "Videos",
+            "type": "integer"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for files without a certain date.",
+            "title": "Year"
+          }
+        },
+        "required": [
+          "year",
+          "source_id"
+        ],
+        "title": "GameYear",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -872,6 +1591,24 @@
           }
         },
         "title": "Health",
+        "type": "object"
+      },
+      "Highlight": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "Highlight",
         "type": "object"
       },
       "ImageDetails": {
@@ -983,6 +1720,308 @@
           "recognised_text"
         ],
         "title": "ImageDetails",
+        "type": "object"
+      },
+      "ItemFilters": {
+        "additionalProperties": false,
+        "description": "Filters combine with \"and\"; several values of one filter combine with \"or\".\n\nAn `..._unknown` flag adds the items whose value is not known, instead of leaving them out silently.",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "analysed",
+                  "not_analysed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether AI looked at it.",
+            "title": "Analysis"
+          },
+          "availability": {
+            "description": "Missing files are only listed when asked for.",
+            "items": {
+              "enum": [
+                "available",
+                "offline",
+                "no_access",
+                "excluded",
+                "unreadable",
+                "not_checked",
+                "growing",
+                "missing"
+              ],
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Availability",
+            "type": "array"
+          },
+          "duration_unknown": {
+            "default": false,
+            "description": "Videos of unknown length.",
+            "title": "Duration Unknown",
+            "type": "boolean"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "game_id": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Game Id",
+            "type": "array"
+          },
+          "game_unknown": {
+            "default": false,
+            "description": "Files that no game is known for.",
+            "title": "Game Unknown",
+            "type": "boolean"
+          },
+          "height_unknown": {
+            "default": false,
+            "description": "Videos and images of unknown resolution.",
+            "title": "Height Unknown",
+            "type": "boolean"
+          },
+          "hidden_only": {
+            "default": false,
+            "description": "Only what the owner hid, which other lists leave out.",
+            "title": "Hidden Only",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "directory",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "max_duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration Ms"
+          },
+          "max_height": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Height"
+          },
+          "media_kind": {
+            "items": {
+              "enum": [
+                "video",
+                "image",
+                "pdf",
+                "other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Media Kind",
+            "type": "array"
+          },
+          "min_duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Duration Ms"
+          },
+          "min_height": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Height"
+          },
+          "recorded_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local date, included.",
+            "title": "Recorded From"
+          },
+          "recorded_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local date, included.",
+            "title": "Recorded To"
+          },
+          "source_id": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Source Id",
+            "type": "array"
+          },
+          "year": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Year",
+            "type": "array"
+          },
+          "year_unknown": {
+            "default": false,
+            "description": "No date, or an uncertain one.",
+            "title": "Year Unknown",
+            "type": "boolean"
+          }
+        },
+        "title": "ItemFilters",
+        "type": "object"
+      },
+      "ItemGame": {
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "description": "`suggested` until the owner sets or confirms it.",
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "confidence",
+          "reason"
+        ],
+        "title": "ItemGame",
+        "type": "object"
+      },
+      "ItemPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ItemPage",
         "type": "object"
       },
       "JobAttemptView": {
@@ -1370,6 +2409,1388 @@
         "title": "JobSummary",
         "type": "object"
       },
+      "LeftBehind": {
+        "description": "Stays with the earlier version, with its name and note.",
+        "properties": {
+          "bookmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookmark Id"
+          },
+          "kind": {
+            "enum": [
+              "bookmark",
+              "note",
+              "position"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Id"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "position_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ms"
+          },
+          "reason": {
+            "enum": [
+              "beyond_the_end",
+              "page_missing",
+              "already_there",
+              "not_a_video"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "title": "LeftBehind",
+        "type": "object"
+      },
+      "LibraryBookmark": {
+        "properties": {
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version it was made in.",
+            "title": "Content Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "earlier_version": {
+            "description": "The file has other bytes now than when it was marked.",
+            "title": "Earlier Version",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file, also when it is hidden or gone."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "position_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the timeline of `content_id`.",
+            "title": "Position Ms"
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Id"
+          },
+          "shown_position_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the timeline of the version asked for; null when the two were not compared, or when that version does not show this second.",
+            "title": "Shown Position Ms"
+          },
+          "target": {
+            "enum": [
+              "moment",
+              "file",
+              "page"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "title",
+          "note",
+          "created_at",
+          "updated_at",
+          "recording_id",
+          "content_id",
+          "position_ms",
+          "shown_position_ms",
+          "page_number",
+          "item",
+          "earlier_version"
+        ],
+        "title": "LibraryBookmark",
+        "type": "object"
+      },
+      "LibraryDataset": {
+        "description": "A part of a source that can be offline on its own: a year folder, or the loose items.",
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for the loose items of a source.",
+            "title": "Folder Id"
+          },
+          "health": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "offline",
+              "denied",
+              "unverified",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "health_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Detail"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "last_seen_healthy_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen Healthy At"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "display_name",
+          "year",
+          "folder_id",
+          "health",
+          "health_detail",
+          "last_seen_healthy_at",
+          "last_complete_scan_at",
+          "totals"
+        ],
+        "title": "LibraryDataset",
+        "type": "object"
+      },
+      "LibraryFolder": {
+        "properties": {
+          "facts": {
+            "$ref": "#/components/schemas/FolderFacts"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for the top of a source."
+          },
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "parents": {
+            "description": "From the top of the source down, without the folder.",
+            "items": {
+              "$ref": "#/components/schemas/Breadcrumb"
+            },
+            "title": "Parents",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceLabel"
+          }
+        },
+        "required": [
+          "source",
+          "path",
+          "item",
+          "parents",
+          "facts",
+          "last_complete_scan_at"
+        ],
+        "title": "LibraryFolder",
+        "type": "object"
+      },
+      "LibraryGame": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/GameCounts"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_added_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Added At"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "source_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "thumbnail_asset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Asset Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "years": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "counts",
+          "years",
+          "source_ids",
+          "last_added_at",
+          "thumbnail_asset_id"
+        ],
+        "title": "LibraryGame",
+        "type": "object"
+      },
+      "LibraryGameAlias": {
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alias",
+          "origin",
+          "state"
+        ],
+        "title": "LibraryGameAlias",
+        "type": "object"
+      },
+      "LibraryGameDetail": {
+        "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGameAlias"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "by_year": {
+            "description": "One row per year and source, oldest first, unknown last.",
+            "items": {
+              "$ref": "#/components/schemas/GameYear"
+            },
+            "title": "By Year",
+            "type": "array"
+          },
+          "game": {
+            "$ref": "#/components/schemas/LibraryGame"
+          }
+        },
+        "required": [
+          "game",
+          "aliases",
+          "by_year"
+        ],
+        "title": "LibraryGameDetail",
+        "type": "object"
+      },
+      "LibraryItem": {
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "offline",
+              "no_access",
+              "excluded",
+              "unreadable",
+              "not_checked",
+              "growing",
+              "missing"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "content_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "ok",
+                  "partial",
+                  "failed",
+                  "locked",
+                  "damaged",
+                  "unparsed",
+                  "unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for folders.",
+            "title": "Content State"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemGame"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "directory",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "media_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "video",
+                  "image",
+                  "pdf",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Kind"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A file system time, not the date of play.",
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the item is at the top of its source.",
+            "title": "Parent Id"
+          },
+          "path": {
+            "description": "Relative to the source, exactly as stored.",
+            "title": "Path",
+            "type": "string"
+          },
+          "recorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordedDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every video has one, also without a known game.",
+            "title": "Recording Id"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceLabel"
+          },
+          "thumbnail_asset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Asset Id"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no year is known or the dates disagree.",
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "path",
+          "parent_id",
+          "source",
+          "media_kind",
+          "extension",
+          "size_bytes",
+          "modified_at",
+          "first_seen_at",
+          "last_seen_at",
+          "availability",
+          "hidden",
+          "content_id",
+          "content_state",
+          "recording_id",
+          "recorded",
+          "year",
+          "duration_ms",
+          "width",
+          "height",
+          "page_count",
+          "game",
+          "thumbnail_asset_id",
+          "folder"
+        ],
+        "title": "LibraryItem",
+        "type": "object"
+      },
+      "LibraryItemDetail": {
+        "properties": {
+          "earlier_versions": {
+            "description": "Versions this file replaced, when the owner's work still belongs to them.",
+            "items": {
+              "$ref": "#/components/schemas/EarlierVersion"
+            },
+            "title": "Earlier Versions",
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/LibraryItem"
+          },
+          "last_page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of a PDF that was open last, in this version.",
+            "title": "Last Page"
+          },
+          "parents": {
+            "items": {
+              "$ref": "#/components/schemas/Breadcrumb"
+            },
+            "title": "Parents",
+            "type": "array"
+          },
+          "same_file_elsewhere": {
+            "description": "Other places with exactly the same bytes.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItem"
+            },
+            "title": "Same File Elsewhere",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item",
+          "parents",
+          "same_file_elsewhere",
+          "last_page",
+          "earlier_versions"
+        ],
+        "title": "LibraryItemDetail",
+        "type": "object"
+      },
+      "LibraryNote": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version it was written with.",
+            "title": "Content Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "earlier_version": {
+            "description": "The file has other bytes now than when it was written.",
+            "title": "Earlier Version",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file or folder, also when it is hidden or gone."
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Id"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "body",
+          "created_at",
+          "updated_at",
+          "recording_id",
+          "content_id",
+          "item",
+          "earlier_version"
+        ],
+        "title": "LibraryNote",
+        "type": "object"
+      },
+      "LibraryRecording": {
+        "properties": {
+          "game_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when unknown, or when its files disagree.",
+            "title": "Game Id"
+          },
+          "game_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Title"
+          },
+          "hidden": {
+            "description": "Every file of it is hidden by the owner.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null without a playthrough: there is no guess."
+          },
+          "playthrough_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playthrough Id"
+          },
+          "playthrough_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playthrough Title"
+          },
+          "preferred_content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version to open; null when no file is left.",
+            "title": "Preferred Content Id"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording_id": {
+            "description": "Another id than asked for after a confirmed merge.",
+            "format": "uuid",
+            "title": "Recording Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recording_id",
+          "title",
+          "game_id",
+          "game_title",
+          "playthrough_id",
+          "playthrough_title",
+          "hidden",
+          "preferred_content_id",
+          "versions",
+          "previous",
+          "next"
+        ],
+        "title": "LibraryRecording",
+        "type": "object"
+      },
+      "LibrarySavedSearch": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "search": {
+            "$ref": "#/components/schemas/SearchDefinition"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "search",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "LibrarySavedSearch",
+        "type": "object"
+      },
+      "LibrarySource": {
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "health": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "offline",
+              "denied",
+              "unverified",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "health_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Checked At"
+          },
+          "health_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Detail"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "top_level": {
+            "$ref": "#/components/schemas/FolderFacts"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "display_name",
+          "enabled",
+          "health",
+          "health_detail",
+          "health_checked_at",
+          "last_complete_scan_at",
+          "top_level",
+          "totals",
+          "datasets"
+        ],
+        "title": "LibrarySource",
+        "type": "object"
+      },
+      "NextSession": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "finished_recording_id": {
+            "format": "uuid",
+            "title": "Finished Recording Id",
+            "type": "string"
+          },
+          "next": {
+            "$ref": "#/components/schemas/RecordingCard"
+          },
+          "playthrough_id": {
+            "format": "uuid",
+            "title": "Playthrough Id",
+            "type": "string"
+          },
+          "playthrough_title": {
+            "title": "Playthrough Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "playthrough_id",
+          "playthrough_title",
+          "finished_recording_id",
+          "finished_at",
+          "next"
+        ],
+        "title": "NextSession",
+        "type": "object"
+      },
+      "NoteBody": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "NoteBody",
+        "type": "object"
+      },
+      "NoteChange": {
+        "properties": {
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give it to undo; null when nothing changed.",
+            "title": "Event Id"
+          },
+          "note": {
+            "$ref": "#/components/schemas/LibraryNote"
+          }
+        },
+        "required": [
+          "note",
+          "event_id"
+        ],
+        "title": "NoteChange",
+        "type": "object"
+      },
+      "NoteInput": {
+        "additionalProperties": false,
+        "description": "For a video give its `recording_id`, for any other file or a folder its `entry_id`.",
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of the recording that is open.",
+            "title": "Content Id"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Id"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "NoteInput",
+        "type": "object"
+      },
+      "NoteRemoval": {
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "NoteRemoval",
+        "type": "object"
+      },
+      "OpenedInput": {
+        "properties": {
+          "page_number": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of a PDF that is open.",
+            "title": "Page Number"
+          }
+        },
+        "title": "OpenedInput",
+        "type": "object"
+      },
       "PageDetails": {
         "properties": {
           "has_picture": {
@@ -1490,6 +3911,44 @@
         "title": "Page[ActivityListItem]",
         "type": "object"
       },
+      "Page_ContinueItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContinueItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[ContinueItem]",
+        "type": "object"
+      },
       "Page_JobSummary_": {
         "properties": {
           "items": {
@@ -1526,6 +3985,82 @@
           "items"
         ],
         "title": "Page[JobSummary]",
+        "type": "object"
+      },
+      "Page_LibraryBookmark_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryBookmark"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[LibraryBookmark]",
+        "type": "object"
+      },
+      "Page_RecentItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[RecentItem]",
         "type": "object"
       },
       "PasswordChange": {
@@ -1598,6 +4133,54 @@
           "pages_not_read"
         ],
         "title": "PdfDetails",
+        "type": "object"
+      },
+      "PositionInput": {
+        "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As the player sees it. Only used while the app does not know the length.",
+            "title": "Duration Ms"
+          },
+          "ended": {
+            "default": false,
+            "description": "The player reached the end of what can be played.",
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file that is playing, for the recent items.",
+            "title": "Entry Id"
+          },
+          "position_ms": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Position Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position_ms"
+        ],
+        "title": "PositionInput",
         "type": "object"
       },
       "Preferences": {
@@ -1683,6 +4266,245 @@
         "title": "Problem",
         "type": "object"
       },
+      "QuickOpenHit": {
+        "properties": {
+          "id": {
+            "description": "Of the game, folder, recording or saved search.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "game",
+              "folder",
+              "recording",
+              "saved_search"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "path",
+          "source_name"
+        ],
+        "title": "QuickOpenHit",
+        "type": "object"
+      },
+      "RecentItem": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/LibraryItem"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "opened_at"
+        ],
+        "title": "RecentItem",
+        "type": "object"
+      },
+      "RecordedDate": {
+        "description": "`local` is a date and time as written in the evidence, without a time zone.",
+        "properties": {
+          "local": {
+            "format": "date-time",
+            "title": "Local",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "owner",
+                  "file_name",
+                  "year_folder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "precision": {
+            "enum": [
+              "year",
+              "month",
+              "day",
+              "minute",
+              "second"
+            ],
+            "title": "Precision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "local",
+          "precision",
+          "origin"
+        ],
+        "title": "RecordedDate",
+        "type": "object"
+      },
+      "RecordingCard": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/LibraryItem"
+          },
+          "recording_id": {
+            "format": "uuid",
+            "title": "Recording Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "recording_id",
+          "title",
+          "item"
+        ],
+        "title": "RecordingCard",
+        "type": "object"
+      },
+      "RecordingVersion": {
+        "description": "One file content that shows the recording, in every place where it is.",
+        "properties": {
+          "alignment": {
+            "enum": [
+              "unverified",
+              "verified",
+              "rejected"
+            ],
+            "title": "Alignment",
+            "type": "string"
+          },
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "offset_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this version starts on the recording's timeline.",
+            "title": "Offset Ms"
+          },
+          "part_index": {
+            "title": "Part Index",
+            "type": "integer"
+          },
+          "places": {
+            "description": "The best one to open first.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItem"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumePoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "enum": [
+              "original",
+              "copy",
+              "excerpt",
+              "unknown"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "shares_timeline": {
+            "description": "Bookmarks and position carry over to the other such ones.",
+            "title": "Shares Timeline",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content_id",
+          "role",
+          "part_index",
+          "alignment",
+          "offset_ms",
+          "shares_timeline",
+          "duration_ms",
+          "resume",
+          "places"
+        ],
+        "title": "RecordingVersion",
+        "type": "object"
+      },
       "ResetRequest": {
         "properties": {
           "code": {
@@ -1703,6 +4525,94 @@
         "title": "ResetRequest",
         "type": "object"
       },
+      "ResolvedLink": {
+        "description": "Where a link to a second in a recording leads now.\n\n`other_version`: the linked version cannot be opened, so another copy with a checked alignment\nis used. `unavailable`: the file is known but cannot be opened now. `replaced`: other bytes took\nthe place of the linked version, so the second would show something else.",
+        "properties": {
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `replaced`, the file as it is now."
+          },
+          "position_ms": {
+            "title": "Position Ms",
+            "type": "integer"
+          },
+          "recording_id": {
+            "format": "uuid",
+            "title": "Recording Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "other_version",
+              "unavailable",
+              "replaced",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "recording_id",
+          "content_id",
+          "position_ms",
+          "item"
+        ],
+        "title": "ResolvedLink",
+        "type": "object"
+      },
+      "ResumePoint": {
+        "description": "On the timeline of the version that was asked for.",
+        "properties": {
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "boolean"
+          },
+          "position_ms": {
+            "title": "Position Ms",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "watched_content_id": {
+            "description": "The version in which the owner was last.",
+            "format": "uuid",
+            "title": "Watched Content Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_id",
+          "position_ms",
+          "finished",
+          "updated_at",
+          "watched_content_id"
+        ],
+        "title": "ResumePoint",
+        "type": "object"
+      },
       "RetriedJobs": {
         "properties": {
           "jobs": {
@@ -1714,6 +4624,355 @@
           "jobs"
         ],
         "title": "RetriedJobs",
+        "type": "object"
+      },
+      "SavedSearchChange": {
+        "properties": {
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give it to undo; null when nothing changed.",
+            "title": "Event Id"
+          },
+          "saved_search": {
+            "$ref": "#/components/schemas/LibrarySavedSearch"
+          }
+        },
+        "required": [
+          "saved_search",
+          "event_id"
+        ],
+        "title": "SavedSearchChange",
+        "type": "object"
+      },
+      "SavedSearchEdit": {
+        "additionalProperties": false,
+        "description": "Fields that are left out stay as they are.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "search": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SavedSearchEdit",
+        "type": "object"
+      },
+      "SavedSearchInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "search": {
+            "$ref": "#/components/schemas/SearchDefinition"
+          }
+        },
+        "required": [
+          "name",
+          "search"
+        ],
+        "title": "SavedSearchInput",
+        "type": "object"
+      },
+      "SavedSearchRemoval": {
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "SavedSearchRemoval",
+        "type": "object"
+      },
+      "SearchDefinition": {
+        "additionalProperties": false,
+        "description": "What a search looks for. Without a sort, the best match comes first.",
+        "properties": {
+          "direction": {
+            "default": "asc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/ItemFilters"
+          },
+          "q": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Q",
+            "type": "string"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "name",
+                  "path",
+                  "added",
+                  "modified",
+                  "recorded",
+                  "size",
+                  "duration"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
+          }
+        },
+        "title": "SearchDefinition",
+        "type": "object"
+      },
+      "SearchGroup": {
+        "properties": {
+          "group": {
+            "enum": [
+              "games",
+              "names",
+              "text",
+              "bookmarks",
+              "notes"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group",
+          "hits",
+          "total",
+          "next_cursor"
+        ],
+        "title": "SearchGroup",
+        "type": "object"
+      },
+      "SearchHit": {
+        "description": "`item` is the file or folder to open or to show in its folder; its `parent_id` is that folder.",
+        "properties": {
+          "bookmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryBookmark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryGame"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "game",
+              "folder",
+              "file",
+              "page",
+              "image_text",
+              "bookmark",
+              "note"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matched_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What matched instead of the shown name: an alias, a merged title, or the title that the owner gave the recording.",
+            "title": "Matched Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryNote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of a PDF, from 1.",
+            "title": "Page Number"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Snippet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "embedded",
+                  "ocr"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`embedded` text of the file, or `ocr`: recognised by the app.",
+            "title": "Text Source"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SearchHit",
+        "type": "object"
+      },
+      "SearchHitPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SearchHitPage",
+        "type": "object"
+      },
+      "SearchResults": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SearchGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "SearchResults",
         "type": "object"
       },
       "SetupRequest": {
@@ -1813,6 +5072,100 @@
           "items"
         ],
         "title": "SignedInDevices",
+        "type": "object"
+      },
+      "Snippet": {
+        "description": "A piece of plain text. The highlights are character positions in it, end not included.",
+        "properties": {
+          "highlights": {
+            "items": {
+              "$ref": "#/components/schemas/Highlight"
+            },
+            "title": "Highlights",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "highlights"
+        ],
+        "title": "Snippet",
+        "type": "object"
+      },
+      "SourceLabel": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "display_name"
+        ],
+        "title": "SourceLabel",
+        "type": "object"
+      },
+      "Totals": {
+        "description": "Everything below a source or year folder that a scan has found. Hidden files are counted.",
+        "properties": {
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "default": 0,
+            "title": "Folders",
+            "type": "integer"
+          },
+          "hidden_files": {
+            "default": 0,
+            "title": "Hidden Files",
+            "type": "integer"
+          },
+          "missing_files": {
+            "default": 0,
+            "title": "Missing Files",
+            "type": "integer"
+          }
+        },
+        "title": "Totals",
+        "type": "object"
+      },
+      "UndoResult": {
+        "properties": {
+          "event_id": {
+            "description": "The new event. Undoing this one does the change again.",
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "position_left": {
+            "default": false,
+            "description": "Only for a carry-over: the owner watched since, so the position was not moved back.",
+            "title": "Position Left",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "UndoResult",
         "type": "object"
       },
       "UndoStateOut": {
@@ -3494,6 +6847,3231 @@
         "summary": "Retry Job",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/library/bookmarks": {
+      "get": {
+        "description": "Newest first. Bookmarks on hidden, missing or replaced files are listed too, and say so.",
+        "operationId": "list_bookmarks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "recording_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recording Id"
+            }
+          },
+          {
+            "description": "Also give the positions in this version.",
+            "in": "query",
+            "name": "content_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also give the positions in this version.",
+              "title": "Content Id"
+            }
+          },
+          {
+            "description": "Bookmarks on this file and its pages.",
+            "in": "query",
+            "name": "entry_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Bookmarks on this file and its pages.",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "moment",
+                  "file",
+                  "page"
+                ],
+                "type": "string"
+              },
+              "maxItems": 3,
+              "title": "Target",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LibraryBookmark_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Bookmarks",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "description": "Repeating the request returns the bookmark that is already there.",
+        "operationId": "add_bookmark",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookmarkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Bookmark",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/bookmarks/files": {
+      "post": {
+        "operationId": "bookmark_files",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkBookmarkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkBookmarkChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Bookmark Files",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/bookmarks/{bookmark_id}": {
+      "delete": {
+        "operationId": "remove_bookmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "bookmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Bookmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkRemoval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove Bookmark",
+        "tags": [
+          "library"
+        ]
+      },
+      "patch": {
+        "operationId": "change_bookmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "bookmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Bookmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookmarkText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookmarkChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change Bookmark",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/browse-state/{key}": {
+      "get": {
+        "operationId": "get_browse_state",
+        "parameters": [
+          {
+            "description": "Such as `sources` or `folder:<id>`.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "Such as `sources` or `folder:<id>`.",
+              "pattern": "^[a-z][a-z_]{0,39}(:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseStateValues"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Browse State",
+        "tags": [
+          "library"
+        ]
+      },
+      "put": {
+        "operationId": "save_browse_state",
+        "parameters": [
+          {
+            "description": "Such as `sources` or `folder:<id>`.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "Such as `sources` or `folder:<id>`.",
+              "pattern": "^[a-z][a-z_]{0,39}(:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseStateValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save Browse State",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/continue-watching": {
+      "get": {
+        "operationId": "list_continue_watching",
+        "parameters": [
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ContinueItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Continue Watching",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/continue-watching/{recording_id}": {
+      "delete": {
+        "description": "Takes it out of the list. The position stays, and playing it brings it back.",
+        "operationId": "dismiss_continue_watching",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Dismiss Continue Watching",
+        "tags": [
+          "library"
+        ]
+      },
+      "put": {
+        "description": "Undoes taking it out of the list.",
+        "operationId": "restore_continue_watching",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Restore Continue Watching",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/folder": {
+      "get": {
+        "description": "The folder at a path. List what is in it with `within=folder`.",
+        "operationId": "get_library_folder",
+        "parameters": [
+          {
+            "description": "The key of the source.",
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "The key of the source.",
+              "maxLength": 200,
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Empty for the top of the source.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Empty for the top of the source.",
+              "maxLength": 8192,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFolder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Library Folder",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/games": {
+      "get": {
+        "operationId": "list_library_games",
+        "parameters": [
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GamePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Library Games",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/games/{game_id}": {
+      "get": {
+        "description": "A game with its files counted per year and source. List them with the `game_id` filter.",
+        "operationId": "get_library_game",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryGameDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Library Game",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/items": {
+      "get": {
+        "description": "Files and folders: of one folder, or of the whole library with filters.",
+        "operationId": "list_library_items",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Source Id",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "game_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Game Id",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Files that no game is known for.",
+            "in": "query",
+            "name": "game_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Files that no game is known for.",
+              "title": "Game Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "directory",
+                    "file"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_kind",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "video",
+                  "image",
+                  "pdf",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "title": "Media Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "title": "Year",
+              "type": "array"
+            }
+          },
+          {
+            "description": "No date, or an uncertain one.",
+            "in": "query",
+            "name": "year_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "No date, or an uncertain one.",
+              "title": "Year Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded From"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Duration Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Duration Ms"
+            }
+          },
+          {
+            "description": "Videos of unknown length.",
+            "in": "query",
+            "name": "duration_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos of unknown length.",
+              "title": "Duration Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Height"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Height"
+            }
+          },
+          {
+            "description": "Videos and images of unknown resolution.",
+            "in": "query",
+            "name": "height_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos and images of unknown resolution.",
+              "title": "Height Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Whether AI looked at it.",
+            "in": "query",
+            "name": "analysis",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analysed",
+                    "not_analysed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether AI looked at it.",
+              "title": "Analysis"
+            }
+          },
+          {
+            "description": "Missing files are only listed when asked for.",
+            "in": "query",
+            "name": "availability",
+            "required": false,
+            "schema": {
+              "description": "Missing files are only listed when asked for.",
+              "items": {
+                "enum": [
+                  "available",
+                  "offline",
+                  "no_access",
+                  "excluded",
+                  "unreadable",
+                  "not_checked",
+                  "growing",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              "maxItems": 8,
+              "title": "Availability",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Only what the owner hid, which other lists leave out.",
+            "in": "query",
+            "name": "hidden_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only what the owner hid, which other lists leave out.",
+              "title": "Hidden Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "`folder`: only what is directly in the folder, or at the top of the one source. This is the one list that also shows hidden files, marked as such.",
+            "in": "query",
+            "name": "within",
+            "required": false,
+            "schema": {
+              "default": "below",
+              "description": "`folder`: only what is directly in the folder, or at the top of the one source. This is the one list that also shows hidden files, marked as such.",
+              "enum": [
+                "folder",
+                "below"
+              ],
+              "title": "Within",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "name",
+              "enum": [
+                "name",
+                "path",
+                "added",
+                "modified",
+                "recorded",
+                "size",
+                "duration"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "With Total",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Library Items",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/items/{entry_id}": {
+      "get": {
+        "description": "One file or folder. The id survives renames and moves, and also opens a hidden file.",
+        "operationId": "get_library_item",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryItemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Library Item",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/items/{entry_id}/carry-over": {
+      "post": {
+        "description": "Moves bookmarks, notes and position of a replaced version to the file as it is now.",
+        "operationId": "carry_over_owner_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryOverInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarryOver"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Carry Over Owner Data",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/items/{entry_id}/opened": {
+      "post": {
+        "operationId": "mark_library_item_opened",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenedInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Mark Library Item Opened",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/next-sessions": {
+      "get": {
+        "description": "What follows the last finished recording of each playthrough.",
+        "operationId": "list_next_sessions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NextSession"
+                  },
+                  "title": "Response List Next Sessions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Next Sessions",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/notes": {
+      "get": {
+        "description": "The notes on one recording, file or folder.",
+        "operationId": "list_notes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "recording_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recording Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entry_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryNote"
+                  },
+                  "title": "Response List Notes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Notes",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "operationId": "add_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Note",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/notes/{note_id}": {
+      "delete": {
+        "operationId": "remove_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteRemoval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove Note",
+        "tags": [
+          "library"
+        ]
+      },
+      "patch": {
+        "operationId": "change_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change Note",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/positions/{content_id}": {
+      "get": {
+        "description": "Null when the owner has not watched it, also not in a copy with a checked alignment.",
+        "operationId": "get_playback_position",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ResumePoint"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Playback Position"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Playback Position",
+        "tags": [
+          "library"
+        ]
+      },
+      "put": {
+        "operationId": "save_playback_position",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumePoint"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save Playback Position",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/quick-open": {
+      "get": {
+        "description": "Games, folders, recordings and saved searches by name.",
+        "operationId": "quick_open",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 2000,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuickOpenHit"
+                  },
+                  "title": "Response Quick Open",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Quick Open",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/recent": {
+      "get": {
+        "operationId": "list_recent_items",
+        "parameters": [
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecentItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Recent Items",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/recordings/{recording_id}": {
+      "get": {
+        "description": "What the player needs: versions, where they are, where the owner was, and what comes next.",
+        "operationId": "get_library_recording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryRecording"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Library Recording",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/recordings/{recording_id}/link": {
+      "get": {
+        "description": "Where a saved link leads now. `position_ms` is on the timeline of `content_id`.",
+        "operationId": "resolve_recording_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "content_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Content Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "position_ms",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Position Ms",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedLink"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Resolve Recording Link",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/saved-searches": {
+      "get": {
+        "operationId": "list_saved_searches",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibrarySavedSearch"
+                  },
+                  "title": "Response List Saved Searches",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Saved Searches",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "operationId": "add_saved_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedSearchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSearchChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Saved Search",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/saved-searches/{saved_search_id}": {
+      "delete": {
+        "operationId": "remove_saved_search",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "saved_search_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Saved Search Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSearchRemoval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove Saved Search",
+        "tags": [
+          "library"
+        ]
+      },
+      "get": {
+        "operationId": "get_saved_search",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "saved_search_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Saved Search Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySavedSearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Saved Search",
+        "tags": [
+          "library"
+        ]
+      },
+      "patch": {
+        "operationId": "change_saved_search",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "saved_search_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Saved Search Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedSearchEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSearchChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change Saved Search",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/search": {
+      "get": {
+        "description": "The first hits of every kind of result, with the number of all.",
+        "operationId": "search_library",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Source Id",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "game_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Game Id",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Files that no game is known for.",
+            "in": "query",
+            "name": "game_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Files that no game is known for.",
+              "title": "Game Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "directory",
+                    "file"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_kind",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "video",
+                  "image",
+                  "pdf",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "title": "Media Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "title": "Year",
+              "type": "array"
+            }
+          },
+          {
+            "description": "No date, or an uncertain one.",
+            "in": "query",
+            "name": "year_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "No date, or an uncertain one.",
+              "title": "Year Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded From"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Duration Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Duration Ms"
+            }
+          },
+          {
+            "description": "Videos of unknown length.",
+            "in": "query",
+            "name": "duration_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos of unknown length.",
+              "title": "Duration Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Height"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Height"
+            }
+          },
+          {
+            "description": "Videos and images of unknown resolution.",
+            "in": "query",
+            "name": "height_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos and images of unknown resolution.",
+              "title": "Height Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Whether AI looked at it.",
+            "in": "query",
+            "name": "analysis",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analysed",
+                    "not_analysed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether AI looked at it.",
+              "title": "Analysis"
+            }
+          },
+          {
+            "description": "Missing files are only listed when asked for.",
+            "in": "query",
+            "name": "availability",
+            "required": false,
+            "schema": {
+              "description": "Missing files are only listed when asked for.",
+              "items": {
+                "enum": [
+                  "available",
+                  "offline",
+                  "no_access",
+                  "excluded",
+                  "unreadable",
+                  "not_checked",
+                  "growing",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              "maxItems": 8,
+              "title": "Availability",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Only what the owner hid, which other lists leave out.",
+            "in": "query",
+            "name": "hidden_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only what the owner hid, which other lists leave out.",
+              "title": "Hidden Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Taken literally. Without words, the filters alone decide.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Taken literally. Without words, the filters alone decide.",
+              "maxLength": 2000,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "For names; left out, the best match comes first.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "name",
+                    "path",
+                    "added",
+                    "modified",
+                    "recorded",
+                    "size",
+                    "duration"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For names; left out, the best match comes first.",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Group Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Search Library",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/search/{group}": {
+      "get": {
+        "description": "All hits of one kind, page by page.",
+        "operationId": "search_library_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "enum": [
+                "games",
+                "names",
+                "text",
+                "bookmarks",
+                "notes"
+              ],
+              "title": "Group",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Source Id",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "game_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Game Id",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Files that no game is known for.",
+            "in": "query",
+            "name": "game_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Files that no game is known for.",
+              "title": "Game Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "directory",
+                    "file"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_kind",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "video",
+                  "image",
+                  "pdf",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "title": "Media Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "title": "Year",
+              "type": "array"
+            }
+          },
+          {
+            "description": "No date, or an uncertain one.",
+            "in": "query",
+            "name": "year_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "No date, or an uncertain one.",
+              "title": "Year Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded From"
+            }
+          },
+          {
+            "description": "Local date, included.",
+            "in": "query",
+            "name": "recorded_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date, included.",
+              "title": "Recorded To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Duration Ms"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_duration_ms",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Duration Ms"
+            }
+          },
+          {
+            "description": "Videos of unknown length.",
+            "in": "query",
+            "name": "duration_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos of unknown length.",
+              "title": "Duration Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Height"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Height"
+            }
+          },
+          {
+            "description": "Videos and images of unknown resolution.",
+            "in": "query",
+            "name": "height_unknown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Videos and images of unknown resolution.",
+              "title": "Height Unknown",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Whether AI looked at it.",
+            "in": "query",
+            "name": "analysis",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analysed",
+                    "not_analysed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether AI looked at it.",
+              "title": "Analysis"
+            }
+          },
+          {
+            "description": "Missing files are only listed when asked for.",
+            "in": "query",
+            "name": "availability",
+            "required": false,
+            "schema": {
+              "description": "Missing files are only listed when asked for.",
+              "items": {
+                "enum": [
+                  "available",
+                  "offline",
+                  "no_access",
+                  "excluded",
+                  "unreadable",
+                  "not_checked",
+                  "growing",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              "maxItems": 8,
+              "title": "Availability",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Only what the owner hid, which other lists leave out.",
+            "in": "query",
+            "name": "hidden_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only what the owner hid, which other lists leave out.",
+              "title": "Hidden Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Taken literally. Without words, the filters alone decide.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Taken literally. Without words, the filters alone decide.",
+              "maxLength": 2000,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "For names; left out, the best match comes first.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "name",
+                    "path",
+                    "added",
+                    "modified",
+                    "recorded",
+                    "size",
+                    "duration"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For names; left out, the best match comes first.",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHitPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Search Library Group",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/sources": {
+      "get": {
+        "description": "Sources with their year folders, counts and health. Removed sources are left out.",
+        "operationId": "list_library_sources",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibrarySource"
+                  },
+                  "title": "Response List Library Sources",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Library Sources",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/undo/{event_id}": {
+      "post": {
+        "description": "For changes to bookmarks, notes and saved searches, and for carrying them over.",
+        "operationId": "undo_library_change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Undo Library Change",
+        "tags": [
+          "library"
         ]
       }
     },

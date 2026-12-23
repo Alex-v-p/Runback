@@ -56,7 +56,10 @@ def test_every_foreign_key_has_an_index():
         unique_constraints = [item for item in table.constraints if isinstance(item, UniqueConstraint)]
         # PostgreSQL makes an index for the primary key and for every unique constraint.
         indexed = [table.primary_key.columns, *(item.columns for item in unique_constraints)]
-        indexed += [index.columns for index in table.indexes]
+        # A partial index does not serve the check of the foreign key, which looks at every row.
+        indexed += [
+            index.columns for index in table.indexes if index.dialect_options["postgresql"]["where"] is None
+        ]
         leading_columns = {next(iter(columns)).name for columns in indexed}
 
         unindexed += [

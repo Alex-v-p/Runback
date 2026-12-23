@@ -484,6 +484,532 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/library/bookmarks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Bookmarks
+     * @description Newest first. Bookmarks on hidden, missing or replaced files are listed too, and say so.
+     */
+    get: operations['list_bookmarks'];
+    put?: never;
+    /**
+     * Add Bookmark
+     * @description Repeating the request returns the bookmark that is already there.
+     */
+    post: operations['add_bookmark'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/bookmarks/files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Bookmark Files */
+    post: operations['bookmark_files'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/bookmarks/{bookmark_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove Bookmark */
+    delete: operations['remove_bookmark'];
+    options?: never;
+    head?: never;
+    /** Change Bookmark */
+    patch: operations['change_bookmark'];
+    trace?: never;
+  };
+  '/api/library/browse-state/{key}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Browse State */
+    get: operations['get_browse_state'];
+    /** Save Browse State */
+    put: operations['save_browse_state'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/continue-watching': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Continue Watching */
+    get: operations['list_continue_watching'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/continue-watching/{recording_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Restore Continue Watching
+     * @description Undoes taking it out of the list.
+     */
+    put: operations['restore_continue_watching'];
+    post?: never;
+    /**
+     * Dismiss Continue Watching
+     * @description Takes it out of the list. The position stays, and playing it brings it back.
+     */
+    delete: operations['dismiss_continue_watching'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/folder': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Library Folder
+     * @description The folder at a path. List what is in it with `within=folder`.
+     */
+    get: operations['get_library_folder'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/games': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Library Games */
+    get: operations['list_library_games'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/games/{game_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Library Game
+     * @description A game with its files counted per year and source. List them with the `game_id` filter.
+     */
+    get: operations['get_library_game'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/items': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Library Items
+     * @description Files and folders: of one folder, or of the whole library with filters.
+     */
+    get: operations['list_library_items'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/items/{entry_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Library Item
+     * @description One file or folder. The id survives renames and moves, and also opens a hidden file.
+     */
+    get: operations['get_library_item'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/items/{entry_id}/carry-over': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Carry Over Owner Data
+     * @description Moves bookmarks, notes and position of a replaced version to the file as it is now.
+     */
+    post: operations['carry_over_owner_data'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/items/{entry_id}/opened': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Mark Library Item Opened */
+    post: operations['mark_library_item_opened'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/next-sessions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Next Sessions
+     * @description What follows the last finished recording of each playthrough.
+     */
+    get: operations['list_next_sessions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/notes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Notes
+     * @description The notes on one recording, file or folder.
+     */
+    get: operations['list_notes'];
+    put?: never;
+    /** Add Note */
+    post: operations['add_note'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/notes/{note_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove Note */
+    delete: operations['remove_note'];
+    options?: never;
+    head?: never;
+    /** Change Note */
+    patch: operations['change_note'];
+    trace?: never;
+  };
+  '/api/library/positions/{content_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Playback Position
+     * @description Null when the owner has not watched it, also not in a copy with a checked alignment.
+     */
+    get: operations['get_playback_position'];
+    /** Save Playback Position */
+    put: operations['save_playback_position'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/quick-open': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Quick Open
+     * @description Games, folders, recordings and saved searches by name.
+     */
+    get: operations['quick_open'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/recent': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Recent Items */
+    get: operations['list_recent_items'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/recordings/{recording_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Library Recording
+     * @description What the player needs: versions, where they are, where the owner was, and what comes next.
+     */
+    get: operations['get_library_recording'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/recordings/{recording_id}/link': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Resolve Recording Link
+     * @description Where a saved link leads now. `position_ms` is on the timeline of `content_id`.
+     */
+    get: operations['resolve_recording_link'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/saved-searches': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Saved Searches */
+    get: operations['list_saved_searches'];
+    put?: never;
+    /** Add Saved Search */
+    post: operations['add_saved_search'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/saved-searches/{saved_search_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Saved Search */
+    get: operations['get_saved_search'];
+    put?: never;
+    post?: never;
+    /** Remove Saved Search */
+    delete: operations['remove_saved_search'];
+    options?: never;
+    head?: never;
+    /** Change Saved Search */
+    patch: operations['change_saved_search'];
+    trace?: never;
+  };
+  '/api/library/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search Library
+     * @description The first hits of every kind of result, with the number of all.
+     */
+    get: operations['search_library'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/search/{group}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search Library Group
+     * @description All hits of one kind, page by page.
+     */
+    get: operations['search_library_group'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Library Sources
+     * @description Sources with their year folders, counts and health. Removed sources are left out.
+     */
+    get: operations['list_library_sources'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/library/undo/{event_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo Library Change
+     * @description For changes to bookmarks, notes and saved searches, and for carrying them over.
+     */
+    post: operations['undo_library_change'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/preferences': {
     parameters: {
       query?: never;
@@ -700,6 +1226,174 @@ export interface components {
       /** Setup Required */
       setup_required: boolean;
     };
+    /** BookmarkChange */
+    BookmarkChange: {
+      bookmark: components['schemas']['LibraryBookmark'];
+      /**
+       * Event Id
+       * @description Give it to undo; null when nothing changed.
+       */
+      event_id: string | null;
+    };
+    /**
+     * BookmarkInput
+     * @description Either a second in a video (`content_id`, `position_ms`) or a file (`entry_id`), with
+     *     `page_number` for one page of a PDF. A name and a note can come later.
+     */
+    BookmarkInput: {
+      /** Content Id */
+      content_id?: string | null;
+      /** Entry Id */
+      entry_id?: string | null;
+      /** Note */
+      note?: string | null;
+      /** Page Number */
+      page_number?: number | null;
+      /** Position Ms */
+      position_ms?: number | null;
+      /** Title */
+      title?: string | null;
+    };
+    /** BookmarkRemoval */
+    BookmarkRemoval: {
+      /**
+       * Event Id
+       * Format: uuid
+       */
+      event_id: string;
+      /**
+       * Text Removed
+       * @description A name or note went with it. Undoing brings it back.
+       */
+      text_removed: boolean;
+    };
+    /**
+     * BookmarkText
+     * @description Fields that are left out stay as they are; an empty one is cleared.
+     */
+    BookmarkText: {
+      /** Note */
+      note?: string | null;
+      /** Title */
+      title?: string | null;
+    };
+    /** Breadcrumb */
+    Breadcrumb: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+    };
+    /** BrowseStateValues */
+    BrowseStateValues: {
+      /**
+       * Anchor Id
+       * @description The item that was at the top of the screen.
+       */
+      anchor_id?: string | null;
+      /** Direction */
+      direction?: ('asc' | 'desc') | null;
+      /**
+       * Offset Px
+       * @description How far past its top.
+       */
+      offset_px?: number | null;
+      /** Sort */
+      sort?: ('name' | 'path' | 'added' | 'modified' | 'recorded' | 'size' | 'duration') | null;
+      /** View */
+      view?: ('list' | 'grid') | null;
+    };
+    /** BulkBookmarkChange */
+    BulkBookmarkChange: {
+      /** Added */
+      added: number;
+      /** Already Bookmarked */
+      already_bookmarked: number;
+      /** Event Id */
+      event_id: string | null;
+    };
+    /** BulkBookmarkInput */
+    BulkBookmarkInput: {
+      /** Entry Ids */
+      entry_ids: string[];
+    };
+    /** CarryOver */
+    CarryOver: {
+      /** Bookmarks */
+      bookmarks: number;
+      /**
+       * Event Id
+       * @description Give it to undo; null when nothing was carried over.
+       */
+      event_id: string | null;
+      /** Left Behind */
+      left_behind: components['schemas']['LeftBehind'][];
+      /** Notes */
+      notes: number;
+      /** Position */
+      position: boolean;
+    };
+    /** CarryOverInput */
+    CarryOverInput: {
+      /**
+       * From Content Id
+       * Format: uuid
+       */
+      from_content_id: string;
+      /**
+       * Pages
+       * @description Another page for a bookmark whose page is not in the new version, by bookmark.
+       */
+      pages?: {
+        [key: string]: number;
+      };
+    };
+    /** ContinueItem */
+    ContinueItem: {
+      /** Duration Ms */
+      duration_ms: number | null;
+      item: components['schemas']['LibraryItem'];
+      /** Position Ms */
+      position_ms: number;
+      /**
+       * Recording Id
+       * Format: uuid
+       */
+      recording_id: string;
+      /** Recording Title */
+      recording_title: string | null;
+      /**
+       * Watched At
+       * Format: date-time
+       */
+      watched_at: string;
+    };
+    /** EarlierVersion */
+    EarlierVersion: {
+      /** Bookmarks */
+      bookmarks: number;
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Has Position */
+      has_position: boolean;
+      /**
+       * In Another Place
+       * @description The earlier version is still in the library elsewhere, so its data stays there.
+       */
+      in_another_place: boolean;
+      /** Notes */
+      notes: number;
+      /** Replaced At */
+      replaced_at: string | null;
+    };
     /** FailedWork */
     FailedWork: {
       /**
@@ -762,6 +1456,182 @@ export interface components {
        */
       state: 'ok' | 'waiting' | 'unreadable' | 'locked' | 'damaged' | 'unparsed' | 'unsupported';
     };
+    /**
+     * FolderFacts
+     * @description Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.
+     */
+    FolderFacts: {
+      /**
+       * Files
+       * @default 0
+       */
+      files: number;
+      /**
+       * Folders
+       * @default 0
+       */
+      folders: number;
+      /**
+       * Hidden Files
+       * @default 0
+       */
+      hidden_files: number;
+      /**
+       * Images
+       * @default 0
+       */
+      images: number;
+      /**
+       * Missing Files
+       * @description Gone after a complete scan; not part of `files`.
+       * @default 0
+       */
+      missing_files: number;
+      /**
+       * Other Files
+       * @default 0
+       */
+      other_files: number;
+      /**
+       * Pdfs
+       * @default 0
+       */
+      pdfs: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | 'has_items'
+        | 'empty'
+        | 'excluded'
+        | 'no_access'
+        | 'unreachable'
+        | 'not_checked'
+        | 'missing';
+      /**
+       * Videos
+       * @default 0
+       */
+      videos: number;
+    };
+    /**
+     * GameCounts
+     * @description Only files that lists show: hidden and missing files are left out.
+     */
+    GameCounts: {
+      /**
+       * Files
+       * @default 0
+       */
+      files: number;
+      /**
+       * Folders
+       * @default 0
+       */
+      folders: number;
+      /**
+       * Images
+       * @default 0
+       */
+      images: number;
+      /**
+       * Other Files
+       * @default 0
+       */
+      other_files: number;
+      /**
+       * Pdfs
+       * @default 0
+       */
+      pdfs: number;
+      /**
+       * Suggested Files
+       * @description The game is a suggestion the owner has not confirmed.
+       * @default 0
+       */
+      suggested_files: number;
+      /**
+       * Unavailable Files
+       * @description Known, but their source or folder cannot be read now.
+       * @default 0
+       */
+      unavailable_files: number;
+      /**
+       * Videos
+       * @default 0
+       */
+      videos: number;
+    };
+    /** GamePage */
+    GamePage: {
+      /** Items */
+      items: components['schemas']['LibraryGame'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+      /**
+       * Unmatched Files
+       * @description Files that no game is known for.
+       */
+      unmatched_files: number;
+    };
+    /** GameYear */
+    GameYear: {
+      /**
+       * Files
+       * @default 0
+       */
+      files: number;
+      /**
+       * Folders
+       * @default 0
+       */
+      folders: number;
+      /**
+       * Images
+       * @default 0
+       */
+      images: number;
+      /**
+       * Other Files
+       * @default 0
+       */
+      other_files: number;
+      /**
+       * Pdfs
+       * @default 0
+       */
+      pdfs: number;
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+      /**
+       * Suggested Files
+       * @description The game is a suggestion the owner has not confirmed.
+       * @default 0
+       */
+      suggested_files: number;
+      /**
+       * Unavailable Files
+       * @description Known, but their source or folder cannot be read now.
+       * @default 0
+       */
+      unavailable_files: number;
+      /**
+       * Videos
+       * @default 0
+       */
+      videos: number;
+      /**
+       * Year
+       * @description Null for files without a certain date.
+       */
+      year: number | null;
+    };
     /** Health */
     Health: {
       /**
@@ -770,6 +1640,13 @@ export interface components {
        * @constant
        */
       status: 'ok';
+    };
+    /** Highlight */
+    Highlight: {
+      /** End */
+      end: number;
+      /** Start */
+      start: number;
     };
     /** ImageDetails */
     ImageDetails: {
@@ -789,6 +1666,122 @@ export interface components {
       text_state: ('pending' | 'found' | 'nothing' | 'failed') | null;
       /** Width */
       width: number | null;
+    };
+    /**
+     * ItemFilters
+     * @description Filters combine with "and"; several values of one filter combine with "or".
+     *
+     *     An `..._unknown` flag adds the items whose value is not known, instead of leaving them out silently.
+     */
+    ItemFilters: {
+      /**
+       * Analysis
+       * @description Whether AI looked at it.
+       */
+      analysis?: ('analysed' | 'not_analysed') | null;
+      /**
+       * Availability
+       * @description Missing files are only listed when asked for.
+       */
+      availability?: (
+        | 'available'
+        | 'offline'
+        | 'no_access'
+        | 'excluded'
+        | 'unreadable'
+        | 'not_checked'
+        | 'growing'
+        | 'missing'
+      )[];
+      /**
+       * Duration Unknown
+       * @description Videos of unknown length.
+       * @default false
+       */
+      duration_unknown: boolean;
+      /** Folder Id */
+      folder_id?: string | null;
+      /** Game Id */
+      game_id?: string[];
+      /**
+       * Game Unknown
+       * @description Files that no game is known for.
+       * @default false
+       */
+      game_unknown: boolean;
+      /**
+       * Height Unknown
+       * @description Videos and images of unknown resolution.
+       * @default false
+       */
+      height_unknown: boolean;
+      /**
+       * Hidden Only
+       * @description Only what the owner hid, which other lists leave out.
+       * @default false
+       */
+      hidden_only: boolean;
+      /** Kind */
+      kind?: ('directory' | 'file') | null;
+      /** Max Duration Ms */
+      max_duration_ms?: number | null;
+      /** Max Height */
+      max_height?: number | null;
+      /** Media Kind */
+      media_kind?: ('video' | 'image' | 'pdf' | 'other')[];
+      /** Min Duration Ms */
+      min_duration_ms?: number | null;
+      /** Min Height */
+      min_height?: number | null;
+      /**
+       * Recorded From
+       * @description Local date, included.
+       */
+      recorded_from?: string | null;
+      /**
+       * Recorded To
+       * @description Local date, included.
+       */
+      recorded_to?: string | null;
+      /** Source Id */
+      source_id?: string[];
+      /** Year */
+      year?: number[];
+      /**
+       * Year Unknown
+       * @description No date, or an uncertain one.
+       * @default false
+       */
+      year_unknown: boolean;
+    };
+    /** ItemGame */
+    ItemGame: {
+      /** Confidence */
+      confidence: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Origin
+       * @description `suggested` until the owner sets or confirms it.
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Reason */
+      reason: string;
+      /** Title */
+      title: string;
+    };
+    /** ItemPage */
+    ItemPage: {
+      /** Items */
+      items: components['schemas']['LibraryItem'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
     };
     /** JobAttemptView */
     JobAttemptView: {
@@ -904,6 +1897,503 @@ export interface components {
       /** Target Type */
       target_type: string | null;
     };
+    /**
+     * LeftBehind
+     * @description Stays with the earlier version, with its name and note.
+     */
+    LeftBehind: {
+      /** Bookmark Id */
+      bookmark_id?: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'bookmark' | 'note' | 'position';
+      /** Note Id */
+      note_id?: string | null;
+      /** Page Number */
+      page_number?: number | null;
+      /** Position Ms */
+      position_ms?: number | null;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: 'beyond_the_end' | 'page_missing' | 'already_there' | 'not_a_video';
+      /** Title */
+      title?: string | null;
+    };
+    /** LibraryBookmark */
+    LibraryBookmark: {
+      /**
+       * Content Id
+       * @description The version it was made in.
+       */
+      content_id: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Earlier Version
+       * @description The file has other bytes now than when it was marked.
+       */
+      earlier_version: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** @description The file, also when it is hidden or gone. */
+      item: components['schemas']['LibraryItem'] | null;
+      /** Note */
+      note: string | null;
+      /** Page Number */
+      page_number: number | null;
+      /**
+       * Position Ms
+       * @description On the timeline of `content_id`.
+       */
+      position_ms: number | null;
+      /** Recording Id */
+      recording_id: string | null;
+      /**
+       * Shown Position Ms
+       * @description On the timeline of the version asked for; null when the two were not compared, or when that version does not show this second.
+       */
+      shown_position_ms: number | null;
+      /**
+       * Target
+       * @enum {string}
+       */
+      target: 'moment' | 'file' | 'page';
+      /** Title */
+      title: string | null;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /**
+     * LibraryDataset
+     * @description A part of a source that can be offline on its own: a year folder, or the loose items.
+     */
+    LibraryDataset: {
+      /** Display Name */
+      display_name: string;
+      /**
+       * Folder Id
+       * @description Null for the loose items of a source.
+       */
+      folder_id: string | null;
+      /**
+       * Health
+       * @enum {string}
+       */
+      health: 'healthy' | 'degraded' | 'offline' | 'denied' | 'unverified' | 'unknown';
+      /** Health Detail */
+      health_detail: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      /** Last Seen Healthy At */
+      last_seen_healthy_at: string | null;
+      /** Path */
+      path: string;
+      totals: components['schemas']['Totals'];
+      /** Year */
+      year: number | null;
+    };
+    /** LibraryFolder */
+    LibraryFolder: {
+      facts: components['schemas']['FolderFacts'];
+      /** @description Null for the top of a source. */
+      item: components['schemas']['LibraryItem'] | null;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      /**
+       * Parents
+       * @description From the top of the source down, without the folder.
+       */
+      parents: components['schemas']['Breadcrumb'][];
+      /** Path */
+      path: string;
+      source: components['schemas']['SourceLabel'];
+    };
+    /** LibraryGame */
+    LibraryGame: {
+      counts: components['schemas']['GameCounts'];
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Added At */
+      last_added_at: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Source Ids */
+      source_ids: string[];
+      /** Thumbnail Asset Id */
+      thumbnail_asset_id: string | null;
+      /** Title */
+      title: string;
+      /** Years */
+      years: number[];
+    };
+    /** LibraryGameAlias */
+    LibraryGameAlias: {
+      /** Alias */
+      alias: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'suggested' | 'accepted' | 'rejected';
+    };
+    /** LibraryGameDetail */
+    LibraryGameDetail: {
+      /** Aliases */
+      aliases: components['schemas']['LibraryGameAlias'][];
+      /**
+       * By Year
+       * @description One row per year and source, oldest first, unknown last.
+       */
+      by_year: components['schemas']['GameYear'][];
+      game: components['schemas']['LibraryGame'];
+    };
+    /** LibraryItem */
+    LibraryItem: {
+      /**
+       * Availability
+       * @enum {string}
+       */
+      availability:
+        | 'available'
+        | 'offline'
+        | 'no_access'
+        | 'excluded'
+        | 'unreadable'
+        | 'not_checked'
+        | 'growing'
+        | 'missing';
+      /** Content Id */
+      content_id: string | null;
+      /**
+       * Content State
+       * @description Null for folders.
+       */
+      content_state:
+        | (
+            | 'pending'
+            | 'ok'
+            | 'partial'
+            | 'failed'
+            | 'locked'
+            | 'damaged'
+            | 'unparsed'
+            | 'unsupported'
+          )
+        | null;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Extension */
+      extension: string | null;
+      /**
+       * First Seen At
+       * Format: date-time
+       */
+      first_seen_at: string;
+      folder: components['schemas']['FolderFacts'] | null;
+      game: components['schemas']['ItemGame'] | null;
+      /** Height */
+      height: number | null;
+      /** Hidden */
+      hidden: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'directory' | 'file';
+      /**
+       * Last Seen At
+       * Format: date-time
+       */
+      last_seen_at: string;
+      /** Media Kind */
+      media_kind: ('video' | 'image' | 'pdf' | 'other') | null;
+      /**
+       * Modified At
+       * @description A file system time, not the date of play.
+       */
+      modified_at: string | null;
+      /** Name */
+      name: string;
+      /** Page Count */
+      page_count: number | null;
+      /**
+       * Parent Id
+       * @description Null when the item is at the top of its source.
+       */
+      parent_id: string | null;
+      /**
+       * Path
+       * @description Relative to the source, exactly as stored.
+       */
+      path: string;
+      recorded: components['schemas']['RecordedDate'] | null;
+      /**
+       * Recording Id
+       * @description Every video has one, also without a known game.
+       */
+      recording_id: string | null;
+      /** Size Bytes */
+      size_bytes: number | null;
+      source: components['schemas']['SourceLabel'];
+      /** Thumbnail Asset Id */
+      thumbnail_asset_id: string | null;
+      /** Width */
+      width: number | null;
+      /**
+       * Year
+       * @description Null when no year is known or the dates disagree.
+       */
+      year: number | null;
+    };
+    /** LibraryItemDetail */
+    LibraryItemDetail: {
+      /**
+       * Earlier Versions
+       * @description Versions this file replaced, when the owner's work still belongs to them.
+       */
+      earlier_versions: components['schemas']['EarlierVersion'][];
+      item: components['schemas']['LibraryItem'];
+      /**
+       * Last Page
+       * @description The page of a PDF that was open last, in this version.
+       */
+      last_page: number | null;
+      /** Parents */
+      parents: components['schemas']['Breadcrumb'][];
+      /**
+       * Same File Elsewhere
+       * @description Other places with exactly the same bytes.
+       */
+      same_file_elsewhere: components['schemas']['LibraryItem'][];
+    };
+    /** LibraryNote */
+    LibraryNote: {
+      /** Body */
+      body: string;
+      /**
+       * Content Id
+       * @description The version it was written with.
+       */
+      content_id: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Earlier Version
+       * @description The file has other bytes now than when it was written.
+       */
+      earlier_version: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** @description The file or folder, also when it is hidden or gone. */
+      item: components['schemas']['LibraryItem'] | null;
+      /** Recording Id */
+      recording_id: string | null;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** LibraryRecording */
+    LibraryRecording: {
+      /**
+       * Game Id
+       * @description Null when unknown, or when its files disagree.
+       */
+      game_id: string | null;
+      /** Game Title */
+      game_title: string | null;
+      /**
+       * Hidden
+       * @description Every file of it is hidden by the owner.
+       */
+      hidden: boolean;
+      /** @description Null without a playthrough: there is no guess. */
+      next: components['schemas']['RecordingCard'] | null;
+      /** Playthrough Id */
+      playthrough_id: string | null;
+      /** Playthrough Title */
+      playthrough_title: string | null;
+      /**
+       * Preferred Content Id
+       * @description The version to open; null when no file is left.
+       */
+      preferred_content_id: string | null;
+      previous: components['schemas']['RecordingCard'] | null;
+      /**
+       * Recording Id
+       * Format: uuid
+       * @description Another id than asked for after a confirmed merge.
+       */
+      recording_id: string;
+      /** Title */
+      title: string | null;
+      /** Versions */
+      versions: components['schemas']['RecordingVersion'][];
+    };
+    /** LibrarySavedSearch */
+    LibrarySavedSearch: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      search: components['schemas']['SearchDefinition'];
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** LibrarySource */
+    LibrarySource: {
+      /** Datasets */
+      datasets: components['schemas']['LibraryDataset'][];
+      /** Display Name */
+      display_name: string;
+      /** Enabled */
+      enabled: boolean;
+      /**
+       * Health
+       * @enum {string}
+       */
+      health: 'healthy' | 'degraded' | 'offline' | 'denied' | 'unverified' | 'unknown';
+      /** Health Checked At */
+      health_checked_at: string | null;
+      /** Health Detail */
+      health_detail: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Key */
+      key: string;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      top_level: components['schemas']['FolderFacts'];
+      totals: components['schemas']['Totals'];
+    };
+    /** NextSession */
+    NextSession: {
+      /**
+       * Finished At
+       * Format: date-time
+       */
+      finished_at: string;
+      /**
+       * Finished Recording Id
+       * Format: uuid
+       */
+      finished_recording_id: string;
+      next: components['schemas']['RecordingCard'];
+      /**
+       * Playthrough Id
+       * Format: uuid
+       */
+      playthrough_id: string;
+      /** Playthrough Title */
+      playthrough_title: string;
+    };
+    /** NoteBody */
+    NoteBody: {
+      /** Body */
+      body: string;
+    };
+    /** NoteChange */
+    NoteChange: {
+      /**
+       * Event Id
+       * @description Give it to undo; null when nothing changed.
+       */
+      event_id: string | null;
+      note: components['schemas']['LibraryNote'];
+    };
+    /**
+     * NoteInput
+     * @description For a video give its `recording_id`, for any other file or a folder its `entry_id`.
+     */
+    NoteInput: {
+      /** Body */
+      body: string;
+      /**
+       * Content Id
+       * @description The version of the recording that is open.
+       */
+      content_id?: string | null;
+      /** Entry Id */
+      entry_id?: string | null;
+      /** Recording Id */
+      recording_id?: string | null;
+    };
+    /** NoteRemoval */
+    NoteRemoval: {
+      /**
+       * Event Id
+       * Format: uuid
+       */
+      event_id: string;
+    };
+    /** OpenedInput */
+    OpenedInput: {
+      /**
+       * Page Number
+       * @description The page of a PDF that is open.
+       */
+      page_number?: number | null;
+    };
     /** PageDetails */
     PageDetails: {
       /** Has Picture */
@@ -930,10 +2420,37 @@ export interface components {
       /** Total */
       total?: number | null;
     };
+    /** Page[ContinueItem] */
+    Page_ContinueItem_: {
+      /** Items */
+      items: components['schemas']['ContinueItem'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
     /** Page[JobSummary] */
     Page_JobSummary_: {
       /** Items */
       items: components['schemas']['JobSummary'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[LibraryBookmark] */
+    Page_LibraryBookmark_: {
+      /** Items */
+      items: components['schemas']['LibraryBookmark'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[RecentItem] */
+    Page_RecentItem_: {
+      /** Items */
+      items: components['schemas']['RecentItem'][];
       /** Next Cursor */
       next_cursor?: string | null;
       /** Total */
@@ -960,6 +2477,27 @@ export interface components {
       pages_with_text: number;
       /** Title */
       title: string | null;
+    };
+    /** PositionInput */
+    PositionInput: {
+      /**
+       * Duration Ms
+       * @description As the player sees it. Only used while the app does not know the length.
+       */
+      duration_ms?: number | null;
+      /**
+       * Ended
+       * @description The player reached the end of what can be played.
+       * @default false
+       */
+      ended: boolean;
+      /**
+       * Entry Id
+       * @description The file that is playing, for the recent items.
+       */
+      entry_id?: string | null;
+      /** Position Ms */
+      position_ms: number;
     };
     /** Preferences */
     Preferences: {
@@ -1003,6 +2541,105 @@ export interface components {
        */
       type: string;
     };
+    /** QuickOpenHit */
+    QuickOpenHit: {
+      /**
+       * Id
+       * Format: uuid
+       * @description Of the game, folder, recording or saved search.
+       */
+      id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'game' | 'folder' | 'recording' | 'saved_search';
+      /** Path */
+      path: string | null;
+      /** Source Name */
+      source_name: string | null;
+      /** Title */
+      title: string;
+    };
+    /** RecentItem */
+    RecentItem: {
+      item: components['schemas']['LibraryItem'];
+      /**
+       * Opened At
+       * Format: date-time
+       */
+      opened_at: string;
+    };
+    /**
+     * RecordedDate
+     * @description `local` is a date and time as written in the evidence, without a time zone.
+     */
+    RecordedDate: {
+      /**
+       * Local
+       * Format: date-time
+       */
+      local: string;
+      /** Origin */
+      origin: ('owner' | 'file_name' | 'year_folder') | null;
+      /**
+       * Precision
+       * @enum {string}
+       */
+      precision: 'year' | 'month' | 'day' | 'minute' | 'second';
+    };
+    /** RecordingCard */
+    RecordingCard: {
+      item: components['schemas']['LibraryItem'];
+      /**
+       * Recording Id
+       * Format: uuid
+       */
+      recording_id: string;
+      /** Title */
+      title: string | null;
+    };
+    /**
+     * RecordingVersion
+     * @description One file content that shows the recording, in every place where it is.
+     */
+    RecordingVersion: {
+      /**
+       * Alignment
+       * @enum {string}
+       */
+      alignment: 'unverified' | 'verified' | 'rejected';
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /**
+       * Offset Ms
+       * @description Where this version starts on the recording's timeline.
+       */
+      offset_ms: number | null;
+      /** Part Index */
+      part_index: number;
+      /**
+       * Places
+       * @description The best one to open first.
+       */
+      places: components['schemas']['LibraryItem'][];
+      resume: components['schemas']['ResumePoint'] | null;
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: 'original' | 'copy' | 'excerpt' | 'unknown';
+      /**
+       * Shares Timeline
+       * @description Bookmarks and position carry over to the other such ones.
+       */
+      shares_timeline: boolean;
+    };
     /** ResetRequest */
     ResetRequest: {
       /** Code */
@@ -1010,10 +2647,176 @@ export interface components {
       /** New Password */
       new_password: string;
     };
+    /**
+     * ResolvedLink
+     * @description Where a link to a second in a recording leads now.
+     *
+     *     `other_version`: the linked version cannot be opened, so another copy with a checked alignment
+     *     is used. `unavailable`: the file is known but cannot be opened now. `replaced`: other bytes took
+     *     the place of the linked version, so the second would show something else.
+     */
+    ResolvedLink: {
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** @description With `replaced`, the file as it is now. */
+      item: components['schemas']['LibraryItem'] | null;
+      /** Position Ms */
+      position_ms: number;
+      /**
+       * Recording Id
+       * Format: uuid
+       */
+      recording_id: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'ok' | 'other_version' | 'unavailable' | 'replaced' | 'missing';
+    };
+    /**
+     * ResumePoint
+     * @description On the timeline of the version that was asked for.
+     */
+    ResumePoint: {
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Finished */
+      finished: boolean;
+      /** Position Ms */
+      position_ms: number;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * Watched Content Id
+       * Format: uuid
+       * @description The version in which the owner was last.
+       */
+      watched_content_id: string;
+    };
     /** RetriedJobs */
     RetriedJobs: {
       /** Jobs */
       jobs: number;
+    };
+    /** SavedSearchChange */
+    SavedSearchChange: {
+      /**
+       * Event Id
+       * @description Give it to undo; null when nothing changed.
+       */
+      event_id: string | null;
+      saved_search: components['schemas']['LibrarySavedSearch'];
+    };
+    /**
+     * SavedSearchEdit
+     * @description Fields that are left out stay as they are.
+     */
+    SavedSearchEdit: {
+      /** Name */
+      name?: string | null;
+      search?: components['schemas']['SearchDefinition'] | null;
+    };
+    /** SavedSearchInput */
+    SavedSearchInput: {
+      /** Name */
+      name: string;
+      search: components['schemas']['SearchDefinition'];
+    };
+    /** SavedSearchRemoval */
+    SavedSearchRemoval: {
+      /**
+       * Event Id
+       * Format: uuid
+       */
+      event_id: string;
+    };
+    /**
+     * SearchDefinition
+     * @description What a search looks for. Without a sort, the best match comes first.
+     */
+    SearchDefinition: {
+      /**
+       * Direction
+       * @default asc
+       * @enum {string}
+       */
+      direction: 'asc' | 'desc';
+      filters?: components['schemas']['ItemFilters'];
+      /**
+       * Q
+       * @default
+       */
+      q: string;
+      /** Sort */
+      sort?: ('name' | 'path' | 'added' | 'modified' | 'recorded' | 'size' | 'duration') | null;
+    };
+    /** SearchGroup */
+    SearchGroup: {
+      /**
+       * Group
+       * @enum {string}
+       */
+      group: 'games' | 'names' | 'text' | 'bookmarks' | 'notes';
+      /** Hits */
+      hits: components['schemas']['SearchHit'][];
+      /** Next Cursor */
+      next_cursor: string | null;
+      /** Total */
+      total: number;
+    };
+    /**
+     * SearchHit
+     * @description `item` is the file or folder to open or to show in its folder; its `parent_id` is that folder.
+     */
+    SearchHit: {
+      bookmark?: components['schemas']['LibraryBookmark'] | null;
+      game?: components['schemas']['LibraryGame'] | null;
+      item?: components['schemas']['LibraryItem'] | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'game' | 'folder' | 'file' | 'page' | 'image_text' | 'bookmark' | 'note';
+      /**
+       * Matched Name
+       * @description What matched instead of the shown name: an alias, a merged title, or the title that the owner gave the recording.
+       */
+      matched_name?: string | null;
+      note?: components['schemas']['LibraryNote'] | null;
+      /**
+       * Page Number
+       * @description The page of a PDF, from 1.
+       */
+      page_number?: number | null;
+      snippet?: components['schemas']['Snippet'] | null;
+      /**
+       * Text Source
+       * @description `embedded` text of the file, or `ocr`: recognised by the app.
+       */
+      text_source?: ('embedded' | 'ocr') | null;
+    };
+    /** SearchHitPage */
+    SearchHitPage: {
+      /** Items */
+      items: components['schemas']['SearchHit'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** SearchResults */
+    SearchResults: {
+      /** Groups */
+      groups: components['schemas']['SearchGroup'][];
     };
     /** SetupRequest */
     SetupRequest: {
@@ -1058,6 +2861,69 @@ export interface components {
     SignedInDevices: {
       /** Items */
       items: components['schemas']['SignedInDevice'][];
+    };
+    /**
+     * Snippet
+     * @description A piece of plain text. The highlights are character positions in it, end not included.
+     */
+    Snippet: {
+      /** Highlights */
+      highlights: components['schemas']['Highlight'][];
+      /** Text */
+      text: string;
+    };
+    /** SourceLabel */
+    SourceLabel: {
+      /** Display Name */
+      display_name: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Key */
+      key: string;
+    };
+    /**
+     * Totals
+     * @description Everything below a source or year folder that a scan has found. Hidden files are counted.
+     */
+    Totals: {
+      /**
+       * Files
+       * @default 0
+       */
+      files: number;
+      /**
+       * Folders
+       * @default 0
+       */
+      folders: number;
+      /**
+       * Hidden Files
+       * @default 0
+       */
+      hidden_files: number;
+      /**
+       * Missing Files
+       * @default 0
+       */
+      missing_files: number;
+    };
+    /** UndoResult */
+    UndoResult: {
+      /**
+       * Event Id
+       * Format: uuid
+       * @description The new event. Undoing this one does the change again.
+       */
+      event_id: string;
+      /**
+       * Position Left
+       * @description Only for a carry-over: the owner watched since, so the position was not moved back.
+       * @default false
+       */
+      position_left: boolean;
     };
     /** UndoStateOut */
     UndoStateOut: {
@@ -1947,6 +3813,1333 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['JobSummary'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_bookmarks: {
+    parameters: {
+      query?: {
+        recording_id?: string | null;
+        /** @description Also give the positions in this version. */
+        content_id?: string | null;
+        /** @description Bookmarks on this file and its pages. */
+        entry_id?: string | null;
+        target?: ('moment' | 'file' | 'page')[];
+        limit?: number;
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_LibraryBookmark_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_bookmark: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BookmarkInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookmarkChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  bookmark_files: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkBookmarkInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkBookmarkChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  remove_bookmark: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        bookmark_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookmarkRemoval'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  change_bookmark: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        bookmark_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BookmarkText'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookmarkChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_browse_state: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Such as `sources` or `folder:<id>`. */
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BrowseStateValues'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  save_browse_state: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Such as `sources` or `folder:<id>`. */
+        key: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BrowseStateValues'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_continue_watching: {
+    parameters: {
+      query?: {
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_ContinueItem_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  restore_continue_watching: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  dismiss_continue_watching: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_library_folder: {
+    parameters: {
+      query: {
+        /** @description The key of the source. */
+        source: string;
+        /** @description Empty for the top of the source. */
+        path?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibraryFolder'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_library_games: {
+    parameters: {
+      query?: {
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['GamePage'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_library_game: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibraryGameDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_library_items: {
+    parameters: {
+      query?: {
+        source_id?: string[];
+        folder_id?: string | null;
+        game_id?: string[];
+        /** @description Files that no game is known for. */
+        game_unknown?: boolean;
+        kind?: ('directory' | 'file') | null;
+        media_kind?: ('video' | 'image' | 'pdf' | 'other')[];
+        year?: number[];
+        /** @description No date, or an uncertain one. */
+        year_unknown?: boolean;
+        /** @description Local date, included. */
+        recorded_from?: string | null;
+        /** @description Local date, included. */
+        recorded_to?: string | null;
+        min_duration_ms?: number | null;
+        max_duration_ms?: number | null;
+        /** @description Videos of unknown length. */
+        duration_unknown?: boolean;
+        min_height?: number | null;
+        max_height?: number | null;
+        /** @description Videos and images of unknown resolution. */
+        height_unknown?: boolean;
+        /** @description Whether AI looked at it. */
+        analysis?: ('analysed' | 'not_analysed') | null;
+        /** @description Missing files are only listed when asked for. */
+        availability?: (
+          | 'available'
+          | 'offline'
+          | 'no_access'
+          | 'excluded'
+          | 'unreadable'
+          | 'not_checked'
+          | 'growing'
+          | 'missing'
+        )[];
+        /** @description Only what the owner hid, which other lists leave out. */
+        hidden_only?: boolean;
+        /** @description `folder`: only what is directly in the folder, or at the top of the one source. This is the one list that also shows hidden files, marked as such. */
+        within?: 'folder' | 'below';
+        sort?: 'name' | 'path' | 'added' | 'modified' | 'recorded' | 'size' | 'duration';
+        direction?: 'asc' | 'desc';
+        limit?: number;
+        cursor?: string | null;
+        with_total?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ItemPage'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_library_item: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibraryItemDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  carry_over_owner_data: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CarryOverInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CarryOver'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  mark_library_item_opened: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OpenedInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_next_sessions: {
+    parameters: {
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NextSession'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_notes: {
+    parameters: {
+      query?: {
+        recording_id?: string | null;
+        entry_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibraryNote'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_note: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NoteInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NoteChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  remove_note: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        note_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NoteRemoval'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  change_note: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        note_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NoteBody'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NoteChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_playback_position: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ResumePoint'] | null;
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  save_playback_position: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PositionInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ResumePoint'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  quick_open: {
+    parameters: {
+      query: {
+        q: string;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['QuickOpenHit'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_recent_items: {
+    parameters: {
+      query?: {
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_RecentItem_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_library_recording: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibraryRecording'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  resolve_recording_link: {
+    parameters: {
+      query?: {
+        content_id?: string | null;
+        position_ms?: number;
+      };
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ResolvedLink'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_saved_searches: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibrarySavedSearch'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_saved_search: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SavedSearchInput'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedSearchChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_saved_search: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        saved_search_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibrarySavedSearch'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  remove_saved_search: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        saved_search_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedSearchRemoval'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  change_saved_search: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        saved_search_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SavedSearchEdit'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedSearchChange'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  search_library: {
+    parameters: {
+      query?: {
+        source_id?: string[];
+        folder_id?: string | null;
+        game_id?: string[];
+        /** @description Files that no game is known for. */
+        game_unknown?: boolean;
+        kind?: ('directory' | 'file') | null;
+        media_kind?: ('video' | 'image' | 'pdf' | 'other')[];
+        year?: number[];
+        /** @description No date, or an uncertain one. */
+        year_unknown?: boolean;
+        /** @description Local date, included. */
+        recorded_from?: string | null;
+        /** @description Local date, included. */
+        recorded_to?: string | null;
+        min_duration_ms?: number | null;
+        max_duration_ms?: number | null;
+        /** @description Videos of unknown length. */
+        duration_unknown?: boolean;
+        min_height?: number | null;
+        max_height?: number | null;
+        /** @description Videos and images of unknown resolution. */
+        height_unknown?: boolean;
+        /** @description Whether AI looked at it. */
+        analysis?: ('analysed' | 'not_analysed') | null;
+        /** @description Missing files are only listed when asked for. */
+        availability?: (
+          | 'available'
+          | 'offline'
+          | 'no_access'
+          | 'excluded'
+          | 'unreadable'
+          | 'not_checked'
+          | 'growing'
+          | 'missing'
+        )[];
+        /** @description Only what the owner hid, which other lists leave out. */
+        hidden_only?: boolean;
+        /** @description Taken literally. Without words, the filters alone decide. */
+        q?: string;
+        /** @description For names; left out, the best match comes first. */
+        sort?: ('name' | 'path' | 'added' | 'modified' | 'recorded' | 'size' | 'duration') | null;
+        direction?: 'asc' | 'desc';
+        group_limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SearchResults'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  search_library_group: {
+    parameters: {
+      query?: {
+        source_id?: string[];
+        folder_id?: string | null;
+        game_id?: string[];
+        /** @description Files that no game is known for. */
+        game_unknown?: boolean;
+        kind?: ('directory' | 'file') | null;
+        media_kind?: ('video' | 'image' | 'pdf' | 'other')[];
+        year?: number[];
+        /** @description No date, or an uncertain one. */
+        year_unknown?: boolean;
+        /** @description Local date, included. */
+        recorded_from?: string | null;
+        /** @description Local date, included. */
+        recorded_to?: string | null;
+        min_duration_ms?: number | null;
+        max_duration_ms?: number | null;
+        /** @description Videos of unknown length. */
+        duration_unknown?: boolean;
+        min_height?: number | null;
+        max_height?: number | null;
+        /** @description Videos and images of unknown resolution. */
+        height_unknown?: boolean;
+        /** @description Whether AI looked at it. */
+        analysis?: ('analysed' | 'not_analysed') | null;
+        /** @description Missing files are only listed when asked for. */
+        availability?: (
+          | 'available'
+          | 'offline'
+          | 'no_access'
+          | 'excluded'
+          | 'unreadable'
+          | 'not_checked'
+          | 'growing'
+          | 'missing'
+        )[];
+        /** @description Only what the owner hid, which other lists leave out. */
+        hidden_only?: boolean;
+        /** @description Taken literally. Without words, the filters alone decide. */
+        q?: string;
+        /** @description For names; left out, the best match comes first. */
+        sort?: ('name' | 'path' | 'added' | 'modified' | 'recorded' | 'size' | 'duration') | null;
+        direction?: 'asc' | 'desc';
+        limit?: number;
+        cursor?: string | null;
+      };
+      header?: never;
+      path: {
+        group: 'games' | 'names' | 'text' | 'bookmarks' | 'notes';
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SearchHitPage'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_library_sources: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LibrarySource'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  undo_library_change: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        event_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UndoResult'];
         };
       };
       /** @description The request failed. */
