@@ -225,6 +225,11 @@ def undo(db: Session, event_id: UUID) -> ActivityEvent:
     return compensation
 
 
+def not_back(db: Session, event_id: UUID) -> int | None:
+    """Undoes it, and returns how many recordings are not back according to the history."""
+    return activity_undo.recordings_not_back(undo(db, event_id))
+
+
 def refused_undo(db: Session, event_id: UUID) -> str:
     """Tries an undo that has to be refused, and returns the code."""
     return refusal(db, event_id).code

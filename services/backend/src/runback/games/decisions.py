@@ -1,7 +1,9 @@
 """What the owner decides about games: corrections, titles, aliases, and reviewing new recordings."""
 
-from collections.abc import Collection, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -570,12 +572,9 @@ def _new_rules(
     return rules
 
 
-def covered_files(db: Session, target: CorrectionTarget, *, only_present: bool = True) -> set[UUID]:
+def covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
     """The files a correction is about, whether or not a closer one wins."""
-    files = select(Entry.id).where(Entry.kind == "file")
-
-    if only_present:
-        files = files.where(Entry.presence == "present")
+    files = select(Entry.id).where(Entry.kind == "file", Entry.presence == "present")
 
     if target.scope == "entry":
         return set(db.scalars(files.where(Entry.id.in_(target.ids))))
@@ -692,12 +691,63 @@ def refresh_and_regroup(
     placed = {recording_id for change_set in change_sets for recording_id in _placed_recordings(change_set)}
     misplaced = _wrongly_placed(db, result.recordings.keys() | placed, known=known)
     left = _leave_playthroughs(db, misplaced, change_sets)
+    followed_folder = dict(result.followed_folder)
+    left_suggestions = {
+        recording_id: playthrough_id
+        for recording_id, playthrough_id in result.left_suggestions.items()
+        if recording_id not in placed
+    }
 
     if left.recording_ids:
         # They may belong to a run folder of their new game.
-        refresh_library(db)
+        again = refresh_library(db)
+        followed_folder = again.followed_folder | followed_folder
+        left_suggestions = again.left_suggestions | left_suggestions
+
+    left.parts.extend(_changed_suggestions(db, followed_folder, left_suggestions))
 
     return result, left
+
+
+def _changed_suggestions(
+    db: Session, followed_folder: Mapping[UUID, UUID], left_suggestions: Mapping[UUID, UUID]
+) -> list[Part]:
+    """What the decision did to suggested playthroughs: which followed their folder to another game, and
+    which lost recordings. Undo needs both, to bring them back and to tell whether they are.
+    """
+    members_of: dict[UUID, list[UUID]] = defaultdict(list)
+    parts: list[Part] = []
+
+    for recording_id, playthrough_id in left_suggestions.items():
+        if db.get_one(Recording, recording_id).playthrough_id != playthrough_id:
+            members_of[playthrough_id].append(recording_id)
+
+    for playthrough_id, earlier_game_id in sorted(followed_folder.items()):
+        playthrough = db.get_one(Playthrough, playthrough_id)
+
+        if playthrough.game_id == earlier_game_id:
+            continue
+
+        changes = ChangeSet(db)
+        changes.note_game(playthrough, earlier_game_id)
+        summary = (
+            f"“{playthrough.title}” followed its folder to “{_get(db, Game, playthrough.game_id).title}”."
+        )
+        parts.append(Part("playthrough", playthrough.id, playthrough.title, summary, changes))
+
+    for playthrough_id, recording_ids in sorted(members_of.items()):
+        playthrough = db.get_one(Playthrough, playthrough_id)
+
+        # In groups, because the size of one history event is limited.
+        for some in batched(sorted(recording_ids), MAX_BULK_ITEMS, strict=False):
+            changes = ChangeSet(db)
+            changes.note_members(playthrough, some)
+            only = recording_label(db, db.get_one(Recording, some[0]))
+            what = f"“{only}”" if len(some) == 1 else f"{len(some)} recordings"
+            summary = f"{what} left “{playthrough.title}”."
+            parts.append(Part("playthrough", playthrough.id, playthrough.title, summary, changes))
+
+    return parts
 
 
 def _wrongly_placed(
@@ -731,15 +781,18 @@ def _misplaced() -> Select[Recording]:
 def _leave_playthroughs(
     db: Session, recordings: Sequence[Recording], change_sets: Sequence[ChangeSet] = ()
 ) -> LeftPlaythroughs:
-    """One part per recording: together they can be more than one history event may hold.
+    """One part per recording: together they can be more than one history event may hold. A playthrough of
+    the owner that is empty now goes as well, and undo brings it back.
 
     When one of the change sets placed the recording, leaving is saved there. Undo compares each event with
     the present values, so two events of one decision should not change the same field.
     """
     left = LeftPlaythroughs()
+    left_behind: dict[UUID, Playthrough] = {}
 
     for recording in recordings:
         playthrough = db.get_one(Playthrough, recording.playthrough_id)
+        left_behind[playthrough.id] = playthrough
         placed_by = [item for item in change_sets if recording.id in _placed_recordings(item)]
         changes = placed_by[-1] if placed_by else ChangeSet(db)
         changes.set(recording, **{OWN_PLACE: None})
@@ -749,6 +802,19 @@ def _leave_playthroughs(
             label = recording_label(db, recording)
             summary = f"“{label}” left “{playthrough.title}”."
             left.parts.append(Part("recording", recording.id, label, summary, changes))
+
+    for playthrough in left_behind.values():
+        members = select(Recording.id).where(
+            Recording.playthrough_id == playthrough.id, Recording.merged_into_id.is_(None)
+        )
+        changes = ChangeSet(db)
+
+        if playthrough.origin == "owner" and db.scalar(members.limit(1)) is None:
+            changes.deactivate(playthrough)
+
+        if changes.fields:
+            summary = f"“{playthrough.title}” went, because it was empty."
+            left.parts.append(Part("playthrough", playthrough.id, playthrough.title, summary, changes))
 
     return left
 

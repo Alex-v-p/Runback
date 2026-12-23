@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,11 +17,15 @@ def titles(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str | None, dict]]:
     items: dict[str | None, dict] = {}
     monkeypatch.setattr(undo, "_handlers", {})
 
+    def restore(db: Session, event: ActivityEvent, steps: Sequence[undo.UndoStep]) -> None:
+        for step in steps:
+            items[step.event.target_id].update(step.restored)
+
     undo.register(
         undo.UndoHandler(
             action="item.changed",
             current=lambda db, event, *, lock: items.get(event.target_id),
-            restore=lambda db, event, values: items[event.target_id].update(values),
+            restore=restore,
         )
     )
     yield items
@@ -177,7 +181,7 @@ def test_only_undo_locks_and_the_preview_shows_the_first_steps(
         return {"title": "New"}
 
     monkeypatch.setattr(undo, "_handlers", {})
-    undo.register(undo.UndoHandler("item.changed", current, restore=lambda db, event, values: None))
+    undo.register(undo.UndoHandler("item.changed", current, restore=lambda db, event, steps: None))
     items = {str(number): {"title": "Old"} for number in range(60)}
     task = record(db, actor=OWNER, action="items.saved", target_type="item", summary="Saved", source="web")
 
@@ -247,11 +251,16 @@ def test_parts_with_different_targets_can_change_the_same_field(db: Session, mon
     """`item:a.title` in the change of another item is the same field as `title` of item a."""
     items = {"a": "One"}
     monkeypatch.setattr(undo, "_handlers", {})
+
+    def restore(db: Session, event: ActivityEvent, steps: Sequence[undo.UndoStep]) -> None:
+        for step in steps:
+            items["a"] = next(iter(step.restored.values()))
+
     undo.register(
         undo.UndoHandler(
             action="pair.accepted",
             current=lambda db, event, *, lock: dict.fromkeys(event.changes or {}, items["a"]),
-            restore=lambda db, event, values: items.update(a=next(iter(values.values()))),
+            restore=restore,
         )
     )
 
@@ -290,3 +299,46 @@ def test_parts_with_different_targets_can_change_the_same_field(db: Session, mon
         undo.undo(db, event.id, actor=OWNER, source="web")
 
     assert items["a"] == "One"
+
+
+def test_a_field_that_gives_way_keeps_what_changed_since(
+    signed_in_client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    """History says what was put back, and a part without effect is tried again with the whole task."""
+    items: dict[str | None, dict] = {"a": {"title": "A", "shelf": 1}, "b": {"title": "B", "shelf": 1}}
+    monkeypatch.setattr(undo, "_handlers", {})
+
+    def restore(db: Session, event: ActivityEvent, steps: Sequence[undo.UndoStep]) -> undo.Restored:
+        for step in steps:
+            items[step.event.target_id].update(step.restored)
+
+        return undo.Restored(list(steps), recordings_not_back=sum(not step.changes for step in steps))
+
+    undo.register(
+        undo.UndoHandler(
+            action="item.changed",
+            current=lambda db, event, *, lock: items.get(event.target_id),
+            restore=restore,
+            gives_way=lambda event, name: name == "shelf",
+        )
+    )
+    task = record(db, actor=OWNER, action="items.saved", target_type="item", summary="Saved", source="web")
+    change(db, items, "a", parent=task, title="A2", shelf=2)
+    moved = change(db, items, "b", parent=task, shelf=2)
+    later = [change(db, items, item, shelf=3) for item in ("a", "b")]
+
+    part = signed_in_client.post(f"/api/activity/{moved.id}/undo").json()
+
+    assert (part["recordings_not_back"], items["b"]["shelf"]) == (1, 3)
+
+    undo.undo(db, later[1].id, actor=OWNER, source="web")
+    whole = signed_in_client.post(f"/api/activity/{task.id}/undo").json()
+
+    assert items == {"a": {"title": "A", "shelf": 3}, "b": {"title": "B", "shelf": 1}}
+    assert whole["recordings_not_back"] == 0
+    detail = signed_in_client.get(f"/api/activity/{whole['id']}").json()
+    assert detail["recordings_not_back"] == 0
+    assert {part["target_id"]: part["changes"] for part in detail["parts"]} == {
+        "a": {"title": {"before": "A2", "after": "A"}},
+        "b": {"shelf": {"before": 2, "after": 1}},
+    }

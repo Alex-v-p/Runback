@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from runback.activity.models import Outcome
 from runback.core.enums import ActorType
@@ -30,6 +30,10 @@ class ActivityEventOut(BaseModel):
     part_count: int
     # Later entries that correct or undo this one.
     corrected_by_ids: list[UUID]
+    recordings_not_back: int | None = Field(
+        description="Only for the undo of a game change: how many recordings are not back in the playthrough"
+        " they were in before that change."
+    )
 
 
 class ActivityListItem(ActivityEventOut):

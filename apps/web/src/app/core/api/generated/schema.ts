@@ -2388,6 +2388,11 @@ export interface components {
       part_count: number;
       /** Parts */
       parts: components['schemas']['ActivityEventOut'][];
+      /**
+       * Recordings Not Back
+       * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
+       */
+      recordings_not_back: number | null;
       /** Source */
       source: string;
       /** Summary */
@@ -2444,6 +2449,11 @@ export interface components {
       parent_event_id: string | null;
       /** Part Count */
       part_count: number;
+      /**
+       * Recordings Not Back
+       * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
+       */
+      recordings_not_back: number | null;
       /** Source */
       source: string;
       /** Summary */
@@ -2501,6 +2511,11 @@ export interface components {
       parent_event_id: string | null;
       /** Part Count */
       part_count: number;
+      /**
+       * Recordings Not Back
+       * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
+       */
+      recordings_not_back: number | null;
       /** Source */
       source: string;
       /** Summary */

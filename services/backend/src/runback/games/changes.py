@@ -2,8 +2,8 @@
 
 A decision changes rows through a `ChangeSet`, which remembers the value before and after. The history
 event stores them as `{"field": {"before": .., "after": ..}}`; a field of another row than the event's own
-target is written as `recording:<id>.title`. Undo (games/undo.py) puts the earlier values back when none
-of these fields changed since.
+target is written as `recording:<id>.title`. Undo (games/undo.py) puts the earlier values back. It waits
+for a newer change to a rule, and leaves a place in a playthrough that changed since.
 
 Values that `refresh_library` works out are never part of a change: they may differ after the next scan,
 and that must not stand in the way of undo. Dates and playthroughs hold either the owner's answer or a
@@ -69,6 +69,12 @@ OWN_PLACE = "own_place"
 # The result of comparing a copy with its original. It is lost when the copy moves to another recording,
 # so the move keeps the earlier one for undo. Always read as None: a newer check does not block undo.
 EARLIER_CHECK = "earlier_check"
+# Where recordings were that a decision took from there, when no other field tells: on a recording that was
+# only suggested for a playthrough or that became a copy, or on the suggested playthrough that they left.
+# Undo only uses it to tell whether they are back, so it is always read as None as well.
+EARLIER_PLAYTHROUGH = "earlier_playthrough"
+EARLIER_MEMBERS = "earlier_members"
+NOTES_FOR_UNDO = {EARLIER_CHECK, EARLIER_PLAYTHROUGH, EARLIER_MEMBERS}
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,9 @@ class ChangeSet:
             if isinstance(row, Rendition) and name == "recording_id":
                 self._add(row, EARLIER_CHECK, check_result(row), None)
 
+            if isinstance(row, Recording) and before is None and name in (OWN_PLACE, "merged_into_id"):
+                self._add(row, EARLIER_PLAYTHROUGH, row.playthrough_id, None)
+
             write_field(row, name, value)
             self._add(row, name, before, value)
             changed = True
@@ -123,6 +132,14 @@ class ChangeSet:
     def delete(self, row: DismissedSuggestion) -> None:
         self._add(row, EXISTS, True, False)
         self.db.delete(row)
+
+    def note_members(self, playthrough: Playthrough, recording_ids: Iterable[UUID]) -> None:
+        """Recordings that this decision took out of a suggested playthrough."""
+        self._add(playthrough, EARLIER_MEMBERS, sorted(recording_ids), None)
+
+    def note_game(self, playthrough: Playthrough, earlier_game_id: UUID) -> None:
+        """A suggested playthrough that followed its folder to another game because of this decision."""
+        self._add(playthrough, "game_id", earlier_game_id, playthrough.game_id)
 
     def _add(self, row: Base, name: str, before: Any, after: Any) -> None:
         self.fields.append(FieldChange(TYPE_NAMES[type(row)], row_id(row), name, before, after))
@@ -211,7 +228,7 @@ def read_field(row: Base, name: str) -> Any:
     if name == ACTIVE:
         return getattr(row, INACTIVE_COLUMNS[type(row)]) is None
 
-    if name == EARLIER_CHECK:
+    if name in NOTES_FOR_UNDO:
         return None
 
     if isinstance(row, Recording) and name == OWN_DATE:

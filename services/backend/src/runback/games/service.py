@@ -20,7 +20,7 @@ from runback.games.totals import (
     recorded_time_by_game,
     recorded_time_by_playthrough,
 )
-from runback.games.undo import current_values, restore_values
+from runback.games.undo import current_values, gives_way, restore_values
 from runback.jobs.contracts import JobContext
 from runback.jobs.service import enqueue
 from runback.sources.models import Content, Entry
@@ -134,4 +134,6 @@ def refresh_targets(_db: Session) -> Mapping[str, BaseModel]:
 
 
 for action in UNDOABLE_ACTIONS:
-    undo.register(undo.UndoHandler(action, current=current_values, restore=restore_values))
+    undo.register(
+        undo.UndoHandler(action, current=current_values, restore=restore_values, gives_way=gives_way)
+    )

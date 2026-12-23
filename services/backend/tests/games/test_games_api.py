@@ -122,7 +122,7 @@ def test_a_correction_is_undone_from_the_history(
     assert library.title(video) == "Moon Ink"
 
 
-def test_undoing_only_the_place_of_a_corrected_recording_is_refused(
+def test_an_undo_says_how_many_recordings_are_not_back(
     signed_in_client: TestClient, library: Library, files: dict[str, Entry]
 ):
     recording = library.recording(files["2024/Moon Ink/take 2.mp4"])
@@ -138,10 +138,13 @@ def test_undoing_only_the_place_of_a_corrected_recording_is_refused(
     parts = get(signed_in_client, f"/activity/{saved['event_id']}")["parts"]
     place = next(part for part in parts if part["target_id"] == str(recording.id))
 
-    refused = signed_in_client.post(f"/api/activity/{place['id']}/undo")
+    # The correction still stands, so the recording does not fit in the playthrough.
+    only_place = send(signed_in_client, "POST", f"/activity/{place['id']}/undo")
+    whole = send(signed_in_client, "POST", f"/activity/{saved['event_id']}/undo")
 
-    assert (refused.status_code, refused.json()["code"]) == (409, "undo_place_does_not_fit")
-    assert get(signed_in_client, f"/activity/{place['id']}")["corrections"] == []
+    assert [undone["recordings_not_back"] for undone in (only_place, whole)] == [1, 0]
+    assert get(signed_in_client, f"/activity/{only_place['id']}")["recordings_not_back"] == 1
+    assert get(signed_in_client, f"/activity/{saved['event_id']}")["recordings_not_back"] is None
 
 
 def test_a_preview_counts_and_changes_nothing(
