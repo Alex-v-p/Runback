@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from runback.activity.service import Actor
 from runback.core.errors import Conflict, InvalidRequest, NotFound
-from runback.games.changes import ChangeSet, Part, save_event
+from runback.core.names import natural_sort_key
+from runback.core.pagination import CursorValue
+from runback.games.changes import OWN_DATE, OWN_PLACE, ChangeSet, Part, own_date, own_place, save_event
 from runback.games.decisions import (
     MAX_BULK_ITEMS,
     Saved,
@@ -120,7 +122,9 @@ def save_organisation(
 
     _place(db, None, ungrouped_ids, parts)
 
-    return _save(db, "playthroughs.organised", game.id, game.title, parts, actor)
+    summary = f"Playthroughs of “{game.title}” changed: {len(parts)} changes."
+
+    return _save(db, "playthroughs.organised", game.id, game.title, parts, actor, summary=summary)
 
 
 def add_to_playthrough(
@@ -151,14 +155,51 @@ def add_to_playthrough(
             code="in_other_playthrough",
         )
 
-    last = max(
-        (item.position for item in _members(db, playthrough.id) if item.position is not None), default=-1
-    )
-    parts: list[Part] = []
-    new = [recording for recording in recordings if recording.playthrough_id != playthrough.id]
-    _place(db, playthrough, [recording.id for recording in new], parts, first_position=last + 1)
+    new = [recording.id for recording in recordings if recording.playthrough_id != playthrough.id]
 
-    return _save(db, "playthrough.recordings_added", playthrough.game_id, playthrough.title, parts, actor)
+    if not new:
+        raise Conflict("These recordings are in this playthrough already.", code="nothing_changed")
+
+    parts: list[Part] = []
+    members = _members_in_order(db, playthrough.id)
+
+    # Adding to a suggested playthrough confirms it.
+    confirmed = ChangeSet(db)
+
+    if confirmed.set(playthrough, origin="owner"):
+        summary = f"“{playthrough.title}” was confirmed."
+        parts.append(Part("playthrough", playthrough.id, playthrough.title, summary, confirmed))
+
+    # Recordings without a position come after those with one, so the present order needs numbers first.
+    if any(member.position is None for member in members):
+        _place(db, playthrough, [member.id for member in members], parts)
+
+    last = max((member.position for member in members if member.position is not None), default=-1)
+    _place(db, playthrough, new, parts, first_position=last + 1)
+    summary = f"{len(new)} recordings added to “{playthrough.title}”."
+
+    return _save(
+        db,
+        "playthrough.recordings_added",
+        playthrough.game_id,
+        playthrough.title,
+        parts,
+        actor,
+        summary=summary,
+    )
+
+
+def shown_order(
+    position: int | None, recorded_local: datetime | None, title: str, recording_id: UUID
+) -> tuple[CursorValue, ...]:
+    """The owner's order first; then by date, then by name with 2 before 10."""
+    return position is None, position or 0, *date_order(recorded_local, title, recording_id)
+
+
+def date_order(recorded_local: datetime | None, title: str, recording_id: UUID) -> tuple[CursorValue, ...]:
+    date = recorded_local.isoformat() if recorded_local else ""
+
+    return recorded_local is None, date, natural_sort_key(title), str(recording_id)
 
 
 # ---------------------------------------------------------------- one recording
@@ -195,7 +236,7 @@ def set_recording_date(
     return _change_recording(
         db,
         recording_id,
-        {"recorded_local": value, "recorded_precision": precision, "recorded_origin": "owner"},
+        {OWN_DATE: own_date(value, precision)},
         "recording.date_set",
         f"date is {text}",
         actor,
@@ -204,10 +245,8 @@ def set_recording_date(
 
 def clear_recording_date(db: Session, recording_id: UUID, *, actor: Actor) -> Saved:
     """Goes back to what the names say."""
-    values = {"recorded_local": None, "recorded_precision": None, "recorded_origin": None}
-
     return _change_recording(
-        db, recording_id, values, "recording.date_cleared", "date follows its name again", actor
+        db, recording_id, {OWN_DATE: None}, "recording.date_cleared", "date follows its name again", actor
     )
 
 
@@ -295,12 +334,7 @@ def _place(
         old_id = recording.playthrough_id
         new_id = playthrough.id if playthrough else None
         changes = ChangeSet(db)
-        changes.set(
-            recording,
-            playthrough_id=new_id,
-            playthrough_origin="owner",
-            position=position if playthrough else None,
-        )
+        changes.set(recording, **{OWN_PLACE: own_place(new_id, position if playthrough else None)})
 
         if not changes.fields:
             continue
@@ -322,7 +356,9 @@ def _place(
         parts.append(Part("recording", recording.id, label, summary, changes))
 
 
-def _save(db: Session, action: str, game_id: UUID, label: str, parts: list[Part], actor: Actor) -> Saved:
+def _save(
+    db: Session, action: str, game_id: UUID, label: str, parts: list[Part], actor: Actor, *, summary: str
+) -> Saved:
     if not parts:
         raise Conflict("There is nothing to save.", code="nothing_changed")
 
@@ -334,9 +370,7 @@ def _save(db: Session, action: str, game_id: UUID, label: str, parts: list[Part]
         target_type="game",
         target_id=game_id,
         target_label=label,
-        summary=f"Playthroughs of “{label}” changed: {len(parts)} changes."
-        if action == "playthroughs.organised"
-        else f"{len(parts)} recordings added to “{label}”.",
+        summary=summary,
         parts=parts,
     )
 
@@ -354,12 +388,16 @@ def _recordings_of_game(db: Session, game_id: UUID) -> list[Recording]:
     return list(db.scalars(query))
 
 
-def _members(db: Session, playthrough_id: UUID) -> list[Recording]:
+def _members_in_order(db: Session, playthrough_id: UUID) -> list[Recording]:
+    """Also hidden ones, in the order in which the playthrough is shown."""
     query = select(Recording).where(
         Recording.playthrough_id == playthrough_id, Recording.merged_into_id.is_(None)
     )
 
-    return list(db.scalars(query))
+    return sorted(
+        db.scalars(query),
+        key=lambda item: shown_order(item.position, item.recorded_local, recording_label(db, item), item.id),
+    )
 
 
 def _title_of(db: Session, playthrough_id: UUID) -> str:

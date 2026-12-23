@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from runback.activity.service import APP, record
-from runback.games.changes import EVENT_SOURCE, current_values, restore_values
+from runback.games.changes import EVENT_SOURCE
 from runback.games.companions import merged_recording_ids
 from runback.games.decisions import resolve_recording
 from runback.games.reading import playthrough_order
@@ -20,6 +20,7 @@ from runback.games.totals import (
     recorded_time_by_game,
     recorded_time_by_playthrough,
 )
+from runback.games.undo import current_values, restore_values
 from runback.jobs.contracts import JobContext
 from runback.jobs.service import enqueue
 from runback.sources.models import Content, Entry

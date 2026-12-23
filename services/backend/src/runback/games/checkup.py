@@ -69,7 +69,11 @@ def list_open_questions(
         counts[item.kind] += 1
 
     page, next_cursor, _ = paginate(
-        [item for item in chosen if kind in (None, item.kind)], _order, cursor=cursor, limit=limit
+        [item for item in chosen if kind in (None, item.kind)],
+        _order,
+        name="check_up",
+        cursor=cursor,
+        limit=limit,
     )
 
     return CheckUpPage(

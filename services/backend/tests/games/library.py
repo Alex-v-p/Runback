@@ -11,7 +11,7 @@ from runback.activity.models import ActivityEvent
 from runback.core import clock
 from runback.core.enums import MediaKind
 from runback.core.names import name_key, natural_sort_key
-from runback.games import changes
+from runback.games import undo as games_undo
 from runback.games.models import CopyCandidate, Game, GameAssignment, Recording, Rendition
 from runback.games.refresh import RefreshResult, refresh_library
 from runback.media.models import MediaProbe
@@ -222,7 +222,7 @@ def undo(db: Session, event_id: UUID) -> None:
     assert items, "nothing was recorded to undo"
 
     for item in items:
-        present = changes.current_values(db, item)
+        present = games_undo.current_values(db, item)
         assert present is not None
         expected = {name: change["after"] for name, change in (item.changes or {}).items()}
 
@@ -231,7 +231,7 @@ def undo(db: Session, event_id: UUID) -> None:
 
     for item in items:
         before = {name: change["before"] for name, change in (item.changes or {}).items()}
-        changes.restore_values(db, item, before)
+        games_undo.restore_values(db, item, before)
 
     # Works out what follows, as the commit of a request does.
     db.commit()

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import REAL, BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text, text
+from sqlalchemy import REAL, BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from runback.core import clock
@@ -193,20 +193,24 @@ class CopyCandidate(Base):
     confidence: Mapped[float | None] = mapped_column(REAL)
     evidence: Mapped[Json | None]
     decided_at: Mapped[datetime | None]
+    # What accepting it changed, to take the copy apart again: `MergeRecord` in games/pairs.py. NULL when
+    # both files were one recording already. Only meaningful while the pair is accepted.
+    merged: Mapped[Json | None]
 
     __table_args__ = (
         one_of("relation", CopyRelation),
         one_of("state", ReviewState),
         CheckConstraint("content_id <> other_content_id", name="two_contents"),
-        # In either order, so a pair the owner rejected is not suggested again.
-        Index(
-            "uq_copy_candidate_pair",
-            "relation",
-            text("LEAST(content_id, other_content_id)"),
-            text("GREATEST(content_id, other_content_id)"),
-            unique=True,
-        ),
     )
+
+
+# Once in either order, whatever the relation, so a pair the owner decided is not suggested again.
+Index(
+    "uq_copy_candidate_pair",
+    func.least(CopyCandidate.content_id, CopyCandidate.other_content_id),
+    func.greatest(CopyCandidate.content_id, CopyCandidate.other_content_id),
+    unique=True,
+)
 
 
 class CompanionLink(Base):

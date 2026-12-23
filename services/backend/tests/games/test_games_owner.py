@@ -33,6 +33,9 @@ from runback.games.totals import recorded_time_by_game
 from runback.sources.models import Entry
 from tests.games.library import Library, undo
 
+DATE_IN_NAME = datetime(2024, 12, 30, 20)
+OWN_DATE = datetime(2023, 5, 6)
+
 
 @pytest.fixture
 def takes(library: Library) -> dict[str, Entry]:
@@ -156,6 +159,24 @@ def test_a_recording_that_gets_another_game_leaves_the_playthrough_openly(
     assert playthrough_order(library.db, playthrough_named(library.db, "X").id) == [first]
 
 
+def test_a_recording_added_to_a_suggested_playthrough_comes_last(library: Library):
+    db = library.db
+    names = ("Run A/2024-05-01 10-00-00", "Run A/2024-05-02 10-00-00", "Run A/2023-12-31 20-00-00", "2024-01-01 10-00-00")
+    # The third has no date: its name contradicts the year folder.
+    files = [library.file(f"2024/Moon Ink/{name}.mp4", seconds=60) for name in names]
+    library.refresh()
+    (suggested,) = list_playthroughs(db, library.game("Moon Ink").id)
+    shown = playthrough_order(db, suggested.id)
+    added = library.recording(files[-1]).id
+    assert shown == [library.recording(entry).id for entry in files[:-1]]
+
+    saved = add_to_playthrough(db, suggested.id, [added], move=False, actor=OWNER)
+    assert playthrough_order(db, suggested.id) == [*shown, added]
+
+    undo(db, saved.event_id)
+    assert playthrough_order(db, suggested.id) == shown
+
+
 def test_a_run_folder_the_owner_took_apart_is_not_suggested_again(library: Library):
     library.file("2024/Moon Ink/Run A/take 1.mp4", seconds=60)
     library.refresh()
@@ -175,13 +196,10 @@ def test_the_owners_date_wins_until_it_is_removed(library: Library, takes: dict[
     recording = library.recording(takes["first"])
     set_recording_date(library.db, recording.id, datetime(2023, 5, 6, 7, 8, 9), "day", actor=OWNER)
     library.refresh()
-    assert (recording.recorded_local, recording.recorded_origin) == (datetime(2023, 5, 6), "owner")
+    assert (recording.recorded_local, recording.recorded_origin) == (OWN_DATE, "owner")
 
     clear_recording_date(library.db, recording.id, actor=OWNER)
-    assert (recording.recorded_local, recording.recorded_origin) == (
-        datetime(2024, 12, 30, 20),
-        "file_name",
-    )
+    assert (recording.recorded_local, recording.recorded_origin) == (DATE_IN_NAME, "file_name")
 
 
 def test_a_date_left_unknown_by_the_owner_stays_unknown(library: Library, takes: dict[str, Entry]):

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.core import clock
+from runback.games.frames import frame_reader
 from runback.games.models import Rendition
 from runback.games.pairs import AcceptedPair, accept_pairs
 from runback.games.service import on_content_ready
@@ -72,6 +73,38 @@ def test_a_cursor_of_another_list_is_refused(
     response = signed_in_client.get(f"/api{path}", params={"sort": "name", "cursor": cursor})
 
     assert (response.status_code, response.json()["code"]) == (400, "invalid_cursor")
+
+
+def test_a_cursor_of_the_opposite_order_is_refused(
+    signed_in_client: TestClient, library: Library, files: dict[str, Entry]
+):
+    path = f"/games/{library.game('Moon Ink').id}/recordings"
+    cursor = get(signed_in_client, path, limit=1, sort="oldest")["next_cursor"]
+    response = signed_in_client.get(f"/api{path}", params={"sort": "newest", "cursor": cursor})
+
+    assert (response.status_code, response.json()["code"]) == (400, "invalid_cursor")
+
+
+def test_a_correction_on_a_year_folder_covers_what_has_no_closer_one(
+    signed_in_client: TestClient, library: Library, files: dict[str, Entry]
+):
+    year, closer = library.folder("2024"), library.folder("2024/Moon Ink/Small")
+    outside = files["Loose/MoonInk best.mp4"]
+    moon_ink = {"game_id": str(library.game("Moon Ink").id)}
+    send(
+        signed_in_client,
+        "POST",
+        "/game-corrections",
+        {"scope": "folder", "ids": [str(closer.id)], "game": moon_ink},
+    )
+    request = {"scope": "folder", "ids": [str(year.id)], "game": {"new_title": "Paper Summit"}}
+    preview = send(signed_in_client, "POST", "/game-corrections/preview", request)
+    send(signed_in_client, "POST", "/game-corrections", request)
+
+    assert (preview["covered_files"], preview["changed_files"], preview["kept_files"]) == (4, 3, 1)
+    assert library.title(files["2024/Moon Ink/take 2.mp4"]) == "Paper Summit"
+    assert library.title(files["2024/Moon Ink/Small/take 10.mp4"]) == "Moon Ink"
+    assert library.title(outside) is None
 
 
 def test_a_preview_counts_and_changes_nothing(
@@ -290,3 +323,32 @@ def test_an_offline_copy_is_reported_as_not_checked(
 
     assert rendition.alignment == "unverified"
     assert "offline" in (rendition.evidence or {})["reason"]
+
+
+def test_a_check_that_cannot_open_the_files_keeps_the_earlier_result(
+    db: Session, library: Library, files: dict[str, Entry], run_jobs: Callable[[], int]
+):
+    accept_pairs(db, [AcceptedPair(item) for item in library.candidate_ids()])
+    content_id = files["2024/Moon Ink/Small/take 10.mp4"].content_id
+    rendition = db.scalars(select(Rendition).where(Rendition.content_id == content_id)).one()
+    rendition.alignment, rendition.offset_ms = "verified", 40
+    rendition.evidence = {"checked_by": "app", "reason": "The pictures match.", "compared": True}
+    library.source("Recordings").health = "offline"
+    db.commit()
+    assert run_jobs() == 1
+    db.expire_all()
+
+    assert (rendition.alignment, rendition.offset_ms) == ("verified", 40)
+    assert (rendition.evidence or {})["reason"] == "The pictures match."
+
+
+def test_a_playlist_named_as_a_video_is_not_opened(tmp_path: Path):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg")
+
+    video = FIXTURES / "generated" / "source" / "run-1.mp4"
+    playlist = tmp_path / "take.mp4"
+    playlist.write_text(f"ffconcat version 1.0\nfile '{video}'\n", encoding="utf-8")
+
+    assert frame_reader(video)(1000) is not None
+    assert frame_reader(playlist)(1000) is None

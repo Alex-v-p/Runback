@@ -6,11 +6,15 @@ whatever order the files were found. It never changes an owner decision, a path 
 
 Which game wins, for a file: a correction on the file or its recording, on the nearest folder, on a higher
 folder, on a name pattern, and only then a suggestion. The newest correction wins within one level.
+
+A correction on a recording is about the versions it had at that moment. So a correction from before two
+recordings became one speaks for its own version only, and when the versions end up under different games
+the recording has none until the owner chooses for the recording as a whole.
 """
 
 import fnmatch
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -32,7 +36,6 @@ from runback.games.dates import read_dates
 from runback.games.models import (
     CompanionLink,
     CopyCandidate,
-    CopyRelation,
     DismissedSuggestion,
     Game,
     GameAssignment,
@@ -50,7 +53,7 @@ from runback.games.titles import (
     titles_in_file_name,
 )
 from runback.media.models import MediaProbe
-from runback.sources.models import Dataset, Entry, Source
+from runback.sources.models import Dataset, Entry, EntryContent, Source
 
 LIBRARY_LOCK = "runback.games.library"
 # Rows per INSERT: PostgreSQL accepts at most 65535 parameters.
@@ -132,6 +135,14 @@ class Verdict:
         return {"kind": self.kind, "candidates": list(self.candidates)}
 
 
+class Vote(NamedTuple):
+    """What one file says about the game of its recording."""
+
+    entry_id: UUID
+    path: str
+    verdict: Verdict
+
+
 @dataclass
 class RefreshResult:
     new_games: list[Game] = field(default_factory=list)
@@ -211,8 +222,15 @@ class _Refresh:
         files = self._load_files()
         self.files = [row for row in files if row.kind == "file"]
         self.videos = [row for row in self.files if row.media_kind == "video" and row.content_id is not None]
-        self.directories = [row for row in files if row.kind == "directory"]
-        self.directory_ids = {(row.source_id, row.path): row.id for row in self.directories}
+        folders = [row for row in files if row.kind == "directory"]
+        # A correction can be on any folder. But a year folder itself is not a game, whichever dataset
+        # its entry is filed under.
+        self.directory_ids = {(row.source_id, row.path): row.id for row in folders}
+        roots = {
+            (source_id, path)
+            for source_id, path in db.execute(select(Dataset.source_id, Dataset.relative_path))
+        }
+        self.directories = [row for row in folders if (row.source_id, row.path) not in roots]
 
         add_recordings(db, (row.content_id for row in self.videos if row.content_id is not None))
 
@@ -230,7 +248,11 @@ class _Refresh:
         self.refused = set(
             db.scalars(select(DismissedSuggestion.key).where(DismissedSuggestion.key.startswith("not_game:")))
         )
+        self.contents_of: dict[UUID, list[UUID]] = defaultdict(list)
         self.files_of: dict[UUID, list[FileRow]] = defaultdict(list)
+
+        for rendition in sorted(self.renditions.values(), key=lambda item: item.id):
+            self.contents_of[rendition.recording_id].append(rendition.content_id)
 
         for row in self.videos:
             recording_id = self._recording_id(row)
@@ -286,15 +308,8 @@ class _Refresh:
             .where(Entry.presence == "present", Source.removed_at.is_(None))
             .order_by(Entry.source_id, Entry.relative_path, Entry.id)
         )
-        datasets = self.db.execute(select(Dataset.source_id, Dataset.relative_path))
-        # A year folder itself is not a game, whichever dataset its entry is filed under.
-        roots = {(source_id, path) for source_id, path in datasets}
 
-        return [
-            row
-            for row in (FileRow._make(values) for values in rows)
-            if row.kind == "file" or (row.source_id, row.path) not in roots
-        ]
+        return [FileRow._make(values) for values in rows]
 
     def _recording_id(self, row: FileRow) -> UUID | None:
         rendition = self.renditions.get(row.content_id) if row.content_id else None
@@ -310,10 +325,10 @@ class _Refresh:
 
     def _suggest_copies(self) -> list[CopySuggestion]:
         saved = {
-            (candidate.relation, frozenset({candidate.content_id, candidate.other_content_id})): candidate
+            frozenset({candidate.content_id, candidate.other_content_id}): candidate
             for candidate in self.db.scalars(select(CopyCandidate))
         }
-        rejected = frozenset(pair for (_, pair), candidate in saved.items() if candidate.state == "rejected")
+        rejected = frozenset(pair for pair, candidate in saved.items() if candidate.state == "rejected")
         found = find_copies(
             [
                 VideoFile(
@@ -329,41 +344,45 @@ class _Refresh:
             ],
             rejected,
         )
-        current: set[tuple[CopyRelation, frozenset[UUID]]] = set()
+        # A length that became known later does not reopen a decision by suggesting another relation.
+        found = [item for item in found if not _is_decided_otherwise(saved.get(_pair(item)), item)]
+        current: set[frozenset[UUID]] = set()
 
         for suggestion in found:
-            key: tuple[CopyRelation, frozenset[UUID]] = (
-                suggestion.relation,
-                frozenset({suggestion.original, suggestion.copy}),
-            )
-            current.add(key)
+            pair = _pair(suggestion)
+            current.add(pair)
 
             if self._same_recording(suggestion):
                 continue
 
-            evidence = _copy_evidence(suggestion)
-            existing = saved.get(key)
+            existing = saved.get(pair)
+
+            if existing is not None and existing.state != "suggested":
+                continue
+
+            values: dict[str, Any] = {
+                "content_id": suggestion.original,
+                "other_content_id": suggestion.copy,
+                "relation": suggestion.relation,
+                "evidence": _copy_evidence(suggestion),
+            }
 
             if existing is None:
-                self.db.add(
-                    CopyCandidate(
-                        content_id=suggestion.original,
-                        other_content_id=suggestion.copy,
-                        relation=suggestion.relation,
-                        confidence=0.3 if suggestion.ambiguous else 0.6,
-                        evidence=evidence,
-                    )
-                )
+                confidence = 0.3 if suggestion.ambiguous else 0.6
+                self.db.add(CopyCandidate(**values, confidence=confidence))
                 self.result.new_copy_suggestions += 1
-            elif existing.state == "suggested" and existing.evidence != evidence:
-                existing.evidence = evidence
+                continue
+
+            for name, value in values.items():
+                if getattr(existing, name) != value:
+                    setattr(existing, name, value)
 
         present = {row.content_id for row in self.videos}
 
         # A suggestion that the names or lengths no longer support. Never one the owner decided on,
         # and not while one of the files is gone: it may come back.
-        for (relation, pair), candidate in saved.items():
-            if candidate.state == "suggested" and (relation, pair) not in current and pair <= present:
+        for pair, candidate in saved.items():
+            if candidate.state == "suggested" and pair not in current and pair <= present:
                 self.db.delete(candidate)
 
         self.db.flush()
@@ -432,15 +451,18 @@ class _Refresh:
             .where(GameRule.revoked_at.is_(None))
             .order_by(GameRule.created_at.desc(), GameRule.id.desc())
         ).all()
-        merged: dict[UUID, UUID] = {
-            recording_id: target_id
-            for recording_id, target_id in self.db.execute(
-                select(Recording.id, Recording.merged_into_id).where(Recording.merged_into_id.is_not(None))
+        # For a recording that became a copy: which one it is part of now, and since when.
+        self.joined: dict[UUID, tuple[UUID, datetime]] = {
+            UUID(candidate.merged["copy_recording_id"]): (
+                UUID(candidate.merged["recording_id"]),
+                candidate.decided_at,
             )
-            if target_id is not None
+            for candidate in self.db.scalars(select(CopyCandidate).where(CopyCandidate.state == "accepted"))
+            if candidate.merged is not None and candidate.decided_at is not None
         }
         self.entry_rules: dict[UUID, GameRule] = {}
-        self.recording_rules: dict[UUID, GameRule] = {}
+        # Newest first, by the recording that the owner corrected.
+        self.recording_rules: dict[UUID, list[GameRule]] = defaultdict(list)
         self.patterns: list[GameRule] = []
 
         # Newest first, so `setdefault` keeps the one that wins.
@@ -448,12 +470,7 @@ class _Refresh:
             if rule.scope in ("entry", "folder") and rule.entry_id is not None:
                 self.entry_rules.setdefault(rule.entry_id, rule)
             elif rule.scope == "recording" and rule.recording_id is not None:
-                recording_id = rule.recording_id
-
-                while recording_id in merged:
-                    recording_id = merged[recording_id]
-
-                self.recording_rules.setdefault(recording_id, rule)
+                self.recording_rules[rule.recording_id].append(rule)
             elif rule.scope == "pattern":
                 self.patterns.append(rule)
 
@@ -488,28 +505,39 @@ class _Refresh:
         if own is not None and own.content_id not in (None, row.content_id):
             own = None
 
-        recording_id = self._recording_id(row)
-        shared = self.recording_rules.get(recording_id) if recording_id else None
+        shared = self._rule_on_recording(row.content_id) if row.content_id else None
 
-        return max(
-            (rule for rule in (own, shared) if rule is not None),
-            key=lambda rule: (rule.created_at, rule.id),
-            default=None,
-        )
+        return _newest(own, shared)
+
+    def _rule_on_recording(self, content_id: UUID) -> GameRule | None:
+        """The newest correction on a recording that this content was a version of at that moment."""
+        rendition = self.renditions.get(content_id)
+
+        if rendition is None:
+            return None
+
+        recording_id = rendition.home_recording_id or rendition.recording_id
+        newest = next(iter(self.recording_rules.get(recording_id, ())), None)
+
+        while recording_id in self.joined:
+            recording_id, since = self.joined[recording_id]
+            rules = self.recording_rules.get(recording_id, ())
+            newest = _newest(newest, next((rule for rule in rules if rule.created_at >= since), None))
+
+        return newest
 
     def _folder_rule(self, row: FileRow) -> GameRule | None:
         path = row.path if row.kind == "directory" else _parent(row.path)
 
-        while path:
+        while True:
             directory_id = self.directory_ids.get((row.source_id, path))
             rule = self.entry_rules.get(directory_id) if directory_id else None
 
-            if rule is not None:
+            # The folder of a whole source, the highest there is, has an empty path.
+            if rule is not None or not path:
                 return rule
 
             path = _parent(path)
-
-        return None
 
     def _pattern_rule(self, row: FileRow) -> GameRule | None:
         if row.kind == "directory":
@@ -645,29 +673,25 @@ class _Refresh:
     def _decide_recording(
         self, recording_id: UUID, rows: list[FileRow], verdicts: dict[UUID, Verdict]
     ) -> tuple[Verdict, RecordingEvidence]:
-        judged = [(row, verdicts[row.id]) for row in rows]
-        direct = [
-            verdict
-            for _, verdict in judged
-            if verdict.rule is not None and verdict.rule.scope in ("entry", "recording")
-        ]
+        judged = [Vote(row.id, row.path, verdicts[row.id]) for row in rows]
+        by_content: dict[UUID | None, list[Vote]] = defaultdict(list)
 
-        if direct:
-            newest = max(direct, key=_rule_age)
-            return newest, _evidence("known", newest.reason)
+        for row, vote in zip(rows, judged, strict=True):
+            by_content[row.content_id].append(vote)
 
-        votes = [(row, verdict) for row, verdict in judged if verdict.sure]
-        games = {verdict.game_id for _, verdict in votes}
+        votes = [vote for found in by_content.values() for vote in _votes_of_version(found)]
+        votes += self._votes_of_absent_versions(recording_id, by_content.keys())
+        games = {vote.verdict.game_id for vote in votes}
 
         if len(games) > 1:
             options: dict[UUID | None, GameOption] = {}
 
-            for row, verdict in votes:
+            for entry_id, _, verdict in votes:
                 option = GameOption(
                     game_id=None if verdict.game_id is None else str(verdict.game_id),
                     origin=verdict.origin,
                     reason=verdict.reason,
-                    entry_id=str(row.id),
+                    entry_id=str(entry_id),
                 )
                 options.setdefault(verdict.game_id, option)
 
@@ -676,34 +700,60 @@ class _Refresh:
             return Verdict(None, "suggested", reason, "conflict"), evidence
 
         if votes:
-            owned = [verdict for _, verdict in votes if verdict.origin == "owner"]
-            chosen = max(owned, key=_rule_age) if owned else max(votes, key=_vote_strength)[1]
+            owned = [vote.verdict for vote in votes if vote.verdict.origin == "owner"]
+            chosen = max(owned, key=_rule_age) if owned else max(votes, key=_vote_strength).verdict
             return chosen, _evidence("known", chosen.reason)
 
         candidates = {
             (candidate["game_id"], candidate["title"]): candidate
-            for _, verdict in judged
-            for candidate in verdict.candidates
+            for vote in judged
+            for candidate in vote.verdict.candidates
         }
-        reason = judged[0][1].reason
+        reason = judged[0].verdict.reason
         ranked = sorted(candidates.values(), key=lambda item: (-item["confidence"], item["title"]))
 
         return Verdict(None, "suggested", reason, "none"), _evidence("none", reason, candidates=ranked)
+
+    def _votes_of_absent_versions(self, recording_id: UUID, present: Collection[UUID | None]) -> list[Vote]:
+        """The owner's corrections on versions whose files are gone still count."""
+        votes: list[Vote] = []
+
+        for content_id in self.contents_of[recording_id]:
+            rule = None if content_id in present else self._rule_on_recording(content_id)
+            entry = None if rule is None else self._last_file_of(content_id)
+
+            if rule is not None and entry is not None:
+                votes.append(Vote(entry.id, entry.relative_path, self._recording_verdict(rule)))
+
+        return votes
+
+    def _last_file_of(self, content_id: UUID) -> Entry | None:
+        """Where a content that is not present was seen last. That file may hold other bytes now."""
+        return self.db.scalars(
+            select(Entry)
+            .join(EntryContent, EntryContent.entry_id == Entry.id)
+            .where(EntryContent.content_id == content_id)
+            .order_by(EntryContent.valid_from.desc(), Entry.id)
+            .limit(1)
+        ).one_or_none()
+
+    def _recording_verdict(self, rule: GameRule) -> Verdict:
+        reason = "You chose this for this recording."
+
+        return Verdict(self.titles.final_id(rule.game_id), "owner", reason, "recording_rule", rule=rule)
 
     def _decide_recordings_without_files(
         self, decisions: dict[UUID, tuple[Verdict, RecordingEvidence]]
     ) -> None:
         """A recording whose files are gone keeps its game, but a correction on it still applies."""
-        for recording_id, rule in self.recording_rules.items():
-            if recording_id not in decisions and recording_id in self.recordings:
-                verdict = Verdict(
-                    self.titles.final_id(rule.game_id),
-                    "owner",
-                    "You chose this for this recording.",
-                    "recording_rule",
-                    rule=rule,
-                )
-                decisions[recording_id] = (verdict, _evidence("known", verdict.reason))
+        for recording_id in self.recordings.keys() - decisions.keys():
+            rules = [self._rule_on_recording(item) for item in self.contents_of[recording_id]]
+            verdicts = [self._recording_verdict(rule) for rule in rules if rule is not None]
+
+            # Versions that disagree stay as they were: undecided, or settled before the files went.
+            if len({verdict.game_id for verdict in verdicts}) == 1:
+                newest = max(verdicts, key=_rule_age)
+                decisions[recording_id] = (newest, _evidence("known", newest.reason))
 
     def _save_recording_games(self, decisions: dict[UUID, tuple[Verdict, RecordingEvidence]]) -> None:
         for recording_id, (verdict, evidence) in decisions.items():
@@ -992,16 +1042,44 @@ def _evidence(
     return RecordingEvidence(state=state, reason=reason, candidates=candidates or [], options=options or [])
 
 
+def _pair(suggestion: CopySuggestion) -> frozenset[UUID]:
+    return frozenset({suggestion.original, suggestion.copy})
+
+
+def _is_decided_otherwise(existing: CopyCandidate | None, suggestion: CopySuggestion) -> bool:
+    return existing is not None and existing.state != "suggested" and existing.relation != suggestion.relation
+
+
+def _votes_of_version(votes: list[Vote]) -> list[Vote]:
+    """The files of one content are the same video, so one direct correction speaks for all of them."""
+    direct = [
+        vote
+        for vote in votes
+        if vote.verdict.rule is not None and vote.verdict.rule.scope in ("entry", "recording")
+    ]
+
+    if direct:
+        return [max(direct, key=lambda vote: _rule_age(vote.verdict))]
+
+    return [vote for vote in votes if vote.verdict.sure]
+
+
+def _newest(*rules: GameRule | None) -> GameRule | None:
+    return max(
+        (rule for rule in rules if rule is not None),
+        key=lambda rule: (rule.created_at, rule.id),
+        default=None,
+    )
+
+
 def _rule_age(verdict: Verdict) -> tuple[datetime, UUID]:
     assert verdict.rule is not None
 
     return verdict.rule.created_at, verdict.rule.id
 
 
-def _vote_strength(vote: tuple[FileRow, Verdict]) -> tuple[float, str]:
-    row, verdict = vote
-
-    return verdict.confidence or 0, row.path
+def _vote_strength(vote: Vote) -> tuple[float, str]:
+    return vote.verdict.confidence or 0, vote.path
 
 
 def _is_saved(existing: GameAssignment, values: dict[str, Any]) -> bool:

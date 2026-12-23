@@ -13,7 +13,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from runback.core.enums import MediaKind
-from runback.core.errors import InvalidRequest
+from runback.core.errors import InvalidRequest, NotFound
 from runback.core.names import name_key, natural_sort_key
 from runback.core.pagination import CursorValue, decode_cursor, encode_cursor
 from runback.games.companions import link_target, merged_recording_ids
@@ -29,7 +29,13 @@ from runback.games.models import (
     Recording,
     Rendition,
 )
-from runback.games.playthroughs import get_playthrough, organisation_revision, playthroughs_of
+from runback.games.playthroughs import (
+    date_order,
+    get_playthrough,
+    organisation_revision,
+    playthroughs_of,
+    shown_order,
+)
 from runback.games.schemas import (
     AliasOut,
     Availability,
@@ -280,14 +286,11 @@ def get_recording(db: Session, recording_id: UUID) -> RecordingDetail:
 
 
 def order_in_playthrough(item: RecordingItem) -> SortKey:
-    """The owner's order first; then by date, then by name with 2 before 10."""
-    return item.position is None, item.position or 0, *order_by_date(item)
+    return shown_order(item.position, item.date.recorded_local, item.title, item.id)
 
 
 def order_by_date(item: RecordingItem) -> SortKey:
-    date = item.date.recorded_local
-
-    return date is None, date.isoformat() if date else "", *order_by_name(item)
+    return date_order(item.date.recorded_local, item.title, item.id)
 
 
 def order_by_name(item: RecordingItem) -> SortKey:
@@ -298,20 +301,26 @@ def paginate[Item](
     items: Iterable[Item],
     key: Callable[[Item], SortKey],
     *,
+    name: str,
     cursor: str | None,
     limit: int,
     descending: bool = False,
 ) -> tuple[list[Item], str | None, int]:
     """A page of a list that is worked out in memory. The cursor holds the key of the last item, so an
-    item that disappears between two pages does no harm.
+    item that disappears between two pages does no harm. `name`: the list and its order. The cursor
+    starts with it, because another order can have keys of the same shape.
     """
     ordered = sorted(items, key=key, reverse=descending)
     remaining = ordered
 
     if cursor is not None and ordered:
-        last = tuple(decode_cursor(cursor, length=len(key(ordered[0]))))
+        found_name, *values = decode_cursor(cursor, length=len(key(ordered[0])) + 1)
+        last = tuple(values)
 
         try:
+            if found_name != name:
+                raise TypeError("a cursor of another list")
+
             remaining = [item for item in ordered if (key(item) < last if descending else key(item) > last)]
         except TypeError as error:
             raise InvalidRequest(
@@ -319,7 +328,7 @@ def paginate[Item](
             ) from error
 
     page = remaining[:limit]
-    next_cursor = encode_cursor(key(page[-1])) if len(remaining) > limit else None
+    next_cursor = encode_cursor((name, *key(page[-1]))) if len(remaining) > limit else None
 
     return page, next_cursor, len(ordered)
 
@@ -355,15 +364,17 @@ def list_recordings_of_game(
     ]
     key = order_by_name if sort == "name" else order_by_date
 
-    return paginate(chosen, key, cursor=cursor, limit=limit, descending=sort == "newest")
+    name = f"recordings_of_game:{sort}"
+
+    return paginate(chosen, key, name=name, cursor=cursor, limit=limit, descending=sort == "newest")
 
 
 def list_recordings_without_game(
     db: Session, *, cursor: str | None, limit: int
 ) -> tuple[list[RecordingItem], str | None, int]:
-    return paginate(
-        visible_recordings(db, Recording.game_id.is_(None)), order_by_name, cursor=cursor, limit=limit
-    )
+    items = visible_recordings(db, Recording.game_id.is_(None))
+
+    return paginate(items, order_by_name, name="recordings_without_game", cursor=cursor, limit=limit)
 
 
 def list_new_recordings(
@@ -377,7 +388,7 @@ def list_new_recordings(
 
     items = visible_recordings(db, Recording.reviewed_at.is_(None))
 
-    return paginate(items, by_arrival, cursor=cursor, limit=limit, descending=True)
+    return paginate(items, by_arrival, name="new_recordings", cursor=cursor, limit=limit, descending=True)
 
 
 # ---------------------------------------------------------------- games
@@ -471,7 +482,7 @@ def list_files_of_game(
     def by_path(file: FileRef) -> SortKey:
         return natural_sort_key(file.path), str(file.entry_id)
 
-    return paginate(files, by_path, cursor=cursor, limit=limit)
+    return paginate(files, by_path, name="files_of_game", cursor=cursor, limit=limit)
 
 
 def list_possible_recordings(
@@ -485,7 +496,7 @@ def list_possible_recordings(
         if any(candidate.game_id == game.id for candidate in item.game.candidates)
     ]
 
-    return paginate(items, order_by_date, cursor=cursor, limit=limit)
+    return paginate(items, order_by_date, name="possible_recordings", cursor=cursor, limit=limit)
 
 
 def game_refs(db: Session) -> dict[UUID, GameRef]:
@@ -707,6 +718,11 @@ def get_organisation(db: Session, game_id: UUID) -> Organisation:
 
 def get_playthrough_detail(db: Session, playthrough_id: UUID) -> PlaythroughDetail:
     playthrough = get_playthrough(db, playthrough_id)
+    game = game_refs(db).get(playthrough.game_id)
+
+    if game is None:
+        raise NotFound("The game of this playthrough does not exist any more.", code="playthrough_not_found")
+
     recordings = _playthrough_recordings(db, [playthrough.id])[playthrough.id]
     # Without a date and without a place given by the owner, any position would be a guess.
     undated = [item for item in recordings if item.date.recorded_local is None and item.position is None]
@@ -720,7 +736,7 @@ def get_playthrough_detail(db: Session, playthrough_id: UUID) -> PlaythroughDeta
 
     return PlaythroughDetail(
         **_playthrough_item(db, playthrough, recordings).model_dump(),
-        game=game_refs(db)[playthrough.game_id],
+        game=game,
         recordings=steps,
         undated=undated,
         companions=companions(db, CompanionLink.playthrough_id == playthrough.id),

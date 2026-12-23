@@ -8,12 +8,19 @@ import pytest
 from runback.activity.service import OWNER
 from runback.core.errors import Conflict
 from runback.games.alignment import Sample, judge
-from runback.games.decisions import CorrectionTarget, GameChoice, correct_game
+from runback.games.decisions import (
+    CorrectionTarget,
+    GameChoice,
+    ReviewItem,
+    correct_game,
+    review_recordings,
+)
 from runback.games.pairs import AcceptedPair, accept_pairs
 from runback.games.recognition import read_folders
+from runback.media.models import MediaProbe
 from runback.sources.models import Entry
 from tests.conftest import FIXTURES
-from tests.games.library import Library
+from tests.games.library import Library, undo
 
 
 def observations(case: str) -> list[dict[str, Any]]:
@@ -160,3 +167,96 @@ def test_matching_samples_keep_the_measured_shift():
     result = judge([Sample(position, True, 100) for position in (300_000, 1_500_000, 2_900_000)])
 
     assert (result.verdict, result.offset_ms) == ("verified", -100)
+
+
+# ---------------------------------------------------------------- corrections on two versions
+
+
+@pytest.fixture
+def versions(library: Library) -> tuple[Entry, Entry]:
+    original = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    copy = library.file("2024/Moon Ink/Small/take 1.mp4", seconds=60)
+    library.refresh()
+
+    return original, copy
+
+
+def state(library: Library, entry: Entry) -> str:
+    return str((library.recording(entry).game_evidence or {})["state"])
+
+
+def test_two_reviewed_recordings_that_become_one_are_a_conflict_until_settled(
+    library: Library, versions: tuple[Entry, Entry]
+):
+    db = library.db
+    original, copy = versions
+
+    for entry, title in ((original, "Orchid Circuit"), (copy, "Paper Summit")):
+        choice = GameChoice(new_title=title)
+        review_recordings(db, [ReviewItem(library.recording(entry).id, choice)], actor=OWNER)
+
+    saved = accept_pairs(db, [AcceptedPair(item) for item in library.candidate_ids()])
+    recording = library.recording(original)
+
+    assert saved.conflicting_recordings == [recording.id]
+    assert (recording.game_id, state(library, original)) == (None, "conflict")
+    assert [library.title(entry) for entry in versions] == ["Orchid Circuit", "Paper Summit"]
+
+    # Chosen for the recording as a whole, also when the owner has an old link to the copy.
+    choice = GameChoice(game_id=library.game("Paper Summit").id)
+    settled = correct_game(db, CorrectionTarget("recording", (recording.id,)), choice, actor=OWNER)
+    assert library.recording_title(original) == "Paper Summit"
+    assert [library.title(entry) for entry in versions] == ["Paper Summit", "Paper Summit"]
+
+    undo(db, settled.event_id)
+    assert state(library, original) == "conflict"
+
+
+def test_a_correction_on_the_file_of_one_version_is_a_conflict(
+    library: Library, versions: tuple[Entry, Entry]
+):
+    original, copy = versions
+    accept_pairs(library.db, [AcceptedPair(item) for item in library.candidate_ids()])
+    target = CorrectionTarget("entry", (copy.id,))
+    saved = correct_game(library.db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+
+    assert saved.conflicting_recordings == [library.recording(original).id]
+    assert library.recording_title(original) is None
+    assert [library.title(entry) for entry in versions] == ["Moon Ink", "Paper Summit"]
+
+
+def test_a_correction_on_a_version_that_is_gone_still_counts(library: Library, versions: tuple[Entry, Entry]):
+    db = library.db
+    original, copy = versions
+    choice = GameChoice(new_title="Orchid Circuit")
+    review_recordings(db, [ReviewItem(library.recording(original).id, choice)], actor=OWNER)
+    accept_pairs(db, [AcceptedPair(item) for item in library.candidate_ids()])
+    original.presence = "missing"
+    library.refresh()
+
+    assert state(library, copy) == "conflict"
+
+
+def test_a_decided_pair_is_not_suggested_as_something_else(library: Library):
+    original = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    copy = library.file("2024/Moon Ink/Small/take 1.mp4", seconds=50)
+    library.refresh()
+    accept_pairs(library.db, [AcceptedPair(item) for item in library.candidate_ids()])
+    probe = library.db.get_one(MediaProbe, copy.content_id)
+    probe.duration_ms = 60_000
+    library.refresh()
+
+    assert library.pairs() == set()
+    assert library.pairs("accepted", "excerpt") == {(original.relative_path, copy.relative_path)}
+
+
+def test_an_open_suggestion_follows_a_corrected_length(library: Library):
+    library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    copy = library.file("2024/Moon Ink/Small/take 1.mp4", seconds=50)
+    library.refresh()
+    before = library.candidate_ids()
+    library.db.get_one(MediaProbe, copy.content_id).duration_ms = 60_000
+    library.refresh()
+
+    assert library.candidate_ids() == before
+    assert len(library.pairs()) == 1

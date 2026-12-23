@@ -1,19 +1,37 @@
 """Copies of a recording: the owner confirms, refuses or separates them, and a job checks the pictures."""
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.activity.service import OWNER, Actor
 from runback.core import clock
+from runback.core.db import Json
 from runback.core.errors import Conflict, NotFound
 from runback.games.alignment import AlignmentResult, compare
-from runback.games.changes import ChangeSet, Part, save_event
-from runback.games.decisions import MAX_BULK_ITEMS, Saved, recording_label
+from runback.games.changes import (
+    OWN_DATE,
+    OWN_PLACE,
+    ChangeSet,
+    Part,
+    check_result,
+    own_place,
+    read_field,
+    restore_check,
+    save_event,
+)
+from runback.games.decisions import (
+    MAX_BULK_ITEMS,
+    Saved,
+    recording_label,
+    refresh_and_regroup,
+    resolve_recording,
+)
 from runback.games.frames import frame_reader
 from runback.games.models import CopyCandidate, Playthrough, Recording, Rendition
 from runback.games.refresh import lock_library, refresh_library
@@ -44,11 +62,25 @@ class AcceptedPair:
     playthrough_id: UUID | None = None
 
 
-@dataclass(frozen=True)
-class _Merge:
-    copy_content_id: UUID
-    source_id: UUID | None
-    changes: ChangeSet = field(repr=False)
+# What the owner wrote on a copy goes to the original.
+MOVED_FIELDS = ("title", OWN_DATE, OWN_PLACE)
+
+
+class MovedField(TypedDict):
+    before: Any
+    after: Any
+
+
+class MergeRecord(TypedDict):
+    """What accepting a pair changed; saved in `CopyCandidate.merged`. Ids are text."""
+
+    recording_id: str
+    # The recording that became part of it.
+    copy_recording_id: str
+    # On the first recording, by name.
+    fields: dict[str, MovedField]
+    # Of the versions that came along: how each compared with the original it had before, by content.
+    checks: dict[str, Json]
 
 
 def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = OWNER) -> Saved:
@@ -67,7 +99,7 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
         )
 
     parts: list[Part] = []
-    merged: list[UUID] = []
+    moved: set[UUID] = set()
 
     for pair, candidate in zip(pairs, candidates, strict=True):
         changes = ChangeSet(db)
@@ -76,8 +108,7 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
 
         if candidate.relation == "same_timeline":
             _refuse_other_originals(db, candidate, changes)
-            _merge_recordings(db, candidate, pair.playthrough_id, changes)
-            merged.append(candidate.other_content_id)
+            moved |= _merge_recordings(db, candidate, pair.playthrough_id, changes)
             summary = f"“{copy}” is a copy of “{original}”."
         else:
             # An excerpt does not replace the recording: both stay, linked by this decision.
@@ -85,12 +116,18 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
 
         parts.append(Part("copy_candidate", candidate.id, copy, summary, changes))
 
-    result = refresh_library(db)
-    event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", parts, actor)
-    saved = Saved(event, conflicting_recordings=result.new_conflicts, changed_files=len(result.entries))
+    shared = ChangeSet(db)
+    result, left = refresh_and_regroup(db, shared)
+    event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", parts, actor, shared)
+    saved = Saved(
+        event,
+        conflicting_recordings=result.new_conflicts,
+        changed_files=len(result.entries),
+        left_playthroughs=left,
+    )
 
     # Last: queuing holds a lock on the job until the transaction ends.
-    for content_id in merged:
+    for content_id in sorted(moved):
         check_alignment(db, content_id, actor=actor)
 
     return saved
@@ -114,7 +151,9 @@ def reject_pairs(db: Session, candidate_ids: Sequence[UUID], *, actor: Actor = O
 
 
 def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
-    """Takes an accepted copy apart again. Its own recording comes back with what belonged to it."""
+    """Takes an accepted copy apart again. Its own recording comes back with the versions it had, and
+    the other one loses what it got from it, unless that changed since.
+    """
     lock_library(db)
     rendition = _rendition(db, content_id)
 
@@ -123,23 +162,36 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
 
     recording = db.get_one(Recording, rendition.recording_id)
     home = db.get_one(Recording, rendition.home_recording_id)
+    versions = {
+        item.content_id: item
+        for item in db.scalars(select(Rendition).where(Rendition.recording_id == recording.id))
+    }
+    pairs = _accepted_pairs(db, versions.keys())
+    joining = _joining_pair(db, home.id)
+    leaving = _versions_that_leave(rendition, versions, pairs, joining)
     changes = ChangeSet(db)
-    changes.set(rendition, recording_id=home.id)
     changes.set(home, merged_into_id=None)
-    others = select(Rendition.content_id).where(Rendition.recording_id == recording.id)
-    decided = select(CopyCandidate).where(
-        CopyCandidate.state == "accepted",
-        CopyCandidate.relation == "same_timeline",
-        or_(
-            (CopyCandidate.content_id == content_id) & CopyCandidate.other_content_id.in_(others),
-            (CopyCandidate.other_content_id == content_id) & CopyCandidate.content_id.in_(others),
-        ),
-    )
 
-    for candidate in db.scalars(decided):
-        changes.set(candidate, state="rejected", decided_at=clock.now())
+    if joining is not None:
+        _take_back(db, joining, changes)
 
-    refresh_library(db)
+    earlier_checks: dict[str, Json] = (joining.merged or {}).get("checks", {}) if joining else {}
+
+    for item in leaving:
+        changes.set(versions[item], recording_id=home.id)
+        restore_check(versions[item], earlier_checks.get(str(item)))
+
+    for item, version in versions.items():
+        _keep_with(db, version, home if item in leaving else recording, changes)
+
+    for pair in pairs:
+        is_split = (pair.content_id in leaving) != (pair.other_content_id in leaving)
+
+        # A pair without a record joined nothing by itself, so it may go when it no longer holds.
+        if pair is joining or (is_split and pair.merged is None):
+            changes.set(pair, state="rejected", decided_at=clock.now())
+
+    result, left = refresh_and_regroup(db, changes)
     label = recording_label(db, home)
     event = save_event(
         db,
@@ -151,8 +203,17 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
         summary=f"“{label}” is a recording of its own again.",
         changes=changes,
     )
+    unchecked = [
+        item
+        for item in sorted(leaving)
+        if versions[item].home_recording_id is not None and versions[item].evidence is None
+    ]
 
-    return Saved(event.id)
+    # Last: queuing holds a lock on the job until the transaction ends.
+    for item in unchecked:
+        check_alignment(db, item, actor=actor)
+
+    return Saved(event.id, conflicting_recordings=result.new_conflicts, left_playthroughs=left)
 
 
 def confirm_alignment(db: Session, content_id: UUID, offset_ms: int, *, actor: Actor = OWNER) -> Saved:
@@ -225,13 +286,14 @@ def run_alignment_check(context: JobContext, payload: AlignmentPayload) -> dict[
         except ContentUnavailable as error:
             reason = NOT_CHECKED.get(error.reason, "Not checked: the file cannot be read now.")
             result = AlignmentResult("unverified", reason)
-            _save_alignment(db, rendition, result)
+            _save_alignment(db, rendition, result, compared=False)
             return {"verdict": result.verdict, "reason": error.reason}
 
     # Outside a transaction: reading frames from a share can take minutes.
     known = [duration for duration in durations if duration is not None]
+    compared = len(known) == 2
 
-    if len(known) == 2:
+    if compared:
         result = compare(frame_reader(paths[0]), frame_reader(paths[1]), min(known), context.check_stop)
     else:
         result = AlignmentResult("unverified", "Not checked: the length of a file is unknown.")
@@ -242,15 +304,22 @@ def run_alignment_check(context: JobContext, payload: AlignmentPayload) -> dict[
 
         # The owner may have separated the pair or confirmed the shift in the meantime.
         if rendition.recording_id == recording_id and not _checked_by_owner(rendition):
-            _save_alignment(db, rendition, result)
+            _save_alignment(db, rendition, result, compared=compared)
 
     return {"verdict": result.verdict, "offset_ms": result.offset_ms}
 
 
-def _save_alignment(db: Session, rendition: Rendition, result: AlignmentResult) -> None:
+def _save_alignment(db: Session, rendition: Rendition, result: AlignmentResult, *, compared: bool) -> None:
+    """A result is about these bytes, so it stays true when a later check cannot read them well."""
+    has_verdict = rendition.alignment != "unverified"
+    was_compared = (rendition.evidence or {}).get("compared", False)
+
+    if result.verdict == "unverified" and (has_verdict or (was_compared and not compared)):
+        return
+
     rendition.alignment = result.verdict
     rendition.offset_ms = result.offset_ms
-    rendition.evidence = {"checked_by": "app", "reason": result.reason}
+    rendition.evidence = {"checked_by": "app", "reason": result.reason, "compared": compared}
     db.flush()
 
 
@@ -305,31 +374,49 @@ def _refuse_other_originals(db: Session, accepted: CopyCandidate, changes: Chang
 
 def _merge_recordings(
     db: Session, candidate: CopyCandidate, chosen_playthrough_id: UUID | None, changes: ChangeSet
-) -> None:
+) -> set[UUID]:
+    """Returns the contents that moved to another recording."""
     original = db.get_one(Recording, _rendition(db, candidate.content_id).recording_id)
     copy = db.get_one(Recording, _rendition(db, candidate.other_content_id).recording_id)
 
     if original is copy:
-        return
+        candidate.merged = None
+        return set()
 
+    before = {name: read_field(original, name) for name in MOVED_FIELDS}
     _settle_playthrough(db, original, copy, chosen_playthrough_id, changes)
 
     # What the owner wrote on the copy is not lost when the original has nothing of its own.
-    if original.recorded_origin != "owner" and copy.recorded_origin == "owner":
-        changes.set(
-            original,
-            recorded_local=copy.recorded_local,
-            recorded_precision=copy.recorded_precision,
-            recorded_origin="owner",
-        )
+    if read_field(original, OWN_DATE) is None:
+        changes.set(original, **{OWN_DATE: read_field(copy, OWN_DATE)})
 
-    if original.title is None and copy.title is not None:
+    if original.title is None:
         changes.set(original, title=copy.title)
 
-    for rendition in db.scalars(select(Rendition).where(Rendition.recording_id == copy.id)):
-        changes.set(rendition, recording_id=original.id)
+    versions = db.scalars(select(Rendition).where(Rendition.recording_id == copy.id)).all()
+    record = MergeRecord(
+        recording_id=str(original.id),
+        copy_recording_id=str(copy.id),
+        fields={
+            name: MovedField(before=before[name], after=after)
+            for name in MOVED_FIELDS
+            if (after := read_field(original, name)) != before[name]
+        },
+        checks={
+            str(version.content_id): result
+            for version in versions
+            if (result := check_result(version)) is not None
+        },
+    )
+    # Not in the change set: it only counts while the pair is accepted.
+    candidate.merged = dict(record)
+
+    for version in versions:
+        changes.set(version, recording_id=original.id)
 
     changes.set(copy, merged_into_id=original.id)
+
+    return {version.content_id for version in versions}
 
 
 def _settle_playthrough(
@@ -337,23 +424,146 @@ def _settle_playthrough(
 ) -> None:
     options = {item for item in (original.playthrough_id, copy.playthrough_id) if item is not None}
 
-    if len(options) > 1 and chosen_id not in options:
-        titles = sorted(db.scalars(select(Playthrough.title).where(Playthrough.id.in_(options))))
-        names = " and ".join(f"“{title}”" for title in titles)
-        raise Conflict(
-            f"These files are in two playthroughs, {names}. Choose which one to keep.",
-            code="choose_playthrough",
-        )
+    if len(options) > 1:
+        if chosen_id not in options:
+            titles = sorted(db.scalars(select(Playthrough.title).where(Playthrough.id.in_(options))))
+            names = " and ".join(f"“{title}”" for title in titles)
+            raise Conflict(
+                f"These files are in two playthroughs, {names}. Choose which one to keep.",
+                code="choose_playthrough",
+            )
 
-    kept_id = chosen_id if len(options) > 1 else next(iter(options), None)
-    keeper = original if original.playthrough_id == kept_id else copy
+        keeper = original if original.playthrough_id == chosen_id else copy
+        changes.set(original, **{OWN_PLACE: own_place(chosen_id, keeper.position)})
+        changes.set(db.get_one(Playthrough, chosen_id), origin="owner")
+        return
 
-    changes.set(
-        original,
-        playthrough_id=kept_id,
-        playthrough_origin=keeper.playthrough_origin,
-        position=keeper.position,
+    # Taken out of a playthrough by the owner, or never in one.
+    original_has_none = original.playthrough_id is None
+    only_copy_is_placed = copy.playthrough_origin == "owner" and original.playthrough_origin != "owner"
+
+    if copy.playthrough_id is not None and (original_has_none or only_copy_is_placed):
+        changes.set(original, **{OWN_PLACE: read_field(copy, OWN_PLACE)})
+
+
+# ---------------------------------------------------------------- taking copies apart
+
+
+def _accepted_pairs(db: Session, content_ids: Collection[UUID]) -> list[CopyCandidate]:
+    query = select(CopyCandidate).where(
+        CopyCandidate.state == "accepted",
+        CopyCandidate.relation == "same_timeline",
+        CopyCandidate.content_id.in_(content_ids),
+        CopyCandidate.other_content_id.in_(content_ids),
     )
+
+    return list(db.scalars(query.order_by(CopyCandidate.id)))
+
+
+def _joining_pair(db: Session, recording_id: UUID) -> CopyCandidate | None:
+    """The accepted pair that made this recording part of another one."""
+    return db.scalars(
+        select(CopyCandidate)
+        .where(
+            CopyCandidate.state == "accepted",
+            CopyCandidate.merged["copy_recording_id"].astext == str(recording_id),
+        )
+        .order_by(CopyCandidate.decided_at.desc())
+        .limit(1)
+    ).one_or_none()
+
+
+def _versions_that_leave(
+    separated: Rendition,
+    versions: Mapping[UUID, Rendition],
+    pairs: Sequence[CopyCandidate],
+    joining: CopyCandidate | None,
+) -> set[UUID]:
+    """The separated copy with everything the owner linked to the recording through it."""
+    leaving = {separated.content_id}
+    linked = [{pair.content_id, pair.other_content_id} for pair in pairs if pair is not joining]
+    grew = joining is not None
+
+    while grew:
+        size = len(leaving)
+
+        for contents in linked:
+            if contents & leaving:
+                leaving |= contents
+
+        grew = len(leaving) > size
+
+    # The original of what stays cannot go along; then only the copy itself leaves.
+    if any(versions[item].home_recording_id is None for item in leaving):
+        return {separated.content_id}
+
+    return leaving
+
+
+def _take_back(db: Session, pair: CopyCandidate, changes: ChangeSet) -> dict[str, Any]:
+    """Undoes what a recording got from its copy, also where that went on to a further recording.
+    Returns the values that were taken back, by field.
+    """
+    taken: dict[str, Any] = {}
+
+    for name, moved in (pair.merged or {})["fields"].items():
+        step: CopyCandidate | None = pair
+
+        while step is not None:
+            record: Json = step.merged or {}
+            present = db.get_one(Recording, UUID(record["recording_id"]))
+            here = record["fields"].get(name)
+
+            if here is None or not _is_same(name, here["after"], moved["after"]):
+                break
+
+            if not _is_same(name, read_field(present, name), moved["after"]):
+                break
+
+            changes.set(present, **{name: here["before"]})
+            taken[name] = moved["after"]
+            step = _joining_pair(db, present.id)
+
+    return taken
+
+
+def _is_same(name: str, first: Any, second: Any) -> bool:
+    """A new order within the playthrough does not make it another playthrough."""
+    if name == OWN_PLACE and first is not None and second is not None:
+        return bool(first["playthrough_id"] == second["playthrough_id"])
+
+    return bool(first == second)
+
+
+def _keep_with(db: Session, version: Rendition, recording: Recording, changes: ChangeSet) -> None:
+    """The version's own recording must lead to the one that shows it now, whatever it was joined to."""
+    if version.home_recording_id is None or resolve_recording(db, version.home_recording_id) is recording:
+        return
+
+    changes.set(db.get_one(Recording, version.home_recording_id), merged_into_id=recording.id)
+    pair = _joining_pair(db, version.home_recording_id)
+
+    if pair is None:
+        return
+
+    # What the owner wrote on this version goes along with it.
+    fields: dict[str, MovedField] = {}
+
+    for name, value in _take_back(db, pair, changes).items():
+        if read_field(recording, name) is None:
+            changes.set(recording, **{name: value})
+            fields[name] = MovedField(before=None, after=value)
+
+    record = MergeRecord(
+        recording_id=str(recording.id),
+        copy_recording_id=str(version.home_recording_id),
+        fields=fields,
+        checks={},
+    )
+    changes.set(pair, merged=dict(record))
+
+
+# ---------------------------------------------------------------- texts and saving
 
 
 def _names(db: Session, candidate: CopyCandidate) -> tuple[str, str]:
@@ -379,7 +589,14 @@ def _rendition(db: Session, content_id: UUID) -> Rendition:
     return rendition
 
 
-def _save(db: Session, action: str, summary: str, parts: list[Part], actor: Actor) -> UUID:
+def _save(
+    db: Session,
+    action: str,
+    summary: str,
+    parts: list[Part],
+    actor: Actor,
+    changes: ChangeSet | None = None,
+) -> UUID:
     return save_event(
         db,
         actor=actor,
@@ -388,5 +605,6 @@ def _save(db: Session, action: str, summary: str, parts: list[Part], actor: Acto
         target_id=None,
         target_label=None,
         summary=summary,
+        changes=changes,
         parts=parts,
     ).id

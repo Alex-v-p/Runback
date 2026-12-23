@@ -1,6 +1,8 @@
 """What the games slice remembers besides the first tables.
 
-Only adds nullable columns and a table: existing recordings count as new until the owner reviews them.
+Adds nullable columns and a table: existing recordings count as new until the owner reviews them.
+A pair of possible copies now has one row, whatever the relation. Of several rows, the one the owner
+decided on last stays.
 
 Revision ID: 0002_games_decisions
 Revises: 0001
@@ -20,6 +22,21 @@ NEW_REFERENCES = (
     ("game_rule", "content_id", "content"),
     ("rendition", "home_recording_id", "recording"),
 )
+
+PAIR = ("LEAST(content_id, other_content_id)", "GREATEST(content_id, other_content_id)")
+
+REMOVE_DOUBLE_PAIRS = f"""
+    DELETE FROM copy_candidate WHERE id IN (
+        SELECT id FROM (
+            SELECT id, row_number() OVER (
+                PARTITION BY {", ".join(PAIR)}
+                ORDER BY state = 'suggested', decided_at DESC NULLS LAST, id
+            ) AS place
+            FROM copy_candidate
+        ) AS ranked
+        WHERE place > 1
+    )
+"""
 
 
 def upgrade() -> None:
@@ -43,8 +60,24 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("key", name=op.f("pk_dismissed_suggestion")),
     )
 
+    op.add_column(
+        "copy_candidate",
+        sa.Column("merged", postgresql.JSONB(none_as_null=True, astext_type=sa.Text()), nullable=True),
+    )
+    op.execute(REMOVE_DOUBLE_PAIRS)
+    op.drop_index("uq_copy_candidate_pair", table_name="copy_candidate")
+    op.create_index("uq_copy_candidate_pair", "copy_candidate", [sa.text(part) for part in PAIR], unique=True)
+
 
 def downgrade() -> None:
+    op.drop_index("uq_copy_candidate_pair", table_name="copy_candidate")
+    op.create_index(
+        "uq_copy_candidate_pair",
+        "copy_candidate",
+        ["relation", *(sa.text(part) for part in PAIR)],
+        unique=True,
+    )
+    op.drop_column("copy_candidate", "merged")
     op.drop_table("dismissed_suggestion")
 
     for table, column, target in reversed(NEW_REFERENCES):

@@ -2,19 +2,22 @@
 
 A decision changes rows through a `ChangeSet`, which remembers the value before and after. The history
 event stores them as `{"field": {"before": .., "after": ..}}`; a field of another row than the event's own
-target is written as `recording:<id>.game_id`. Undo puts the earlier values back when none of these
-fields changed since. Values that `refresh_library` works out are never part of a change.
+target is written as `recording:<id>.title`. Undo (games/undo.py) puts the earlier values back when none
+of these fields changed since.
+
+Values that `refresh_library` works out are never part of a change: they may differ after the next scan,
+and that must not stand in the way of undo. Dates and playthroughs hold either the owner's answer or a
+suggestion in the same columns, so they are changed through `own_date` and `own_place`, which are None
+while a suggestion applies.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from pydantic_core import to_jsonable_python
-from sqlalchemy import event as orm_events
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
@@ -25,6 +28,7 @@ from runback.core.names import name_key
 from runback.games.models import (
     CompanionLink,
     CopyCandidate,
+    DatePrecision,
     DismissedSuggestion,
     Game,
     GameAlias,
@@ -33,7 +37,6 @@ from runback.games.models import (
     Recording,
     Rendition,
 )
-from runback.games.refresh import lock_library, refresh_library
 
 EVENT_SOURCE = "library"
 
@@ -60,6 +63,13 @@ INACTIVE_COLUMNS: dict[type[Base], str] = {
     GameRule: "revoked_at",
 }
 
+# Not columns either: the owner's own answer, ready for JSON, or None when the owner gave none.
+OWN_DATE = "own_date"
+OWN_PLACE = "own_place"
+# The result of comparing a copy with its original. It is lost when the copy moves to another recording,
+# so the move keeps the earlier one for undo. Always read as None: a newer check does not block undo.
+EARLIER_CHECK = "earlier_check"
+
 
 @dataclass(frozen=True)
 class FieldChange:
@@ -80,12 +90,17 @@ class ChangeSet:
         changed = False
 
         for name, value in values.items():
-            before = getattr(row, name)
+            before = read_field(row, name)
 
-            if before != value:
-                write_field(self.db, row, name, value)
-                self._add(row, name, before, value)
-                changed = True
+            if before == value:
+                continue
+
+            if isinstance(row, Rendition) and name == "recording_id":
+                self._add(row, EARLIER_CHECK, check_result(row), None)
+
+            write_field(row, name, value)
+            self._add(row, name, before, value)
+            changed = True
 
         return changed
 
@@ -102,7 +117,7 @@ class ChangeSet:
 
     def deactivate(self, row: Base) -> None:
         if getattr(row, INACTIVE_COLUMNS[type(row)]) is None:
-            write_field(self.db, row, ACTIVE, False)
+            write_field(row, ACTIVE, False)
             self._add(row, ACTIVE, True, False)
 
     def delete(self, row: DismissedSuggestion) -> None:
@@ -110,7 +125,7 @@ class ChangeSet:
         self.db.delete(row)
 
     def _add(self, row: Base, name: str, before: Any, after: Any) -> None:
-        self.fields.append(FieldChange(TYPE_NAMES[type(row)], _row_id(row), name, before, after))
+        self.fields.append(FieldChange(TYPE_NAMES[type(row)], row_id(row), name, before, after))
 
     def as_json(self, target_type: str, target_id: UUID | str | None) -> Json | None:
         merged: dict[str, dict[str, Any]] = {}
@@ -189,81 +204,82 @@ def save_event(
     return event
 
 
-# ---------------------------------------------------------------- undo
-
-
-def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> Mapping[str, Any] | None:
-    """What the changed fields hold now, or None when a row is gone. `lock`: nothing may change them
-    until the transaction ends.
-    """
-    if lock:
-        lock_library(db)
-
-    values: dict[str, Any] = {}
-
-    for name in event.changes or {}:
-        row_type, row_id, field_name = _parse(event, name)
-        row = _find(db, row_type, row_id, lock=lock)
-
-        if field_name == EXISTS:
-            values[name] = row is not None
-        elif row is None:
-            return None
-        else:
-            values[name] = read_field(row, field_name)
-
-            # Undoing the creation of a game that later corrections use would leave those without a game.
-            if isinstance(row, Game) and field_name == ACTIVE and _used_elsewhere(db, row, event):
-                values[name] = "in use"
-
-    return values
-
-
-def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any]) -> None:
-    """Puts the values back. What follows from them is worked out once, just before the commit."""
-    lock_library(db)
-
-    for name, value in values.items():
-        row_type, row_id, field_name = _parse(event, name)
-        row = _find(db, row_type, row_id)
-
-        if field_name == EXISTS:
-            if value and row is None and row_type == "dismissed_suggestion":
-                db.add(DismissedSuggestion(key=row_id))
-            elif not value and row is not None:
-                db.delete(row)
-        elif row is not None:
-            write_field(db, row, field_name, _from_json(row, field_name, value))
-
-    db.flush()
-
-    if not db.info.get("games_refresh_planned"):
-        db.info["games_refresh_planned"] = True
-        orm_events.listen(db, "before_commit", _refresh_before_commit, once=True)
-
-
-def _refresh_before_commit(db: Session) -> None:
-    db.info.pop("games_refresh_planned", None)
-    refresh_library(db)
+# ---------------------------------------------------------------- fields
 
 
 def read_field(row: Base, name: str) -> Any:
     if name == ACTIVE:
         return getattr(row, INACTIVE_COLUMNS[type(row)]) is None
 
+    if name == EARLIER_CHECK:
+        return None
+
+    if isinstance(row, Recording) and name == OWN_DATE:
+        return _own_date(row)
+
+    if isinstance(row, Recording) and name == OWN_PLACE:
+        return _own_place(row)
+
     return getattr(row, name)
 
 
-def write_field(db: Session, row: Base, name: str, value: Any) -> None:
+def write_field(row: Base, name: str, value: Any) -> None:
     if name == ACTIVE:
         setattr(row, INACTIVE_COLUMNS[type(row)], None if value else clock.now())
     elif isinstance(row, Rendition) and name == "recording_id":
         place_rendition(row, value)
+    elif isinstance(row, Rendition) and name == EARLIER_CHECK:
+        restore_check(row, value)
+    elif isinstance(row, Recording) and name == OWN_DATE:
+        _set_own_date(row, value)
+    elif isinstance(row, Recording) and name == OWN_PLACE:
+        _set_own_place(row, value)
     else:
         setattr(row, name, value)
 
         if isinstance(row, Game) and name == "title":
             row.title_key = name_key(value)
+
+
+def own_date(value: datetime | None, precision: DatePrecision | None) -> Json:
+    """Without a value: the owner says that the date is unknown."""
+    return {"local": None if value is None else value.isoformat(), "precision": precision}
+
+
+def own_place(playthrough_id: UUID | None, position: int | None) -> Json:
+    """Without a playthrough: the owner took the recording out, so it must not be suggested for one."""
+    return {
+        "playthrough_id": None if playthrough_id is None else str(playthrough_id),
+        "position": position,
+    }
+
+
+def _own_date(recording: Recording) -> Json | None:
+    if recording.recorded_origin != "owner":
+        return None
+
+    return own_date(recording.recorded_local, recording.recorded_precision)
+
+
+def _set_own_date(recording: Recording, value: Json | None) -> None:
+    local = value["local"] if value else None
+    recording.recorded_local = None if local is None else datetime.fromisoformat(local)
+    recording.recorded_precision = value["precision"] if value else None
+    recording.recorded_origin = "owner" if value else None
+
+
+def _own_place(recording: Recording) -> Json | None:
+    if recording.playthrough_origin != "owner":
+        return None
+
+    return own_place(recording.playthrough_id, recording.position)
+
+
+def _set_own_place(recording: Recording, value: Json | None) -> None:
+    playthrough_id = value["playthrough_id"] if value else None
+    recording.playthrough_id = None if playthrough_id is None else UUID(playthrough_id)
+    recording.position = value["position"] if value else None
+    recording.playthrough_origin = "owner" if value else None
 
 
 def place_rendition(rendition: Rendition, recording_id: UUID) -> None:
@@ -285,52 +301,24 @@ def place_rendition(rendition: Rendition, recording_id: UUID) -> None:
     rendition.evidence = None
 
 
-def _used_elsewhere(db: Session, game: Game, event: ActivityEvent) -> bool:
-    """Whether an active correction refers to the game that is not part of this decision."""
-    parts = db.scalars(select(ActivityEvent).where(ActivityEvent.parent_event_id == event.id))
-    own_rules = {
-        row_id
-        for item in (event, *parts)
-        for row_type, row_id, _ in (_parse(item, name) for name in item.changes or {})
-        if row_type == "game_rule"
+def check_result(rendition: Rendition) -> Json | None:
+    """How a copy compares with its original. None for an original, and before the first check."""
+    if rendition.home_recording_id is None or rendition.evidence is None:
+        return None
+
+    return {
+        "alignment": rendition.alignment,
+        "offset_ms": rendition.offset_ms,
+        "evidence": rendition.evidence,
     }
-    rules = db.scalars(select(GameRule.id).where(GameRule.game_id == game.id, GameRule.revoked_at.is_(None)))
-
-    return any(str(rule_id) not in own_rules for rule_id in rules)
 
 
-def _parse(event: ActivityEvent, name: str) -> tuple[str, str, str]:
-    row, separator, field_name = name.rpartition(".")
-
-    if not separator:
-        return event.target_type, event.target_id or "", name
-
-    row_type, _, row_id = row.partition(":")
-
-    return row_type, row_id, field_name
+def restore_check(rendition: Rendition, result: Json | None) -> None:
+    if result is not None:
+        rendition.alignment = result["alignment"]
+        rendition.offset_ms = result["offset_ms"]
+        rendition.evidence = result["evidence"]
 
 
-def _find(db: Session, row_type: str, row_id: str, *, lock: bool = True) -> Any:
-    model = ROW_TYPES[row_type]
-    key = row_id if model is DismissedSuggestion else UUID(row_id)
-
-    return db.get(model, key, populate_existing=True, with_for_update=lock or None)
-
-
-def _row_id(row: Base) -> str:
+def row_id(row: Base) -> str:
     return row.key if isinstance(row, DismissedSuggestion) else str(getattr(row, "id"))  # noqa: B009
-
-
-def _from_json(row: Base, name: str, value: Any) -> Any:
-    if value is None or name == ACTIVE:
-        return value
-
-    python_type = type(row).__table__.columns[name].type.python_type
-
-    if python_type is UUID:
-        return UUID(value)
-
-    if python_type is datetime:
-        return datetime.fromisoformat(value)
-
-    return value

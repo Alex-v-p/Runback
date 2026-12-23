@@ -1,0 +1,308 @@
+"""Taking decisions back: what undo restores, and when it has to refuse."""
+
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+
+from runback.activity.models import ActivityEvent
+from runback.activity.service import OWNER
+from runback.core.errors import NotFound
+from runback.games.companions import LinkTarget, add_link
+from runback.games.decisions import CorrectionTarget, GameChoice, correct_game, merge_games
+from runback.games.models import CopyCandidate, Playthrough, Recording, Rendition
+from runback.games.pairs import ALIGNMENT_JOB, AcceptedPair, accept_pairs, confirm_alignment, separate
+from runback.games.playthroughs import (
+    PlaythroughPlan,
+    add_to_playthrough,
+    clear_recording_date,
+    organisation_revision,
+    save_organisation,
+    set_recording_date,
+)
+from runback.games.reading import get_playthrough_detail, playthrough_order
+from runback.jobs.models import Job
+from runback.sources.models import Entry
+from tests.games.library import CannotUndo, Library, undo
+from tests.games.test_games_owner import DATE_IN_NAME, OWN_DATE
+
+
+def group(library: Library, title: str, game: str, *entries: Entry) -> tuple[Playthrough, UUID]:
+    """A new playthrough by the owner, and the event."""
+    game_id = library.game(game).id
+    saved = save_organisation(
+        library.db,
+        game_id,
+        revision=organisation_revision(library.db, game_id),
+        playthroughs=[PlaythroughPlan(None, title, tuple(library.recording(entry).id for entry in entries))],
+        removed_ids=(),
+        ungrouped_ids=(),
+        actor=OWNER,
+    )
+    playthrough = library.db.scalars(select(Playthrough).where(Playthrough.title == title)).one()
+
+    return playthrough, saved.event_id
+
+
+def rendition(library: Library, entry: Entry) -> Rendition:
+    return library.db.scalars(select(Rendition).where(Rendition.content_id == entry.content_id)).one()
+
+
+def accept(library: Library, original: Entry, copy: Entry) -> UUID:
+    """Accepts the suggestion for exactly these two files."""
+    candidate_id = library.db.scalars(
+        select(CopyCandidate.id).where(
+            CopyCandidate.content_id == original.content_id,
+            CopyCandidate.other_content_id == copy.content_id,
+        )
+    ).one()
+
+    return accept_pairs(library.db, [AcceptedPair(candidate_id)]).event_id
+
+
+def checks_queued(library: Library) -> set[str | None]:
+    return set(library.db.scalars(select(Job.target_id).where(Job.kind == ALIGNMENT_JOB)))
+
+
+@pytest.fixture
+def chain(library: Library) -> dict[str, Entry]:
+    """Three versions of which the lengths allow only neighbours to be paired: `far`, `middle`, `near`."""
+    files = {
+        "far": library.file("2024/Moon Ink/take 1.mp4", seconds=600),
+        "middle": library.file("2024/Moon Ink/Small/take 1.mp4", seconds=600.8),
+        "near": library.file("2024/Moon Ink/Small/Tiny/take 1.mp4", seconds=601.6),
+    }
+    library.refresh()
+
+    return files
+
+
+# ---------------------------------------------------------------- dates
+
+
+def test_removing_the_owners_date_can_be_undone_also_after_a_scan(library: Library):
+    entry = library.file("2024/Moon Ink/2024-12-30 20-00-00.mp4", seconds=60)
+    library.refresh()
+    recording = library.recording(entry)
+    set_recording_date(library.db, recording.id, OWN_DATE, "day", actor=OWNER)
+    saved = clear_recording_date(library.db, recording.id, actor=OWNER)
+    entry.name, entry.relative_path = "2024-12-29.mp4", "2024/Moon Ink/2024-12-29.mp4"
+    library.refresh()
+
+    undo(library.db, saved.event_id)
+
+    assert (recording.recorded_local, recording.recorded_origin) == (OWN_DATE, "owner")
+
+
+def test_undoing_the_owners_date_brings_the_date_in_the_name_back(library: Library):
+    entry = library.file("2024/Moon Ink/2024-12-30 20-00-00.mp4", seconds=60)
+    library.refresh()
+    recording = library.recording(entry)
+    saved = set_recording_date(library.db, recording.id, OWN_DATE, "day", actor=OWNER)
+
+    undo(library.db, saved.event_id)
+
+    assert (recording.recorded_local, recording.recorded_origin) == (DATE_IN_NAME, "file_name")
+
+
+# ---------------------------------------------------------------- playthroughs
+
+
+def test_a_folder_correction_is_undone_with_the_owners_playthrough(library: Library):
+    """The recording leaves the owner's playthrough and is suggested for the run folder meanwhile."""
+    entry = library.file("2024/Moon Ink/Run A/take 1.mp4", seconds=60)
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", entry)
+    target = CorrectionTarget("folder", (library.folder("2024/Moon Ink/Run A").id,))
+    saved = correct_game(library.db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+    recording = library.recording(entry)
+    assert saved.left_playthroughs == [recording.id]
+    assert recording.playthrough_id not in (None, mine.id)
+
+    undo(library.db, saved.event_id)
+
+    assert library.title(entry) == "Moon Ink"
+    assert playthrough_order(library.db, mine.id) == [recording.id]
+
+
+def test_a_new_game_with_a_newer_playthrough_or_link_stays(library: Library):
+    entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    guide = library.file("guide.pdf")
+    library.refresh()
+    target = CorrectionTarget("recording", (library.recording(entry).id,))
+    saved = correct_game(library.db, target, GameChoice(new_title="Paper Summit"), actor=OWNER)
+    _, grouped = group(library, "Mine", "Paper Summit", entry)
+
+    with pytest.raises(CannotUndo):
+        undo(library.db, saved.event_id)
+
+    undo(library.db, grouped)
+    link = add_link(library.db, guide.id, LinkTarget("game", library.game("Paper Summit").id))
+
+    with pytest.raises(CannotUndo):
+        undo(library.db, saved.event_id)
+
+    undo(library.db, link.event_id)
+    undo(library.db, saved.event_id)
+    assert library.title(entry) == "Moon Ink"
+
+
+def test_a_new_playthrough_with_recordings_added_later_stays(library: Library):
+    first = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    second = library.file("2024/Moon Ink/take 2.mp4", seconds=60)
+    library.refresh()
+    mine, grouped = group(library, "Mine", "Moon Ink", first)
+    add_to_playthrough(library.db, mine.id, [library.recording(second).id], move=False, actor=OWNER)
+
+    with pytest.raises(CannotUndo):
+        undo(library.db, grouped)
+
+
+def test_undoing_a_merge_takes_the_other_game_out_of_a_shared_playthrough_openly(library: Library):
+    db = library.db
+    first = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    second = library.file("2024/Paper Summit/take 2.mp4", seconds=60)
+    library.refresh()
+    merged = merge_games(db, library.game("Paper Summit").id, library.game("Moon Ink").id, actor=OWNER)
+    both, _ = group(library, "Both", "Moon Ink", first, second)
+
+    undo(db, merged.event_id)
+
+    other = library.recording(second)
+    assert library.title(second) == "Paper Summit"
+    assert other.playthrough_id is None
+    assert [step.recording.id for step in get_playthrough_detail(db, both.id).recordings] == [
+        library.recording(first).id
+    ]
+    event = db.scalars(
+        select(ActivityEvent).where(ActivityEvent.action == "playthrough.recordings_left")
+    ).one()
+    assert set(event.changes or {}) == {f"recording:{other.id}.own_place"}
+
+
+def test_a_playthrough_of_a_removed_game_is_not_found(library: Library):
+    entry = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", entry)
+    library.game("Moon Ink").removed_at = mine.created_at
+    library.db.flush()
+
+    with pytest.raises(NotFound):
+        get_playthrough_detail(library.db, mine.id)
+
+
+# ---------------------------------------------------------------- copies
+
+
+def test_undoing_a_separation_brings_the_confirmed_shift_back(library: Library, chain: dict[str, Entry]):
+    copy = chain["middle"]
+    assert copy.content_id is not None
+    accept(library, chain["far"], copy)
+    confirm_alignment(library.db, copy.content_id, 250)
+    saved = separate(library.db, copy.content_id)
+
+    undo(library.db, saved.event_id)
+
+    found = rendition(library, copy)
+    assert found.recording_id == library.recording(chain["far"]).id
+    assert (found.alignment, found.offset_ms) == ("verified", 250)
+    assert (found.evidence or {})["checked_by"] == "owner"
+
+
+def test_undoing_a_separation_checks_a_copy_that_had_no_result(library: Library, chain: dict[str, Entry]):
+    copy = chain["middle"]
+    assert copy.content_id is not None
+    accept(library, chain["far"], copy)
+    saved = separate(library.db, copy.content_id)
+
+    for job in library.db.scalars(select(Job).where(Job.kind == ALIGNMENT_JOB)):
+        library.db.delete(job)
+
+    undo(library.db, saved.event_id)
+
+    assert checks_queued(library) == {str(copy.content_id)}
+
+
+def test_a_copy_that_moves_along_is_checked_again_and_undo_keeps_its_shift(
+    library: Library, chain: dict[str, Entry]
+):
+    middle, near = chain["middle"], chain["near"]
+    assert near.content_id is not None
+    accept(library, middle, near)
+    confirm_alignment(library.db, near.content_id, 40)
+    event_id = accept(library, chain["far"], middle)
+
+    assert len({library.recording(entry).id for entry in chain.values()}) == 1
+    assert rendition(library, near).alignment == "unverified"
+    assert checks_queued(library) == {str(middle.content_id), str(near.content_id)}
+
+    undo(library.db, event_id)
+
+    assert library.recording(near).id == library.recording(middle).id != library.recording(chain["far"]).id
+    assert (rendition(library, near).alignment, rendition(library, near).offset_ms) == ("verified", 40)
+
+
+def test_separating_the_middle_version_takes_its_own_copy_along(library: Library, chain: dict[str, Entry]):
+    far, middle, near = chain["far"], chain["middle"], chain["near"]
+    assert middle.content_id is not None and near.content_id is not None
+    accept(library, middle, near)
+    confirm_alignment(library.db, near.content_id, 40)
+    accept(library, far, middle)
+
+    separated = separate(library.db, middle.content_id)
+
+    assert library.recording(near).id == library.recording(middle).id != library.recording(far).id
+    assert (rendition(library, near).alignment, rendition(library, near).offset_ms) == ("verified", 40)
+    assert library.pairs("accepted") == {(middle.relative_path, near.relative_path)}
+    assert library.pairs("rejected") == {(far.relative_path, middle.relative_path)}
+
+    undo(library.db, separated.event_id)
+    assert len({library.recording(entry).id for entry in chain.values()}) == 1
+
+
+def test_a_copy_of_a_copy_goes_along_whatever_was_accepted_first(library: Library, chain: dict[str, Entry]):
+    far, middle, near = chain["far"], chain["middle"], chain["near"]
+    assert middle.content_id is not None
+    own_recording = library.recording(near)
+    accept(library, far, middle)
+    accept(library, middle, near)
+
+    separate(library.db, middle.content_id)
+
+    assert library.recording(near).id == library.recording(middle).id != library.recording(far).id
+    assert own_recording.merged_into_id == library.recording(middle).id
+
+
+def test_separating_takes_back_what_the_original_got(library: Library, chain: dict[str, Entry]):
+    db = library.db
+    far, middle, near = chain["far"], chain["middle"], chain["near"]
+    assert near.content_id is not None
+    theirs = library.recording(near)
+    theirs.title = "Boss fight"
+    set_recording_date(db, theirs.id, OWN_DATE, "day", actor=OWNER)
+    mine, _ = group(library, "Mine", "Moon Ink", near)
+    accept(library, middle, near)
+    accept(library, far, middle)
+    shown = library.recording(far)
+    assert (shown.title, shown.recorded_local, shown.playthrough_id) == ("Boss fight", OWN_DATE, mine.id)
+
+    separate(db, near.content_id)
+
+    for recording in (shown, db.get_one(Recording, rendition(library, middle).home_recording_id)):
+        assert (recording.title, recording.playthrough_id) == (None, None)
+        assert recording.recorded_origin != "owner"
+
+    assert (theirs.title, theirs.recorded_local) == ("Boss fight", OWN_DATE)
+    assert playthrough_order(db, mine.id) == [theirs.id]
+
+
+def test_separating_keeps_a_title_the_owner_changed_since(library: Library, chain: dict[str, Entry]):
+    far, middle = chain["far"], chain["middle"]
+    assert middle.content_id is not None
+    library.recording(middle).title = "Boss fight"
+    accept(library, far, middle)
+    library.recording(far).title = "Last evening"
+
+    separate(library.db, middle.content_id)
+
+    assert library.recording(far).title == "Last evening"

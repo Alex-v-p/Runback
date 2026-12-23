@@ -5,14 +5,14 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from runback.activity.service import Actor
 from runback.core import clock
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.names import name_key
-from runback.games.changes import ChangeSet, Part, save_event
+from runback.games.changes import OWN_PLACE, ChangeSet, Part, save_event
 from runback.games.models import (
     CompanionLink,
     DismissedSuggestion,
@@ -104,7 +104,7 @@ def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, a
         summary = f"“{label}” is now {f'“{title}”' if title else 'without a game'}."
         parts.append(Part(target_type, target_id, label, summary, changes))
 
-    result, left = _refresh_and_regroup(db, shared)
+    result, left = refresh_and_regroup(db, shared)
     rule_ids = [UUID(change.row_id) for part in parts for change in part.changes.fields if _is_rule(change)]
 
     event = save_event(
@@ -144,7 +144,7 @@ def preview_correction(db: Session, target: CorrectionTarget, choice: GameChoice
         game = _chosen_game(db, choice, shared)
         rules = [rule for rule, *_ in _new_rules(db, target, game)]
         db.add_all(rules)
-        result, left = _refresh_and_regroup(db, shared)
+        result, left = refresh_and_regroup(db, shared)
         rule_ids = {rule.id for rule in rules}
         assigned = dict(
             db.execute(
@@ -188,7 +188,7 @@ def remove_correction(db: Session, rule_id: UUID, *, actor: Actor) -> Saved:
 
     changes = ChangeSet(db)
     changes.deactivate(rule)
-    result, left = _refresh_and_regroup(db, changes)
+    result, left = refresh_and_regroup(db, changes)
     label = rule_label(db, rule)
     event = save_event(
         db,
@@ -301,7 +301,7 @@ def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor)
         changes.set(recording, reviewed_at=now)
         parts.append(Part("recording", recording.id, label, summary, changes))
 
-    result, left = _refresh_and_regroup(db, shared)
+    result, left = refresh_and_regroup(db, shared)
     event = save_event(
         db,
         actor=actor,
@@ -425,7 +425,7 @@ def decide_alias(db: Session, alias_id: UUID, *, accept: bool, actor: Actor) -> 
 def _save_alias_change(
     db: Session, game: Game, changes: ChangeSet, action: str, summary: str, actor: Actor
 ) -> Saved:
-    result, left = _refresh_and_regroup(db, changes)
+    result, left = refresh_and_regroup(db, changes)
 
     # A refused spelling gets a game of its own. Undo has to take that one away again.
     for new_game in result.new_games:
@@ -563,8 +563,15 @@ def _covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
         covered: set[UUID] = set()
 
         for folder in db.scalars(select(Entry).where(Entry.id.in_(target.ids))):
-            below = Entry.relative_path.startswith(f"{folder.relative_path}/", autoescape=True)
-            covered |= set(db.scalars(present.where(Entry.source_id == folder.source_id, below)))
+            inside = present.where(Entry.source_id == folder.source_id)
+
+            # The folder of a whole source has an empty path.
+            if folder.relative_path:
+                inside = inside.where(
+                    Entry.relative_path.startswith(f"{folder.relative_path}/", autoescape=True)
+                )
+
+            covered |= set(db.scalars(inside))
 
         return covered
 
@@ -635,28 +642,36 @@ def _merge(db: Session, game: Game, target: Game, changes: ChangeSet) -> None:
         changes.set(link, game_id=target.id)
 
 
-def _refresh_and_regroup(db: Session, changes: ChangeSet) -> tuple[RefreshResult, list[UUID]]:
+def refresh_and_regroup(db: Session, changes: ChangeSet) -> tuple[RefreshResult, list[UUID]]:
     """A recording that got another game leaves the playthrough the owner had put it in."""
     result = refresh_library(db)
-    left: list[UUID] = []
-
-    for recording_id, (_, game_id) in result.recordings.items():
-        recording = _get(db, Recording, recording_id)
-
-        if game_id is None or recording.playthrough_id is None:
-            continue
-
-        playthrough = _get(db, Playthrough, recording.playthrough_id)
-
-        if playthrough.game_id != game_id:
-            changes.set(recording, playthrough_id=None, playthrough_origin=None)
-            left.append(recording_id)
+    left = leave_wrong_playthroughs(db, changes)
 
     if left:
         # They may belong to a run folder of their new game.
         refresh_library(db)
 
     return result, left
+
+
+def leave_wrong_playthroughs(db: Session, changes: ChangeSet) -> list[UUID]:
+    """Takes recordings out of a playthrough of another game, or one that was taken apart."""
+    misplaced = db.scalars(
+        select(Recording)
+        .join(Playthrough, Playthrough.id == Recording.playthrough_id)
+        .where(
+            Recording.playthrough_origin == "owner",
+            Recording.merged_into_id.is_(None),
+            # A recording without a game stays: the owner is still deciding.
+            or_(Playthrough.removed_at.is_not(None), Playthrough.game_id != Recording.game_id),
+        )
+        .order_by(Recording.id)
+    ).all()
+
+    for recording in misplaced:
+        changes.set(recording, **{OWN_PLACE: None})
+
+    return [recording.id for recording in misplaced]
 
 
 def _count_files(db: Session, result: RefreshResult) -> int:
