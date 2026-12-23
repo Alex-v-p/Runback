@@ -98,3 +98,26 @@ def test_a_picture_that_needs_too_much_memory_is_not_called_damaged(tmp_path, mo
 def test_a_reader_that_was_killed_did_not_judge_the_file(tmp_path):
     with pytest.raises(tools.ToolStopped):
         tools.run_limited(["sh", "-c", "kill -9 $$"], workdir=tmp_path, timeout_seconds=5)
+
+
+@pytest.mark.parametrize("lossless", [False, True])
+def test_a_large_webp_within_its_limit_opens_under_the_memory_limit(tmp_path, lossless):
+    picture = Image.new("RGB", (5600, 5700), "navy")
+    picture.save(tmp_path / "large.webp", lossless=lossless)
+
+    facts, _clean_copy = read_picture(tmp_path / "large.webp", max_side=480, workdir=tmp_path)
+
+    assert (facts.width, facts.height) == (5600, 5700)
+
+
+@pytest.mark.parametrize(
+    ("mode", "options"), [("RGB", {}), ("RGB", {"lossless": True}), ("RGBA", {})], ids=["VP8", "VP8L", "VP8X"]
+)
+def test_a_webp_that_would_not_fit_in_memory_is_too_large_and_not_damaged(tmp_path, mode, options):
+    color = (0, 0, 128, 100) if mode == "RGBA" else "navy"
+    Image.new(mode, (8900, 8900), color).save(tmp_path / "huge.webp", **options)
+
+    with pytest.raises(BrokenImage) as refused:
+        read_picture(tmp_path / "huge.webp", max_side=480, workdir=tmp_path)
+
+    assert refused.value.code == "too_large"

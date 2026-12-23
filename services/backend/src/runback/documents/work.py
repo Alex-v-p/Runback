@@ -18,6 +18,12 @@ CATCH_UP_KIND = "documents.catch_up"
 RECOGNISE_PRIORITY = 500
 
 
+# What a file or page shows when the owner cancelled its job. Nothing queues it again by itself.
+CANCELLED_CODE = "cancelled"
+READING_CANCELLED = "Reading this file was cancelled."
+RECOGNITION_CANCELLED = "Text recognition was cancelled."
+
+
 class ReadPayload(BaseModel):
     content_id: UUID
     kind: ReadableKind

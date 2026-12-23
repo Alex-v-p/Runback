@@ -5,7 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import Computed, DateTime, ForeignKey, Index, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from runback.core import clock
@@ -51,6 +51,8 @@ class DocumentInfo(Base):
     # Long documents are read up to a limit: the last page that may go to text recognition. A later
     # page without embedded text was left out.
     recognition_read_to: Mapped[int | None]
+    # Kinds of warnings Poppler also prints for a complete copy of this file.
+    reader_warnings: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
     extracted_at: Mapped[datetime] = mapped_column(default=clock.now)
