@@ -208,6 +208,114 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/check-up': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Check Up
+     * @description Open questions about games, copies and dates.
+     */
+    get: operations['list_check_up'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/check-up/bring-back': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Bring Check Up Back */
+    post: operations['bring_check_up_back'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/check-up/dismiss': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Dismiss Check Up */
+    post: operations['dismiss_check_up'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/copy-suggestions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Copy Suggestions */
+    get: operations['list_copy_suggestions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/copy-suggestions/accept': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Accept Copy Suggestions
+     * @description Shows the files as versions of one recording, and checks their pictures in the background.
+     */
+    post: operations['accept_copy_suggestions'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/copy-suggestions/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reject Copy Suggestions */
+    post: operations['reject_copy_suggestions'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/documents/files/{entry_id}': {
     parameters: {
       query?: never;
@@ -305,6 +413,323 @@ export interface paths {
     };
     /** Get Thumbnail */
     get: operations['get_thumbnail'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/file-links/{link_id}/decision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decide File Link
+     * @description Accepts a suggested link, or refuses it. Refusing also removes an accepted one.
+     */
+    post: operations['decide_file_link'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/files/{entry_id}/link-candidates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List File Link Candidates */
+    get: operations['list_file_link_candidates'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/files/{entry_id}/links': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List File Links */
+    get: operations['list_file_links'];
+    put?: never;
+    /** Add File Link */
+    post: operations['add_file_link'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/game-aliases/{alias_id}/decision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decide Game Alias
+     * @description Refusing splits: folders with this spelling become a game of their own.
+     */
+    post: operations['decide_game_alias'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/game-corrections': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Game Corrections */
+    get: operations['list_game_corrections'];
+    put?: never;
+    /** Add Game Correction */
+    post: operations['add_game_correction'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/game-corrections/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview Game Correction
+     * @description How many files a correction would change. Saves nothing.
+     */
+    post: operations['preview_game_correction'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/game-corrections/{correction_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove Game Correction */
+    delete: operations['remove_game_correction'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/game-corrections/{correction_id}/carry-over': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Carry Game Correction Over
+     * @description Repeats a correction for the present version of a file that changed.
+     */
+    post: operations['carry_game_correction_over'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Games
+     * @description Every game with its files over all years and sources. Not paged: a library has tens of games.
+     */
+    get: operations['list_games'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Game */
+    get: operations['get_game'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Rename Game */
+    patch: operations['rename_game'];
+    trace?: never;
+  };
+  '/api/games/{game_id}/aliases': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Add Game Alias */
+    post: operations['add_game_alias'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Game Files */
+    get: operations['list_game_files'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/merge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Merge Game
+     * @description Makes this game part of another one.
+     */
+    post: operations['merge_game'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/organisation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Game Organisation */
+    get: operations['get_game_organisation'];
+    /**
+     * Save Game Organisation
+     * @description Saves all changes of the page together, as one entry in the history.
+     */
+    put: operations['save_game_organisation'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/playthroughs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Game Playthroughs */
+    get: operations['list_game_playthroughs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/possible-recordings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Possible Game Recordings
+     * @description Recordings without a game that may belong here. Answer with a correction or a refusal.
+     */
+    get: operations['list_possible_game_recordings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/games/{game_id}/recordings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Game Recordings */
+    get: operations['list_game_recordings'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1010,6 +1435,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/playthroughs/{playthrough_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Playthrough */
+    get: operations['get_playthrough'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/playthroughs/{playthrough_id}/recordings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Add Playthrough Recordings */
+    post: operations['add_playthrough_recordings'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/preferences': {
     parameters: {
       query?: never;
@@ -1028,10 +1487,217 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/recordings/new': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List New Recordings
+     * @description What the owner has not confirmed or dismissed yet.
+     */
+    get: operations['list_new_recordings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/review': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Review Recordings
+     * @description Confirms or corrects new recordings, all of them or none.
+     */
+    post: operations['review_recordings'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/without-game': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Recordings Without Game */
+    get: operations['list_recordings_without_game'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/{recording_id}/date': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set Recording Date */
+    put: operations['set_recording_date'];
+    post?: never;
+    /**
+     * Clear Recording Date
+     * @description Goes back to the date that the names give.
+     */
+    delete: operations['clear_recording_date'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/{recording_id}/meaning': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Recording Meaning
+     * @description Its game, date, versions, links and corrections, each with the reason.
+     */
+    get: operations['get_recording_meaning'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/{recording_id}/refuse-game': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refuse Recording Game
+     * @description Says that a possible game is not the right one. It is not suggested for this recording again.
+     */
+    post: operations['refuse_recording_game'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/recordings/{recording_id}/title': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Rename Recording */
+    put: operations['rename_recording'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/versions/{content_id}/alignment': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Confirm Version Alignment
+     * @description The owner confirms by hand that this version runs together with the original.
+     */
+    put: operations['confirm_version_alignment'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/versions/{content_id}/alignment-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check Version Alignment */
+    post: operations['check_version_alignment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/versions/{content_id}/separate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Separate Version */
+    post: operations['separate_version'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AcceptPairsIn */
+    AcceptPairsIn: {
+      /** Pairs */
+      pairs: components['schemas']['AcceptedPairIn'][];
+    };
+    /** AcceptedPairIn */
+    AcceptedPairIn: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Playthrough Id
+       * @description The one to keep, when the files differ.
+       */
+      playthrough_id?: string | null;
+    };
     /** ActivityEventDetail */
     ActivityEventDetail: {
       /** Action */
@@ -1205,6 +1871,54 @@ export interface components {
       /** Target Type */
       target_type: string;
     };
+    /** AddRecordingsIn */
+    AddRecordingsIn: {
+      /**
+       * Move
+       * @description Also take them out of another playthrough.
+       * @default false
+       */
+      move: boolean;
+      /** Recording Ids */
+      recording_ids: string[];
+    };
+    /** AliasIn */
+    AliasIn: {
+      /** Alias */
+      alias: string;
+    };
+    /** AliasOut */
+    AliasOut: {
+      /** Alias */
+      alias: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Kind
+       * @description `same_name`: grouped already, refusing splits it. Others wait for the owner.
+       */
+      kind: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Reason */
+      reason: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'suggested' | 'accepted' | 'rejected';
+    };
+    /** AlignmentIn */
+    AlignmentIn: {
+      /** Offset Ms */
+      offset_ms: number;
+    };
     /** AppInfo */
     AppInfo: {
       /**
@@ -1338,6 +2052,14 @@ export interface components {
       /** Position */
       position: boolean;
     };
+    /** CarryOverIn */
+    CarryOverIn: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+    };
     /** CarryOverInput */
     CarryOverInput: {
       /**
@@ -1352,6 +2074,95 @@ export interface components {
       pages?: {
         [key: string]: number;
       };
+    };
+    /**
+     * CheckUpItem
+     * @description One open question. The filled fields depend on `kind`.
+     */
+    CheckUpItem: {
+      alias?: components['schemas']['AliasOut'] | null;
+      /**
+       * Copies
+       * @description More than one: choose an original.
+       * @default []
+       */
+      copies: components['schemas']['CopySuggestionOut'][];
+      correction?: components['schemas']['CorrectionOut'] | null;
+      /** Dismissed */
+      dismissed: boolean;
+      /** Entry Id */
+      entry_id?: string | null;
+      game?: components['schemas']['GameRef'] | null;
+      /**
+       * Key
+       * @description Stable, and used to dismiss the question.
+       */
+      key: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | 'game_conflict'
+        | 'copies_disagree'
+        | 'possible_copy'
+        | 'possible_excerpt'
+        | 'unknown_game'
+        | 'possible_alias'
+        | 'uncertain_date'
+        | 'correction_on_earlier_version'
+        | 'correction_without_folder';
+      /** Reason */
+      reason: string;
+      recording?: components['schemas']['RecordingItem'] | null;
+      /** Title */
+      title: string;
+    };
+    /** CheckUpPage */
+    CheckUpPage: {
+      /** Counts */
+      counts: {
+        [key: string]: number;
+      };
+      /** Dismissed */
+      dismissed: number;
+      /** Items */
+      items: components['schemas']['CheckUpItem'][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
+    /** CompanionOut */
+    CompanionOut: {
+      file: components['schemas']['FileRef'];
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Reason */
+      reason: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'suggested' | 'accepted' | 'rejected';
+      /**
+       * Target Id
+       * Format: uuid
+       */
+      target_id: string;
+      /** Target Title */
+      target_title: string;
+      /**
+       * Target Type
+       * @enum {string}
+       */
+      target_type: 'game' | 'playthrough' | 'recording';
     };
     /** ContinueItem */
     ContinueItem: {
@@ -1372,6 +2183,173 @@ export interface components {
        * Format: date-time
        */
       watched_at: string;
+    };
+    /** CopySuggestionOut */
+    CopySuggestionOut: {
+      /** Confidence */
+      confidence: number | null;
+      /**
+       * Copy Content Id
+       * Format: uuid
+       */
+      copy_content_id: string;
+      /** Copy Files */
+      copy_files: components['schemas']['FileRef'][];
+      copy_playthrough: components['schemas']['PlaythroughRef'] | null;
+      /**
+       * Copy Recording Id
+       * Format: uuid
+       */
+      copy_recording_id: string;
+      /** Difference Ms */
+      difference_ms: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Original Content Id
+       * Format: uuid
+       */
+      original_content_id: string;
+      /** Original Files */
+      original_files: components['schemas']['FileRef'][];
+      original_playthrough: components['schemas']['PlaythroughRef'] | null;
+      /**
+       * Original Recording Id
+       * Format: uuid
+       */
+      original_recording_id: string;
+      /** Reason */
+      reason: string;
+      /**
+       * Relation
+       * @enum {string}
+       */
+      relation: 'same_timeline' | 'excerpt' | 'part';
+      /** Several Originals */
+      several_originals: boolean;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'suggested' | 'accepted' | 'rejected';
+    };
+    /** CorrectionIn */
+    CorrectionIn: {
+      game: components['schemas']['GameChoiceIn'];
+      /**
+       * Ids
+       * @description Files for `entry`, folders for `folder`, recordings for `recording`.
+       * @default []
+       */
+      ids: string[];
+      /**
+       * Pattern
+       * @description `*` and `?` match any text or character of the whole name; without them, a part of it.
+       */
+      pattern?: string | null;
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: 'folder' | 'pattern' | 'recording' | 'entry';
+      /**
+       * Source Id
+       * @description Limits a pattern to one source.
+       */
+      source_id?: string | null;
+    };
+    /** CorrectionOut */
+    CorrectionOut: {
+      /**
+       * Applies
+       * @description False when its folder or file is no longer found or has other bytes.
+       */
+      applies: boolean;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Entry Id */
+      entry_id: string | null;
+      /**
+       * Files
+       * @description Files that have their game because of this correction.
+       */
+      files: number;
+      game: components['schemas']['GameRef'] | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Label */
+      label: string;
+      /** Path */
+      path: string | null;
+      /** Pattern */
+      pattern: string | null;
+      /** Recording Id */
+      recording_id: string | null;
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: 'folder' | 'pattern' | 'recording' | 'entry';
+      source: components['schemas']['SourceRef'] | null;
+    };
+    /** CorrectionPreviewOut */
+    CorrectionPreviewOut: {
+      /** Changed Files */
+      changed_files: number;
+      /** Conflicting Recordings */
+      conflicting_recordings: number;
+      /** Covered Files */
+      covered_files: number;
+      /** Current Games */
+      current_games: components['schemas']['GameCount'][];
+      /**
+       * Kept Files
+       * @description Files that keep their game because a closer correction wins.
+       */
+      kept_files: number;
+      /** Left Playthroughs */
+      left_playthroughs: number;
+      /** Sample */
+      sample: components['schemas']['FileRef'][];
+    };
+    /** DateClueOut */
+    DateClueOut: {
+      /**
+       * Precision
+       * @enum {string}
+       */
+      precision: 'year' | 'month' | 'day' | 'minute' | 'second';
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: 'file_name' | 'year_folder' | 'container';
+      /** Text */
+      text: string;
+      /**
+       * Value
+       * Format: date-time
+       */
+      value: string;
+    };
+    /** DecisionIn */
+    DecisionIn: {
+      /** Accept */
+      accept: boolean;
+    };
+    /** DismissIn */
+    DismissIn: {
+      /** Keys */
+      keys: string[];
     };
     /** EarlierVersion */
     EarlierVersion: {
@@ -1457,6 +2435,50 @@ export interface components {
       state: 'ok' | 'waiting' | 'unreadable' | 'locked' | 'damaged' | 'unparsed' | 'unsupported';
     };
     /**
+     * FileRef
+     * @description One location of a file.
+     */
+    FileRef: {
+      /**
+       * Availability
+       * @enum {string}
+       */
+      availability:
+        | 'available'
+        | 'offline'
+        | 'no_access'
+        | 'excluded'
+        | 'unreadable'
+        | 'not_checked'
+        | 'growing'
+        | 'missing';
+      /** Content Id */
+      content_id: string | null;
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /** Hidden */
+      hidden: boolean;
+      /** Media Kind */
+      media_kind: ('video' | 'image' | 'pdf' | 'other') | null;
+      /**
+       * Modified At
+       * @description A fact about the file, never a recording date.
+       */
+      modified_at: string | null;
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Size Bytes */
+      size_bytes: number | null;
+      source: components['schemas']['SourceRef'];
+      /** Year */
+      year: number | null;
+    };
+    /**
      * FolderFacts
      * @description Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.
      */
@@ -1515,6 +2537,78 @@ export interface components {
        */
       videos: number;
     };
+    /** FolderRef */
+    FolderRef: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Path */
+      path: string;
+      /** Reason */
+      reason: string;
+      source: components['schemas']['SourceRef'];
+      /** Year */
+      year: number | null;
+    };
+    /** GameCandidateOut */
+    GameCandidateOut: {
+      /** Confidence */
+      confidence: number;
+      /**
+       * Game Id
+       * @description Null when there is no game with this title yet.
+       */
+      game_id: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | 'year_folder'
+        | 'copies_folder'
+        | 'known_title'
+        | 'main_picture'
+        | 'other_version'
+        | 'loose_folder'
+        | 'file_name'
+        | 'initials'
+        | 'numeral'
+        | 'folders_disagree'
+        | 'possible_copy'
+        | 'none';
+      /** Reason */
+      reason: string;
+      /** Title */
+      title: string;
+    };
+    /**
+     * GameChoiceIn
+     * @description One of the three.
+     */
+    GameChoiceIn: {
+      /** Game Id */
+      game_id?: string | null;
+      /** New Title */
+      new_title?: string | null;
+      /**
+       * Not A Game
+       * @default false
+       */
+      not_a_game: boolean;
+    };
+    /** GameCount */
+    GameCount: {
+      /** Files */
+      files: number;
+      game: components['schemas']['GameRef'] | null;
+    };
     /**
      * GameCounts
      * @description Only files that lists show: hidden and missing files are left out.
@@ -1563,6 +2657,155 @@ export interface components {
        */
       videos: number;
     };
+    /** GameDetail */
+    GameDetail: {
+      /** Aliases */
+      aliases: components['schemas']['AliasOut'][];
+      /**
+       * Away Files
+       * @description Files that cannot be opened now, such as on an offline source.
+       */
+      away_files: number;
+      /** By Year */
+      by_year: components['schemas']['GameYear'][];
+      /**
+       * Conflicts
+       * @description Recordings that are under this game and another one.
+       */
+      conflicts: number;
+      /** Cover Content Id */
+      cover_content_id: string | null;
+      /** Folders */
+      folders: number;
+      /** Game Folders */
+      game_folders: components['schemas']['FolderRef'][];
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Images */
+      images: number;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Other Files */
+      other_files: number;
+      /** Pdfs */
+      pdfs: number;
+      /**
+       * Possible Recordings
+       * @description Recordings that may belong here; the owner decides.
+       */
+      possible_recordings: number;
+      recorded_time: components['schemas']['RecordedTimeOut'];
+      /** Recordings */
+      recordings: number;
+      /** Sources */
+      sources: components['schemas']['SourceRef'][];
+      /** Suggested Aliases */
+      suggested_aliases: number;
+      /** Title */
+      title: string;
+      /** Years */
+      years: number[];
+    };
+    /** GameItem */
+    GameItem: {
+      /**
+       * Away Files
+       * @description Files that cannot be opened now, such as on an offline source.
+       */
+      away_files: number;
+      /**
+       * Conflicts
+       * @description Recordings that are under this game and another one.
+       */
+      conflicts: number;
+      /** Cover Content Id */
+      cover_content_id: string | null;
+      /** Folders */
+      folders: number;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Images */
+      images: number;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Other Files */
+      other_files: number;
+      /** Pdfs */
+      pdfs: number;
+      /**
+       * Possible Recordings
+       * @description Recordings that may belong here; the owner decides.
+       */
+      possible_recordings: number;
+      recorded_time: components['schemas']['RecordedTimeOut'];
+      /** Recordings */
+      recordings: number;
+      /** Sources */
+      sources: components['schemas']['SourceRef'][];
+      /** Suggested Aliases */
+      suggested_aliases: number;
+      /** Title */
+      title: string;
+      /** Years */
+      years: number[];
+    };
+    /**
+     * GameLine
+     * @description The game of a recording and why. `conflict`: its files are under different games.
+     */
+    GameLine: {
+      /** Candidates */
+      candidates: components['schemas']['GameCandidateOut'][];
+      game: components['schemas']['GameRef'] | null;
+      /** Options */
+      options: components['schemas']['GameOptionOut'][];
+      /**
+       * Origin
+       * @description `owner` without a game: the owner said it has none.
+       */
+      origin: ('suggested' | 'owner') | null;
+      /** Reason */
+      reason: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'known' | 'conflict' | 'none';
+    };
+    /** GameList */
+    GameList: {
+      /** Items */
+      items: components['schemas']['GameItem'][];
+      without_game: components['schemas']['NoGameSummary'];
+    };
+    /** GameOptionOut */
+    GameOptionOut: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      game: components['schemas']['GameRef'] | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Reason */
+      reason: string;
+    };
     /** GamePage */
     GamePage: {
       /** Items */
@@ -1577,60 +2820,47 @@ export interface components {
        */
       unmatched_files: number;
     };
-    /** GameYear */
-    GameYear: {
+    /** GameRef */
+    GameRef: {
       /**
-       * Files
-       * @default 0
-       */
-      files: number;
-      /**
-       * Folders
-       * @default 0
-       */
-      folders: number;
-      /**
-       * Images
-       * @default 0
-       */
-      images: number;
-      /**
-       * Other Files
-       * @default 0
-       */
-      other_files: number;
-      /**
-       * Pdfs
-       * @default 0
-       */
-      pdfs: number;
-      /**
-       * Source Id
+       * Id
        * Format: uuid
        */
-      source_id: string;
-      /**
-       * Suggested Files
-       * @description The game is a suggestion the owner has not confirmed.
-       * @default 0
-       */
-      suggested_files: number;
-      /**
-       * Unavailable Files
-       * @description Known, but their source or folder cannot be read now.
-       * @default 0
-       */
-      unavailable_files: number;
-      /**
-       * Videos
-       * @default 0
-       */
-      videos: number;
-      /**
-       * Year
-       * @description Null for files without a certain date.
-       */
+      id: string;
+      /** Title */
+      title: string;
+    };
+    /**
+     * GameYear
+     * @description One year in one source. An offline or half-scanned year is not an empty year.
+     */
+    GameYear: {
+      /** Files */
+      files: number;
+      /** Folders */
+      folders: number;
+      /** Health */
+      health: string;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      /** Recordings */
+      recordings: number;
+      source: components['schemas']['SourceRef'];
+      /** Year */
       year: number | null;
+    };
+    /**
+     * Gap
+     * @description Time between two recordings. Never part of the recorded time.
+     */
+    Gap: {
+      /** Days */
+      days: number;
+      /**
+       * Ms
+       * @description Null when a time of day is not known.
+       */
+      ms: number | null;
     };
     /** Health */
     Health: {
@@ -1647,6 +2877,11 @@ export interface components {
       end: number;
       /** Start */
       start: number;
+    };
+    /** IdsIn */
+    IdsIn: {
+      /** Ids */
+      ids: string[];
     };
     /** ImageDetails */
     ImageDetails: {
@@ -1820,6 +3055,14 @@ export interface components {
        * @description Lower runs first.
        */
       priority: number;
+    };
+    /** JobStarted */
+    JobStarted: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
     };
     /** JobSummary */
     JobSummary: {
@@ -2078,8 +3321,63 @@ export interface components {
        * By Year
        * @description One row per year and source, oldest first, unknown last.
        */
-      by_year: components['schemas']['GameYear'][];
+      by_year: components['schemas']['LibraryGameYear'][];
       game: components['schemas']['LibraryGame'];
+    };
+    /** LibraryGameYear */
+    LibraryGameYear: {
+      /**
+       * Files
+       * @default 0
+       */
+      files: number;
+      /**
+       * Folders
+       * @default 0
+       */
+      folders: number;
+      /**
+       * Images
+       * @default 0
+       */
+      images: number;
+      /**
+       * Other Files
+       * @default 0
+       */
+      other_files: number;
+      /**
+       * Pdfs
+       * @default 0
+       */
+      pdfs: number;
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+      /**
+       * Suggested Files
+       * @description The game is a suggestion the owner has not confirmed.
+       * @default 0
+       */
+      suggested_files: number;
+      /**
+       * Unavailable Files
+       * @description Known, but their source or folder cannot be read now.
+       * @default 0
+       */
+      unavailable_files: number;
+      /**
+       * Videos
+       * @default 0
+       */
+      videos: number;
+      /**
+       * Year
+       * @description Null for files without a certain date.
+       */
+      year: number | null;
     };
     /** LibraryItem */
     LibraryItem: {
@@ -2326,6 +3624,48 @@ export interface components {
       top_level: components['schemas']['FolderFacts'];
       totals: components['schemas']['Totals'];
     };
+    /** LinkCandidate */
+    LinkCandidate: {
+      /** Game Title */
+      game_title: string | null;
+      /** Path */
+      path: string | null;
+      /** Reason */
+      reason: string;
+      /**
+       * Target Id
+       * Format: uuid
+       */
+      target_id: string;
+      /**
+       * Target Type
+       * @enum {string}
+       */
+      target_type: 'playthrough' | 'recording';
+      /** Title */
+      title: string;
+    };
+    /** LinkIn */
+    LinkIn: {
+      /**
+       * Target Id
+       * Format: uuid
+       */
+      target_id: string;
+      /**
+       * Target Type
+       * @enum {string}
+       */
+      target_type: 'game' | 'playthrough' | 'recording';
+    };
+    /** MergeIn */
+    MergeIn: {
+      /**
+       * Into Id
+       * Format: uuid
+       */
+      into_id: string;
+    };
     /** NextSession */
     NextSession: {
       /**
@@ -2346,6 +3686,11 @@ export interface components {
       playthrough_id: string;
       /** Playthrough Title */
       playthrough_title: string;
+    };
+    /** NoGameSummary */
+    NoGameSummary: {
+      /** Recordings */
+      recordings: number;
     };
     /** NoteBody */
     NoteBody: {
@@ -2394,6 +3739,62 @@ export interface components {
        */
       page_number?: number | null;
     };
+    /** Organisation */
+    Organisation: {
+      /** Copy Suggestions */
+      copy_suggestions: components['schemas']['CopySuggestionOut'][];
+      game: components['schemas']['GameRef'];
+      /** Playthroughs */
+      playthroughs: components['schemas']['OrganisedPlaythrough'][];
+      /**
+       * Revision
+       * @description Send this back when saving, so nothing newer is overwritten.
+       */
+      revision: string;
+      /** Ungrouped */
+      ungrouped: components['schemas']['RecordingItem'][];
+    };
+    /** OrganisationIn */
+    OrganisationIn: {
+      /** Playthroughs */
+      playthroughs: components['schemas']['PlaythroughIn'][];
+      /**
+       * Removed Ids
+       * @default []
+       */
+      removed_ids: string[];
+      /** Revision */
+      revision: string;
+      /**
+       * Ungrouped Ids
+       * @default []
+       */
+      ungrouped_ids: string[];
+    };
+    /** OrganisedPlaythrough */
+    OrganisedPlaythrough: {
+      /** First Local */
+      first_local: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Local */
+      last_local: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Position */
+      position: number;
+      recorded_time: components['schemas']['RecordedTimeOut'];
+      /** Recordings */
+      recordings: components['schemas']['RecordingItem'][];
+      /** Title */
+      title: string;
+    };
     /** PageDetails */
     PageDetails: {
       /** Has Picture */
@@ -2429,6 +3830,15 @@ export interface components {
       /** Total */
       total?: number | null;
     };
+    /** Page[FileRef] */
+    Page_FileRef_: {
+      /** Items */
+      items: components['schemas']['FileRef'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
     /** Page[JobSummary] */
     Page_JobSummary_: {
       /** Items */
@@ -2456,6 +3866,15 @@ export interface components {
       /** Total */
       total?: number | null;
     };
+    /** Page[RecordingItem] */
+    Page_RecordingItem_: {
+      /** Items */
+      items: components['schemas']['RecordingItem'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
     /** PasswordChange */
     PasswordChange: {
       /** Current Password */
@@ -2477,6 +3896,92 @@ export interface components {
       pages_with_text: number;
       /** Title */
       title: string | null;
+    };
+    /** PlaythroughDetail */
+    PlaythroughDetail: {
+      /** Companions */
+      companions: components['schemas']['CompanionOut'][];
+      /** First Local */
+      first_local: string | null;
+      game: components['schemas']['GameRef'];
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Local */
+      last_local: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Position */
+      position: number;
+      recorded_time: components['schemas']['RecordedTimeOut'];
+      /** Recordings */
+      recordings: components['schemas']['PlaythroughStep'][];
+      /** Title */
+      title: string;
+      /** Undated */
+      undated: components['schemas']['RecordingItem'][];
+    };
+    /** PlaythroughIn */
+    PlaythroughIn: {
+      /**
+       * Id
+       * @description Leave out for a new one.
+       */
+      id?: string | null;
+      /**
+       * Recording Ids
+       * @description All its recordings, in order.
+       */
+      recording_ids: string[];
+      /** Title */
+      title: string;
+    };
+    /** PlaythroughItem */
+    PlaythroughItem: {
+      /** First Local */
+      first_local: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Local */
+      last_local: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Position */
+      position: number;
+      recorded_time: components['schemas']['RecordedTimeOut'];
+      /** Title */
+      title: string;
+    };
+    /** PlaythroughRef */
+    PlaythroughRef: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'suggested' | 'owner';
+      /** Title */
+      title: string;
+    };
+    /** PlaythroughStep */
+    PlaythroughStep: {
+      gap_before: components['schemas']['Gap'] | null;
+      recording: components['schemas']['RecordingItem'];
     };
     /** PositionInput */
     PositionInput: {
@@ -2588,6 +4093,28 @@ export interface components {
        */
       precision: 'year' | 'month' | 'day' | 'minute' | 'second';
     };
+    /** RecordedTimeOut */
+    RecordedTimeOut: {
+      /**
+       * Hidden Ms
+       * @description Part of the total from files the owner hid.
+       */
+      hidden_ms: number;
+      /**
+       * Maybe Twice Ms
+       * @description Part of the total that open copy questions may count twice.
+       */
+      maybe_twice_ms: number;
+      /** Recordings */
+      recordings: number;
+      /** Total Ms */
+      total_ms: number;
+      /**
+       * Unknown Length
+       * @description Recordings that add nothing because their length is unknown.
+       */
+      unknown_length: number;
+    };
     /** RecordingCard */
     RecordingCard: {
       item: components['schemas']['LibraryItem'];
@@ -2596,6 +4123,114 @@ export interface components {
        * Format: uuid
        */
       recording_id: string;
+      /** Title */
+      title: string | null;
+    };
+    /**
+     * RecordingDate
+     * @description Local time as written, without a time zone. `conflict`: the clues disagree, so none is used.
+     */
+    RecordingDate: {
+      /** Clues */
+      clues: components['schemas']['DateClueOut'][];
+      /** Recorded Local */
+      recorded_local: string | null;
+      /** Recorded Origin */
+      recorded_origin: ('owner' | 'file_name' | 'year_folder') | null;
+      /** Recorded Precision */
+      recorded_precision: ('year' | 'month' | 'day' | 'minute' | 'second') | null;
+      /** Set By Owner */
+      set_by_owner: boolean;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'known' | 'conflict' | 'none';
+    };
+    /** RecordingDateIn */
+    RecordingDateIn: {
+      /**
+       * Recorded Local
+       * @description Null: the owner leaves the date unknown.
+       */
+      recorded_local: string | null;
+      /** Recorded Precision */
+      recorded_precision: ('year' | 'month' | 'day' | 'minute' | 'second') | null;
+    };
+    /** RecordingDetail */
+    RecordingDetail: {
+      /** Companions */
+      companions: components['schemas']['CompanionOut'][];
+      /** Copy Suggestions */
+      copy_suggestions: components['schemas']['CopySuggestionOut'][];
+      /** Corrections */
+      corrections: components['schemas']['CorrectionOut'][];
+      date: components['schemas']['RecordingDate'];
+      /** Duration Ms */
+      duration_ms: number | null;
+      game: components['schemas']['GameLine'];
+      /** Has Own Title */
+      has_own_title: boolean;
+      /**
+       * Hidden
+       * @description Every file of it is hidden by the owner.
+       */
+      hidden: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Is New */
+      is_new: boolean;
+      playthrough: components['schemas']['PlaythroughRef'] | null;
+      /** Position */
+      position: number | null;
+      /** Possible Copies */
+      possible_copies: number;
+      /**
+       * Title
+       * @description The owner's title, or else the name of the original file.
+       */
+      title: string;
+      /** Versions */
+      versions: components['schemas']['VersionOut'][];
+    };
+    /** RecordingItem */
+    RecordingItem: {
+      date: components['schemas']['RecordingDate'];
+      /** Duration Ms */
+      duration_ms: number | null;
+      game: components['schemas']['GameLine'];
+      /** Has Own Title */
+      has_own_title: boolean;
+      /**
+       * Hidden
+       * @description Every file of it is hidden by the owner.
+       */
+      hidden: boolean;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Is New */
+      is_new: boolean;
+      playthrough: components['schemas']['PlaythroughRef'] | null;
+      /** Position */
+      position: number | null;
+      /** Possible Copies */
+      possible_copies: number;
+      /**
+       * Title
+       * @description The owner's title, or else the name of the original file.
+       */
+      title: string;
+      /** Versions */
+      versions: components['schemas']['VersionOut'][];
+    };
+    /** RecordingTitleIn */
+    RecordingTitleIn: {
       /** Title */
       title: string | null;
     };
@@ -2639,6 +4274,18 @@ export interface components {
        * @description Bookmarks and position carry over to the other such ones.
        */
       shares_timeline: boolean;
+    };
+    /** RefusalIn */
+    RefusalIn: {
+      /** Game Id */
+      game_id?: string | null;
+      /** Title */
+      title: string;
+    };
+    /** RenameIn */
+    RenameIn: {
+      /** Title */
+      title: string;
     };
     /** ResetRequest */
     ResetRequest: {
@@ -2706,6 +4353,48 @@ export interface components {
     RetriedJobs: {
       /** Jobs */
       jobs: number;
+    };
+    /** ReviewIn */
+    ReviewIn: {
+      /** Items */
+      items: components['schemas']['ReviewItemIn'][];
+    };
+    /** ReviewItemIn */
+    ReviewItemIn: {
+      /** @description Leave out to confirm the suggested game, or to dismiss one without. */
+      game?: components['schemas']['GameChoiceIn'] | null;
+      /**
+       * Recording Id
+       * Format: uuid
+       */
+      recording_id: string;
+    };
+    /**
+     * SavedOut
+     * @description The history entry of the change, which can be undone, and what else it touched.
+     */
+    SavedOut: {
+      /** Changed Files */
+      changed_files: number;
+      /**
+       * Conflicting Recordings
+       * @description Now without a game, because their files are under different ones.
+       */
+      conflicting_recordings: string[];
+      /** Correction Ids */
+      correction_ids: string[];
+      /**
+       * Event Id
+       * Format: uuid
+       */
+      event_id: string;
+      /** Game Id */
+      game_id: string | null;
+      /**
+       * Left Playthroughs
+       * @description Taken out of a playthrough because they now belong to another game.
+       */
+      left_playthroughs: string[];
     };
     /** SavedSearchChange */
     SavedSearchChange: {
@@ -2884,6 +4573,16 @@ export interface components {
       /** Key */
       key: string;
     };
+    /** SourceRef */
+    SourceRef: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+    };
     /**
      * Totals
      * @description Everything below a source or year folder that a scan has found. Hidden files are counted.
@@ -2955,6 +4654,39 @@ export interface components {
       target_label: string | null;
       /** Target Type */
       target_type: string;
+    };
+    /** VersionOut */
+    VersionOut: {
+      /**
+       * Alignment
+       * @enum {string}
+       */
+      alignment: 'unverified' | 'verified' | 'rejected';
+      /** Alignment Reason */
+      alignment_reason: string | null;
+      /** Checked By */
+      checked_by: ('app' | 'owner') | null;
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Files */
+      files: components['schemas']['FileRef'][];
+      /** Is Original */
+      is_original: boolean;
+      /**
+       * Offset Ms
+       * @description Add this to a position in this version to get the position in the recording.
+       */
+      offset_ms: number | null;
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: 'original' | 'copy' | 'excerpt' | 'unknown';
     };
   };
   responses: never;
@@ -3344,6 +5076,217 @@ export interface operations {
       };
     };
   };
+  list_check_up: {
+    parameters: {
+      query?: {
+        kind?:
+          | (
+              | 'game_conflict'
+              | 'copies_disagree'
+              | 'possible_copy'
+              | 'possible_excerpt'
+              | 'unknown_game'
+              | 'possible_alias'
+              | 'uncertain_date'
+              | 'correction_on_earlier_version'
+              | 'correction_without_folder'
+            )
+          | null;
+        dismissed?: boolean;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CheckUpPage'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  bring_check_up_back: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DismissIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  dismiss_check_up: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DismissIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_copy_suggestions: {
+    parameters: {
+      query?: {
+        recording_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CopySuggestionOut'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  accept_copy_suggestions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AcceptPairsIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  reject_copy_suggestions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['IdsIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   get_file_details: {
     parameters: {
       query?: never;
@@ -3519,6 +5462,718 @@ export interface operations {
         };
         content: {
           'application/octet-stream': string;
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  decide_file_link: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DecisionIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_file_link_candidates: {
+    parameters: {
+      query?: {
+        q?: string | null;
+      };
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LinkCandidate'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_file_links: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CompanionOut'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_file_link: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LinkIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  decide_game_alias: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        alias_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DecisionIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_game_corrections: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CorrectionOut'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_game_correction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CorrectionIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  preview_game_correction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CorrectionIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CorrectionPreviewOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  remove_game_correction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        correction_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  carry_game_correction_over: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        correction_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CarryOverIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_games: {
+    parameters: {
+      query?: {
+        q?: string | null;
+        year?: number | null;
+        source_id?: string | null;
+        sort?: 'title' | 'recorded_time' | 'newest';
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['GameList'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_game: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['GameDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  rename_game: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RenameIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_game_alias: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AliasIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_game_files: {
+    parameters: {
+      query?: {
+        kind?: ('video' | 'image' | 'pdf' | 'other') | null;
+        year?: number | null;
+        source_id?: string | null;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_FileRef_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  merge_game: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MergeIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_game_organisation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Organisation'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  save_game_organisation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OrganisationIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_game_playthroughs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PlaythroughItem'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_possible_game_recordings: {
+    parameters: {
+      query?: {
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_RecordingItem_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_game_recordings: {
+    parameters: {
+      query?: {
+        year?: number | null;
+        source_id?: string | null;
+        playthrough_id?: string | null;
+        sort?: 'oldest' | 'newest' | 'name';
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        game_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_RecordingItem_'];
         };
       };
       /** @description The request failed. */
@@ -5153,6 +7808,72 @@ export interface operations {
       };
     };
   };
+  get_playthrough: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        playthrough_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PlaythroughDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_playthrough_recordings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        playthrough_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AddRecordingsIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   get_preferences: {
     parameters: {
       query?: never;
@@ -5202,6 +7923,371 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Preferences'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_new_recordings: {
+    parameters: {
+      query?: {
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_RecordingItem_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  review_recordings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReviewIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_recordings_without_game: {
+    parameters: {
+      query?: {
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_RecordingItem_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  set_recording_date: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RecordingDateIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  clear_recording_date: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_recording_meaning: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RecordingDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  refuse_recording_game: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RefusalIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  rename_recording: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RecordingTitleIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  confirm_version_alignment: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AlignmentIn'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  check_version_alignment: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['JobStarted'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  separate_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        content_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SavedOut'];
         };
       };
       /** @description The request failed. */

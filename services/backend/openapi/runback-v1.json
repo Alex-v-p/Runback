@@ -1,6 +1,51 @@
 {
   "components": {
     "schemas": {
+      "AcceptPairsIn": {
+        "properties": {
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedPairIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Pairs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pairs"
+        ],
+        "title": "AcceptPairsIn",
+        "type": "object"
+      },
+      "AcceptedPairIn": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "playthrough_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one to keep, when the files differ.",
+            "title": "Playthrough Id"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AcceptedPairIn",
+        "type": "object"
+      },
       "ActivityEventDetail": {
         "properties": {
           "action": {
@@ -574,6 +619,124 @@
         "title": "ActivityListItem",
         "type": "object"
       },
+      "AddRecordingsIn": {
+        "properties": {
+          "move": {
+            "default": false,
+            "description": "Also take them out of another playthrough.",
+            "title": "Move",
+            "type": "boolean"
+          },
+          "recording_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Recording Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recording_ids"
+        ],
+        "title": "AddRecordingsIn",
+        "type": "object"
+      },
+      "AliasIn": {
+        "properties": {
+          "alias": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Alias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias"
+        ],
+        "title": "AliasIn",
+        "type": "object"
+      },
+      "AliasOut": {
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`same_name`: grouped already, refusing splits it. Others wait for the owner.",
+            "title": "Kind"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alias",
+          "origin",
+          "state",
+          "kind",
+          "reason"
+        ],
+        "title": "AliasOut",
+        "type": "object"
+      },
+      "AlignmentIn": {
+        "properties": {
+          "offset_ms": {
+            "maximum": 86400000.0,
+            "minimum": -86400000.0,
+            "title": "Offset Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset_ms"
+        ],
+        "title": "AlignmentIn",
+        "type": "object"
+      },
       "AppInfo": {
         "properties": {
           "mode": {
@@ -994,6 +1157,20 @@
         "title": "CarryOver",
         "type": "object"
       },
+      "CarryOverIn": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id"
+        ],
+        "title": "CarryOverIn",
+        "type": "object"
+      },
       "CarryOverInput": {
         "additionalProperties": false,
         "properties": {
@@ -1021,6 +1198,237 @@
           "from_content_id"
         ],
         "title": "CarryOverInput",
+        "type": "object"
+      },
+      "CheckUpItem": {
+        "description": "One open question. The filled fields depend on `kind`.",
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AliasOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copies": {
+            "default": [],
+            "description": "More than one: choose an original.",
+            "items": {
+              "$ref": "#/components/schemas/CopySuggestionOut"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrectionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "description": "Stable, and used to dismiss the question.",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "game_conflict",
+              "copies_disagree",
+              "possible_copy",
+              "possible_excerpt",
+              "unknown_game",
+              "possible_alias",
+              "uncertain_date",
+              "correction_on_earlier_version",
+              "correction_without_folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "recording": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "title",
+          "reason",
+          "dismissed"
+        ],
+        "title": "CheckUpItem",
+        "type": "object"
+      },
+      "CheckUpPage": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "game_conflict",
+                "copies_disagree",
+                "possible_copy",
+                "possible_excerpt",
+                "unknown_game",
+                "possible_alias",
+                "uncertain_date",
+                "correction_on_earlier_version",
+                "correction_without_folder"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckUpItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "counts",
+          "dismissed"
+        ],
+        "title": "CheckUpPage",
+        "type": "object"
+      },
+      "CompanionOut": {
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileRef"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_title": {
+            "title": "Target Title",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "game",
+              "playthrough",
+              "recording"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "file",
+          "origin",
+          "state",
+          "reason",
+          "target_type",
+          "target_id",
+          "target_title"
+        ],
+        "title": "CompanionOut",
         "type": "object"
       },
       "ContinueItem": {
@@ -1074,6 +1482,439 @@
           "watched_at"
         ],
         "title": "ContinueItem",
+        "type": "object"
+      },
+      "CopySuggestionOut": {
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "copy_content_id": {
+            "format": "uuid",
+            "title": "Copy Content Id",
+            "type": "string"
+          },
+          "copy_files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "title": "Copy Files",
+            "type": "array"
+          },
+          "copy_playthrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaythroughRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copy_recording_id": {
+            "format": "uuid",
+            "title": "Copy Recording Id",
+            "type": "string"
+          },
+          "difference_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difference Ms"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "original_content_id": {
+            "format": "uuid",
+            "title": "Original Content Id",
+            "type": "string"
+          },
+          "original_files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "title": "Original Files",
+            "type": "array"
+          },
+          "original_playthrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaythroughRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "original_recording_id": {
+            "format": "uuid",
+            "title": "Original Recording Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "same_timeline",
+              "excerpt",
+              "part"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "several_originals": {
+            "title": "Several Originals",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "relation",
+          "state",
+          "confidence",
+          "reason",
+          "difference_ms",
+          "several_originals",
+          "original_recording_id",
+          "copy_recording_id",
+          "original_content_id",
+          "copy_content_id",
+          "original_files",
+          "copy_files",
+          "original_playthrough",
+          "copy_playthrough"
+        ],
+        "title": "CopySuggestionOut",
+        "type": "object"
+      },
+      "CorrectionIn": {
+        "properties": {
+          "game": {
+            "$ref": "#/components/schemas/GameChoiceIn"
+          },
+          "ids": {
+            "default": [],
+            "description": "Files for `entry`, folders for `folder`, recordings for `recording`.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Ids",
+            "type": "array"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`*` and `?` match any text or character of the whole name; without them, a part of it.",
+            "title": "Pattern"
+          },
+          "scope": {
+            "enum": [
+              "folder",
+              "pattern",
+              "recording",
+              "entry"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limits a pattern to one source.",
+            "title": "Source Id"
+          }
+        },
+        "required": [
+          "scope",
+          "game"
+        ],
+        "title": "CorrectionIn",
+        "type": "object"
+      },
+      "CorrectionOut": {
+        "properties": {
+          "applies": {
+            "description": "False when its folder or file is no longer found or has other bytes.",
+            "title": "Applies",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "files": {
+            "description": "Files that have their game because of this correction.",
+            "title": "Files",
+            "type": "integer"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          },
+          "recording_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Id"
+          },
+          "scope": {
+            "enum": [
+              "folder",
+              "pattern",
+              "recording",
+              "entry"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "label",
+          "game",
+          "pattern",
+          "entry_id",
+          "recording_id",
+          "path",
+          "source",
+          "created_at",
+          "applies",
+          "files"
+        ],
+        "title": "CorrectionOut",
+        "type": "object"
+      },
+      "CorrectionPreviewOut": {
+        "properties": {
+          "changed_files": {
+            "title": "Changed Files",
+            "type": "integer"
+          },
+          "conflicting_recordings": {
+            "title": "Conflicting Recordings",
+            "type": "integer"
+          },
+          "covered_files": {
+            "title": "Covered Files",
+            "type": "integer"
+          },
+          "current_games": {
+            "items": {
+              "$ref": "#/components/schemas/GameCount"
+            },
+            "title": "Current Games",
+            "type": "array"
+          },
+          "kept_files": {
+            "description": "Files that keep their game because a closer correction wins.",
+            "title": "Kept Files",
+            "type": "integer"
+          },
+          "left_playthroughs": {
+            "title": "Left Playthroughs",
+            "type": "integer"
+          },
+          "sample": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "title": "Sample",
+            "type": "array"
+          }
+        },
+        "required": [
+          "covered_files",
+          "changed_files",
+          "kept_files",
+          "current_games",
+          "conflicting_recordings",
+          "left_playthroughs",
+          "sample"
+        ],
+        "title": "CorrectionPreviewOut",
+        "type": "object"
+      },
+      "DateClueOut": {
+        "properties": {
+          "precision": {
+            "enum": [
+              "year",
+              "month",
+              "day",
+              "minute",
+              "second"
+            ],
+            "title": "Precision",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "file_name",
+              "year_folder",
+              "container"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "value": {
+            "format": "date-time",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "value",
+          "precision",
+          "text"
+        ],
+        "title": "DateClueOut",
+        "type": "object"
+      },
+      "DecisionIn": {
+        "properties": {
+          "accept": {
+            "title": "Accept",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accept"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
+      "DismissIn": {
+        "properties": {
+          "keys": {
+            "items": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "DismissIn",
         "type": "object"
       },
       "EarlierVersion": {
@@ -1355,6 +2196,124 @@
         "title": "FileDetails",
         "type": "object"
       },
+      "FileRef": {
+        "description": "One location of a file.",
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "offline",
+              "no_access",
+              "excluded",
+              "unreadable",
+              "not_checked",
+              "growing",
+              "missing"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "media_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "video",
+                  "image",
+                  "pdf",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Kind"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A fact about the file, never a recording date.",
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceRef"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "entry_id",
+          "content_id",
+          "name",
+          "path",
+          "source",
+          "year",
+          "media_kind",
+          "size_bytes",
+          "modified_at",
+          "availability",
+          "hidden"
+        ],
+        "title": "FileRef",
+        "type": "object"
+      },
       "FolderFacts": {
         "description": "Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.",
         "properties": {
@@ -1419,6 +2378,172 @@
         "title": "FolderFacts",
         "type": "object"
       },
+      "FolderRef": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceRef"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "entry_id",
+          "path",
+          "source",
+          "year",
+          "reason",
+          "origin"
+        ],
+        "title": "FolderRef",
+        "type": "object"
+      },
+      "GameCandidateOut": {
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "game_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when there is no game with this title yet.",
+            "title": "Game Id"
+          },
+          "kind": {
+            "enum": [
+              "year_folder",
+              "copies_folder",
+              "known_title",
+              "main_picture",
+              "other_version",
+              "loose_folder",
+              "file_name",
+              "initials",
+              "numeral",
+              "folders_disagree",
+              "possible_copy",
+              "none"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "game_id",
+          "title",
+          "kind",
+          "reason",
+          "confidence"
+        ],
+        "title": "GameCandidateOut",
+        "type": "object"
+      },
+      "GameChoiceIn": {
+        "description": "One of the three.",
+        "properties": {
+          "game_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Id"
+          },
+          "new_title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Title"
+          },
+          "not_a_game": {
+            "default": false,
+            "title": "Not A Game",
+            "type": "boolean"
+          }
+        },
+        "title": "GameChoiceIn",
+        "type": "object"
+      },
+      "GameCount": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "game",
+          "files"
+        ],
+        "title": "GameCount",
+        "type": "object"
+      },
       "GameCounts": {
         "description": "Only files that lists show: hidden and missing files are left out.",
         "properties": {
@@ -1468,6 +2593,375 @@
         "title": "GameCounts",
         "type": "object"
       },
+      "GameDetail": {
+        "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/AliasOut"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "away_files": {
+            "description": "Files that cannot be opened now, such as on an offline source.",
+            "title": "Away Files",
+            "type": "integer"
+          },
+          "by_year": {
+            "items": {
+              "$ref": "#/components/schemas/GameYear"
+            },
+            "title": "By Year",
+            "type": "array"
+          },
+          "conflicts": {
+            "description": "Recordings that are under this game and another one.",
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "cover_content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Content Id"
+          },
+          "folders": {
+            "title": "Folders",
+            "type": "integer"
+          },
+          "game_folders": {
+            "items": {
+              "$ref": "#/components/schemas/FolderRef"
+            },
+            "title": "Game Folders",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "other_files": {
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "possible_recordings": {
+            "description": "Recordings that may belong here; the owner decides.",
+            "title": "Possible Recordings",
+            "type": "integer"
+          },
+          "recorded_time": {
+            "$ref": "#/components/schemas/RecordedTimeOut"
+          },
+          "recordings": {
+            "title": "Recordings",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "suggested_aliases": {
+            "title": "Suggested Aliases",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "years": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "years",
+          "sources",
+          "folders",
+          "recordings",
+          "images",
+          "pdfs",
+          "other_files",
+          "away_files",
+          "recorded_time",
+          "possible_recordings",
+          "conflicts",
+          "suggested_aliases",
+          "cover_content_id",
+          "aliases",
+          "by_year",
+          "game_folders"
+        ],
+        "title": "GameDetail",
+        "type": "object"
+      },
+      "GameItem": {
+        "properties": {
+          "away_files": {
+            "description": "Files that cannot be opened now, such as on an offline source.",
+            "title": "Away Files",
+            "type": "integer"
+          },
+          "conflicts": {
+            "description": "Recordings that are under this game and another one.",
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "cover_content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Content Id"
+          },
+          "folders": {
+            "title": "Folders",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "other_files": {
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "possible_recordings": {
+            "description": "Recordings that may belong here; the owner decides.",
+            "title": "Possible Recordings",
+            "type": "integer"
+          },
+          "recorded_time": {
+            "$ref": "#/components/schemas/RecordedTimeOut"
+          },
+          "recordings": {
+            "title": "Recordings",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "suggested_aliases": {
+            "title": "Suggested Aliases",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "years": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "years",
+          "sources",
+          "folders",
+          "recordings",
+          "images",
+          "pdfs",
+          "other_files",
+          "away_files",
+          "recorded_time",
+          "possible_recordings",
+          "conflicts",
+          "suggested_aliases",
+          "cover_content_id"
+        ],
+        "title": "GameItem",
+        "type": "object"
+      },
+      "GameLine": {
+        "description": "The game of a recording and why. `conflict`: its files are under different games.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GameCandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/GameOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "suggested",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`owner` without a game: the owner said it has none.",
+            "title": "Origin"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "known",
+              "conflict",
+              "none"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "game",
+          "origin",
+          "reason",
+          "candidates",
+          "options"
+        ],
+        "title": "GameLine",
+        "type": "object"
+      },
+      "GameList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GameItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "without_game": {
+            "$ref": "#/components/schemas/NoGameSummary"
+          }
+        },
+        "required": [
+          "items",
+          "without_game"
+        ],
+        "title": "GameList",
+        "type": "object"
+      },
+      "GameOptionOut": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "game",
+          "origin",
+          "reason",
+          "entry_id"
+        ],
+        "title": "GameOptionOut",
+        "type": "object"
+      },
       "GamePage": {
         "properties": {
           "items": {
@@ -1512,54 +3006,58 @@
         "title": "GamePage",
         "type": "object"
       },
+      "GameRef": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "GameRef",
+        "type": "object"
+      },
       "GameYear": {
+        "description": "One year in one source. An offline or half-scanned year is not an empty year.",
         "properties": {
           "files": {
-            "default": 0,
             "title": "Files",
             "type": "integer"
           },
           "folders": {
-            "default": 0,
             "title": "Folders",
             "type": "integer"
           },
-          "images": {
-            "default": 0,
-            "title": "Images",
-            "type": "integer"
-          },
-          "other_files": {
-            "default": 0,
-            "title": "Other Files",
-            "type": "integer"
-          },
-          "pdfs": {
-            "default": 0,
-            "title": "Pdfs",
-            "type": "integer"
-          },
-          "source_id": {
-            "format": "uuid",
-            "title": "Source Id",
+          "health": {
+            "title": "Health",
             "type": "string"
           },
-          "suggested_files": {
-            "default": 0,
-            "description": "The game is a suggestion the owner has not confirmed.",
-            "title": "Suggested Files",
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "recordings": {
+            "title": "Recordings",
             "type": "integer"
           },
-          "unavailable_files": {
-            "default": 0,
-            "description": "Known, but their source or folder cannot be read now.",
-            "title": "Unavailable Files",
-            "type": "integer"
-          },
-          "videos": {
-            "default": 0,
-            "title": "Videos",
-            "type": "integer"
+          "source": {
+            "$ref": "#/components/schemas/SourceRef"
           },
           "year": {
             "anyOf": [
@@ -1570,15 +3068,46 @@
                 "type": "null"
               }
             ],
-            "description": "Null for files without a certain date.",
             "title": "Year"
           }
         },
         "required": [
+          "source",
           "year",
-          "source_id"
+          "recordings",
+          "files",
+          "folders",
+          "health",
+          "last_complete_scan_at"
         ],
         "title": "GameYear",
+        "type": "object"
+      },
+      "Gap": {
+        "description": "Time between two recordings. Never part of the recorded time.",
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when a time of day is not known.",
+            "title": "Ms"
+          }
+        },
+        "required": [
+          "days",
+          "ms"
+        ],
+        "title": "Gap",
         "type": "object"
       },
       "Health": {
@@ -1609,6 +3138,25 @@
           "end"
         ],
         "title": "Highlight",
+        "type": "object"
+      },
+      "IdsIn": {
+        "properties": {
+          "ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "IdsIn",
         "type": "object"
       },
       "ImageDetails": {
@@ -2148,6 +3696,20 @@
           "priority"
         ],
         "title": "JobPriority",
+        "type": "object"
+      },
+      "JobStarted": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "JobStarted",
         "type": "object"
       },
       "JobSummary": {
@@ -2925,7 +4487,7 @@
           "by_year": {
             "description": "One row per year and source, oldest first, unknown last.",
             "items": {
-              "$ref": "#/components/schemas/GameYear"
+              "$ref": "#/components/schemas/LibraryGameYear"
             },
             "title": "By Year",
             "type": "array"
@@ -2940,6 +4502,75 @@
           "by_year"
         ],
         "title": "LibraryGameDetail",
+        "type": "object"
+      },
+      "LibraryGameYear": {
+        "properties": {
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "default": 0,
+            "title": "Folders",
+            "type": "integer"
+          },
+          "images": {
+            "default": 0,
+            "title": "Images",
+            "type": "integer"
+          },
+          "other_files": {
+            "default": 0,
+            "title": "Other Files",
+            "type": "integer"
+          },
+          "pdfs": {
+            "default": 0,
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "suggested_files": {
+            "default": 0,
+            "description": "The game is a suggestion the owner has not confirmed.",
+            "title": "Suggested Files",
+            "type": "integer"
+          },
+          "unavailable_files": {
+            "default": 0,
+            "description": "Known, but their source or folder cannot be read now.",
+            "title": "Unavailable Files",
+            "type": "integer"
+          },
+          "videos": {
+            "default": 0,
+            "title": "Videos",
+            "type": "integer"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for files without a certain date.",
+            "title": "Year"
+          }
+        },
+        "required": [
+          "year",
+          "source_id"
+        ],
+        "title": "LibraryGameYear",
         "type": "object"
       },
       "LibraryItem": {
@@ -3626,6 +5257,101 @@
         "title": "LibrarySource",
         "type": "object"
       },
+      "LinkCandidate": {
+        "properties": {
+          "game_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Title"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "playthrough",
+              "recording"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_type",
+          "target_id",
+          "title",
+          "game_title",
+          "path",
+          "reason"
+        ],
+        "title": "LinkCandidate",
+        "type": "object"
+      },
+      "LinkIn": {
+        "properties": {
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "game",
+              "playthrough",
+              "recording"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_type",
+          "target_id"
+        ],
+        "title": "LinkIn",
+        "type": "object"
+      },
+      "MergeIn": {
+        "properties": {
+          "into_id": {
+            "format": "uuid",
+            "title": "Into Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "into_id"
+        ],
+        "title": "MergeIn",
+        "type": "object"
+      },
       "NextSession": {
         "properties": {
           "finished_at": {
@@ -3659,6 +5385,19 @@
           "next"
         ],
         "title": "NextSession",
+        "type": "object"
+      },
+      "NoGameSummary": {
+        "properties": {
+          "recordings": {
+            "title": "Recordings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recordings"
+        ],
+        "title": "NoGameSummary",
         "type": "object"
       },
       "NoteBody": {
@@ -3789,6 +5528,158 @@
           }
         },
         "title": "OpenedInput",
+        "type": "object"
+      },
+      "Organisation": {
+        "properties": {
+          "copy_suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/CopySuggestionOut"
+            },
+            "title": "Copy Suggestions",
+            "type": "array"
+          },
+          "game": {
+            "$ref": "#/components/schemas/GameRef"
+          },
+          "playthroughs": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisedPlaythrough"
+            },
+            "title": "Playthroughs",
+            "type": "array"
+          },
+          "revision": {
+            "description": "Send this back when saving, so nothing newer is overwritten.",
+            "title": "Revision",
+            "type": "string"
+          },
+          "ungrouped": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingItem"
+            },
+            "title": "Ungrouped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "game",
+          "revision",
+          "playthroughs",
+          "ungrouped",
+          "copy_suggestions"
+        ],
+        "title": "Organisation",
+        "type": "object"
+      },
+      "OrganisationIn": {
+        "properties": {
+          "playthroughs": {
+            "items": {
+              "$ref": "#/components/schemas/PlaythroughIn"
+            },
+            "title": "Playthroughs",
+            "type": "array"
+          },
+          "removed_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Removed Ids",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "ungrouped_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Ungrouped Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "playthroughs"
+        ],
+        "title": "OrganisationIn",
+        "type": "object"
+      },
+      "OrganisedPlaythrough": {
+        "properties": {
+          "first_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Local"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Local"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "recorded_time": {
+            "$ref": "#/components/schemas/RecordedTimeOut"
+          },
+          "recordings": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingItem"
+            },
+            "title": "Recordings",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "position",
+          "recorded_time",
+          "first_local",
+          "last_local",
+          "recordings"
+        ],
+        "title": "OrganisedPlaythrough",
         "type": "object"
       },
       "PageDetails": {
@@ -3949,6 +5840,44 @@
         "title": "Page[ContinueItem]",
         "type": "object"
       },
+      "Page_FileRef_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[FileRef]",
+        "type": "object"
+      },
       "Page_JobSummary_": {
         "properties": {
           "items": {
@@ -4063,6 +5992,44 @@
         "title": "Page[RecentItem]",
         "type": "object"
       },
+      "Page_RecordingItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[RecordingItem]",
+        "type": "object"
+      },
       "PasswordChange": {
         "properties": {
           "current_password": {
@@ -4133,6 +6100,249 @@
           "pages_not_read"
         ],
         "title": "PdfDetails",
+        "type": "object"
+      },
+      "PlaythroughDetail": {
+        "properties": {
+          "companions": {
+            "items": {
+              "$ref": "#/components/schemas/CompanionOut"
+            },
+            "title": "Companions",
+            "type": "array"
+          },
+          "first_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Local"
+          },
+          "game": {
+            "$ref": "#/components/schemas/GameRef"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Local"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "recorded_time": {
+            "$ref": "#/components/schemas/RecordedTimeOut"
+          },
+          "recordings": {
+            "items": {
+              "$ref": "#/components/schemas/PlaythroughStep"
+            },
+            "title": "Recordings",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "undated": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingItem"
+            },
+            "title": "Undated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "position",
+          "recorded_time",
+          "first_local",
+          "last_local",
+          "game",
+          "recordings",
+          "undated",
+          "companions"
+        ],
+        "title": "PlaythroughDetail",
+        "type": "object"
+      },
+      "PlaythroughIn": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out for a new one.",
+            "title": "Id"
+          },
+          "recording_ids": {
+            "description": "All its recordings, in order.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Recording Ids",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "recording_ids"
+        ],
+        "title": "PlaythroughIn",
+        "type": "object"
+      },
+      "PlaythroughItem": {
+        "properties": {
+          "first_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Local"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Local"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "recorded_time": {
+            "$ref": "#/components/schemas/RecordedTimeOut"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "position",
+          "recorded_time",
+          "first_local",
+          "last_local"
+        ],
+        "title": "PlaythroughItem",
+        "type": "object"
+      },
+      "PlaythroughRef": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "suggested",
+              "owner"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin"
+        ],
+        "title": "PlaythroughRef",
+        "type": "object"
+      },
+      "PlaythroughStep": {
+        "properties": {
+          "gap_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording": {
+            "$ref": "#/components/schemas/RecordingItem"
+          }
+        },
+        "required": [
+          "recording",
+          "gap_before"
+        ],
+        "title": "PlaythroughStep",
         "type": "object"
       },
       "PositionInput": {
@@ -4383,6 +6593,42 @@
         "title": "RecordedDate",
         "type": "object"
       },
+      "RecordedTimeOut": {
+        "properties": {
+          "hidden_ms": {
+            "description": "Part of the total from files the owner hid.",
+            "title": "Hidden Ms",
+            "type": "integer"
+          },
+          "maybe_twice_ms": {
+            "description": "Part of the total that open copy questions may count twice.",
+            "title": "Maybe Twice Ms",
+            "type": "integer"
+          },
+          "recordings": {
+            "title": "Recordings",
+            "type": "integer"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "integer"
+          },
+          "unknown_length": {
+            "description": "Recordings that add nothing because their length is unknown.",
+            "title": "Unknown Length",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_ms",
+          "maybe_twice_ms",
+          "hidden_ms",
+          "recordings",
+          "unknown_length"
+        ],
+        "title": "RecordedTimeOut",
+        "type": "object"
+      },
       "RecordingCard": {
         "properties": {
           "item": {
@@ -4411,6 +6657,357 @@
           "item"
         ],
         "title": "RecordingCard",
+        "type": "object"
+      },
+      "RecordingDate": {
+        "description": "Local time as written, without a time zone. `conflict`: the clues disagree, so none is used.",
+        "properties": {
+          "clues": {
+            "items": {
+              "$ref": "#/components/schemas/DateClueOut"
+            },
+            "title": "Clues",
+            "type": "array"
+          },
+          "recorded_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Local"
+          },
+          "recorded_origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "owner",
+                  "file_name",
+                  "year_folder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Origin"
+          },
+          "recorded_precision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "year",
+                  "month",
+                  "day",
+                  "minute",
+                  "second"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Precision"
+          },
+          "set_by_owner": {
+            "title": "Set By Owner",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "known",
+              "conflict",
+              "none"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_local",
+          "recorded_precision",
+          "recorded_origin",
+          "set_by_owner",
+          "state",
+          "clues"
+        ],
+        "title": "RecordingDate",
+        "type": "object"
+      },
+      "RecordingDateIn": {
+        "properties": {
+          "recorded_local": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: the owner leaves the date unknown.",
+            "title": "Recorded Local"
+          },
+          "recorded_precision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "year",
+                  "month",
+                  "day",
+                  "minute",
+                  "second"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Precision"
+          }
+        },
+        "required": [
+          "recorded_local",
+          "recorded_precision"
+        ],
+        "title": "RecordingDateIn",
+        "type": "object"
+      },
+      "RecordingDetail": {
+        "properties": {
+          "companions": {
+            "items": {
+              "$ref": "#/components/schemas/CompanionOut"
+            },
+            "title": "Companions",
+            "type": "array"
+          },
+          "copy_suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/CopySuggestionOut"
+            },
+            "title": "Copy Suggestions",
+            "type": "array"
+          },
+          "corrections": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectionOut"
+            },
+            "title": "Corrections",
+            "type": "array"
+          },
+          "date": {
+            "$ref": "#/components/schemas/RecordingDate"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "game": {
+            "$ref": "#/components/schemas/GameLine"
+          },
+          "has_own_title": {
+            "title": "Has Own Title",
+            "type": "boolean"
+          },
+          "hidden": {
+            "description": "Every file of it is hidden by the owner.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_new": {
+            "title": "Is New",
+            "type": "boolean"
+          },
+          "playthrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaythroughRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "possible_copies": {
+            "title": "Possible Copies",
+            "type": "integer"
+          },
+          "title": {
+            "description": "The owner's title, or else the name of the original file.",
+            "title": "Title",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOut"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "has_own_title",
+          "game",
+          "playthrough",
+          "position",
+          "date",
+          "duration_ms",
+          "versions",
+          "hidden",
+          "is_new",
+          "possible_copies",
+          "copy_suggestions",
+          "companions",
+          "corrections"
+        ],
+        "title": "RecordingDetail",
+        "type": "object"
+      },
+      "RecordingItem": {
+        "properties": {
+          "date": {
+            "$ref": "#/components/schemas/RecordingDate"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "game": {
+            "$ref": "#/components/schemas/GameLine"
+          },
+          "has_own_title": {
+            "title": "Has Own Title",
+            "type": "boolean"
+          },
+          "hidden": {
+            "description": "Every file of it is hidden by the owner.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_new": {
+            "title": "Is New",
+            "type": "boolean"
+          },
+          "playthrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaythroughRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "possible_copies": {
+            "title": "Possible Copies",
+            "type": "integer"
+          },
+          "title": {
+            "description": "The owner's title, or else the name of the original file.",
+            "title": "Title",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOut"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "has_own_title",
+          "game",
+          "playthrough",
+          "position",
+          "date",
+          "duration_ms",
+          "versions",
+          "hidden",
+          "is_new",
+          "possible_copies"
+        ],
+        "title": "RecordingItem",
+        "type": "object"
+      },
+      "RecordingTitleIn": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RecordingTitleIn",
         "type": "object"
       },
       "RecordingVersion": {
@@ -4503,6 +7100,48 @@
           "places"
         ],
         "title": "RecordingVersion",
+        "type": "object"
+      },
+      "RefusalIn": {
+        "properties": {
+          "game_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Id"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RefusalIn",
+        "type": "object"
+      },
+      "RenameIn": {
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RenameIn",
         "type": "object"
       },
       "ResetRequest": {
@@ -4624,6 +7263,111 @@
           "jobs"
         ],
         "title": "RetriedJobs",
+        "type": "object"
+      },
+      "ReviewIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItemIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ReviewIn",
+        "type": "object"
+      },
+      "ReviewItemIn": {
+        "properties": {
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameChoiceIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to confirm the suggested game, or to dismiss one without."
+          },
+          "recording_id": {
+            "format": "uuid",
+            "title": "Recording Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording_id"
+        ],
+        "title": "ReviewItemIn",
+        "type": "object"
+      },
+      "SavedOut": {
+        "description": "The history entry of the change, which can be undone, and what else it touched.",
+        "properties": {
+          "changed_files": {
+            "title": "Changed Files",
+            "type": "integer"
+          },
+          "conflicting_recordings": {
+            "description": "Now without a game, because their files are under different ones.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Conflicting Recordings",
+            "type": "array"
+          },
+          "correction_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Correction Ids",
+            "type": "array"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "game_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Id"
+          },
+          "left_playthroughs": {
+            "description": "Taken out of a playthrough because they now belong to another game.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Left Playthroughs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "event_id",
+          "game_id",
+          "correction_ids",
+          "changed_files",
+          "conflicting_recordings",
+          "left_playthroughs"
+        ],
+        "title": "SavedOut",
         "type": "object"
       },
       "SavedSearchChange": {
@@ -5120,6 +7864,25 @@
         "title": "SourceLabel",
         "type": "object"
       },
+      "SourceRef": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SourceRef",
+        "type": "object"
+      },
       "Totals": {
         "description": "Everything below a source or year folder that a scan has found. Hidden files are counted.",
         "properties": {
@@ -5265,6 +8028,107 @@
           "changes"
         ],
         "title": "UndoStepOut",
+        "type": "object"
+      },
+      "VersionOut": {
+        "properties": {
+          "alignment": {
+            "enum": [
+              "unverified",
+              "verified",
+              "rejected"
+            ],
+            "title": "Alignment",
+            "type": "string"
+          },
+          "alignment_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alignment Reason"
+          },
+          "checked_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked By"
+          },
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "is_original": {
+            "title": "Is Original",
+            "type": "boolean"
+          },
+          "offset_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Add this to a position in this version to get the position in the recording.",
+            "title": "Offset Ms"
+          },
+          "role": {
+            "enum": [
+              "original",
+              "copy",
+              "excerpt",
+              "unknown"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_id",
+          "role",
+          "is_original",
+          "alignment",
+          "offset_ms",
+          "alignment_reason",
+          "checked_by",
+          "duration_ms",
+          "files"
+        ],
+        "title": "VersionOut",
         "type": "object"
       }
     },
@@ -5979,6 +8843,359 @@
         ]
       }
     },
+    "/api/check-up": {
+      "get": {
+        "description": "Open questions about games, copies and dates.",
+        "operationId": "list_check_up",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "game_conflict",
+                    "copies_disagree",
+                    "possible_copy",
+                    "possible_excerpt",
+                    "unknown_game",
+                    "possible_alias",
+                    "uncertain_date",
+                    "correction_on_earlier_version",
+                    "correction_without_folder"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dismissed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dismissed",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckUpPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Check Up",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/check-up/bring-back": {
+      "post": {
+        "operationId": "bring_check_up_back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Bring Check Up Back",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/check-up/dismiss": {
+      "post": {
+        "operationId": "dismiss_check_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Dismiss Check Up",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/copy-suggestions": {
+      "get": {
+        "operationId": "list_copy_suggestions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "recording_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recording Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CopySuggestionOut"
+                  },
+                  "title": "Response List Copy Suggestions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Copy Suggestions",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/copy-suggestions/accept": {
+      "post": {
+        "description": "Shows the files as versions of one recording, and checks their pictures in the background.",
+        "operationId": "accept_copy_suggestions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptPairsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Accept Copy Suggestions",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/copy-suggestions/reject": {
+      "post": {
+        "operationId": "reject_copy_suggestions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Reject Copy Suggestions",
+        "tags": [
+          "games"
+        ]
+      }
+    },
     "/api/documents/files/{entry_id}": {
       "get": {
         "operationId": "get_file_details",
@@ -6289,6 +9506,1391 @@
         "summary": "Get Thumbnail",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/api/file-links/{link_id}/decision": {
+      "post": {
+        "description": "Accepts a suggested link, or refuses it. Refusing also removes an accepted one.",
+        "operationId": "decide_file_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Decide File Link",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/files/{entry_id}/link-candidates": {
+      "get": {
+        "operationId": "list_file_link_candidates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LinkCandidate"
+                  },
+                  "title": "Response List File Link Candidates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List File Link Candidates",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/files/{entry_id}/links": {
+      "get": {
+        "operationId": "list_file_links",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CompanionOut"
+                  },
+                  "title": "Response List File Links",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List File Links",
+        "tags": [
+          "games"
+        ]
+      },
+      "post": {
+        "operationId": "add_file_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add File Link",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/game-aliases/{alias_id}/decision": {
+      "post": {
+        "description": "Refusing splits: folders with this spelling become a game of their own.",
+        "operationId": "decide_game_alias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alias_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Alias Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Decide Game Alias",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/game-corrections": {
+      "get": {
+        "operationId": "list_game_corrections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CorrectionOut"
+                  },
+                  "title": "Response List Game Corrections",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Game Corrections",
+        "tags": [
+          "games"
+        ]
+      },
+      "post": {
+        "operationId": "add_game_correction",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Game Correction",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/game-corrections/preview": {
+      "post": {
+        "description": "How many files a correction would change. Saves nothing.",
+        "operationId": "preview_game_correction",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Preview Game Correction",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/game-corrections/{correction_id}": {
+      "delete": {
+        "operationId": "remove_game_correction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Correction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove Game Correction",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/game-corrections/{correction_id}/carry-over": {
+      "post": {
+        "description": "Repeats a correction for the present version of a file that changed.",
+        "operationId": "carry_game_correction_over",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Correction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryOverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Carry Game Correction Over",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games": {
+      "get": {
+        "description": "Every game with its files over all years and sources. Not paged: a library has tens of games.",
+        "operationId": "list_games",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2200,
+                  "minimum": 1900,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "title",
+              "enum": [
+                "title",
+                "recorded_time",
+                "newest"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Games",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}": {
+      "get": {
+        "operationId": "get_game",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Game",
+        "tags": [
+          "games"
+        ]
+      },
+      "patch": {
+        "operationId": "rename_game",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rename Game",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/aliases": {
+      "post": {
+        "operationId": "add_game_alias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Game Alias",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/files": {
+      "get": {
+        "operationId": "list_game_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "video",
+                    "image",
+                    "pdf",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2200,
+                  "minimum": 1900,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FileRef_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Game Files",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/merge": {
+      "post": {
+        "description": "Makes this game part of another one.",
+        "operationId": "merge_game",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Merge Game",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/organisation": {
+      "get": {
+        "operationId": "get_game_organisation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organisation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Game Organisation",
+        "tags": [
+          "games"
+        ]
+      },
+      "put": {
+        "description": "Saves all changes of the page together, as one entry in the history.",
+        "operationId": "save_game_organisation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganisationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save Game Organisation",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/playthroughs": {
+      "get": {
+        "operationId": "list_game_playthroughs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaythroughItem"
+                  },
+                  "title": "Response List Game Playthroughs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Game Playthroughs",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/possible-recordings": {
+      "get": {
+        "description": "Recordings without a game that may belong here. Answer with a correction or a refusal.",
+        "operationId": "list_possible_game_recordings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecordingItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Possible Game Recordings",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/recordings": {
+      "get": {
+        "operationId": "list_game_recordings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Game Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2200,
+                  "minimum": 1900,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "playthrough_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Playthrough Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest",
+                "name"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecordingItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Game Recordings",
+        "tags": [
+          "games"
         ]
       }
     },
@@ -10075,6 +14677,112 @@
         ]
       }
     },
+    "/api/playthroughs/{playthrough_id}": {
+      "get": {
+        "operationId": "get_playthrough",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playthrough_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playthrough Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaythroughDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Playthrough",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/playthroughs/{playthrough_id}/recordings": {
+      "post": {
+        "operationId": "add_playthrough_recordings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playthrough_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playthrough Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRecordingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Playthrough Recordings",
+        "tags": [
+          "games"
+        ]
+      }
+    },
     "/api/preferences": {
       "get": {
         "operationId": "get_preferences",
@@ -10152,6 +14860,622 @@
         "summary": "Save Preferences",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/recordings/new": {
+      "get": {
+        "description": "What the owner has not confirmed or dismissed yet.",
+        "operationId": "list_new_recordings",
+        "parameters": [
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecordingItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List New Recordings",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/review": {
+      "post": {
+        "description": "Confirms or corrects new recordings, all of them or none.",
+        "operationId": "review_recordings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Review Recordings",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/without-game": {
+      "get": {
+        "operationId": "list_recordings_without_game",
+        "parameters": [
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecordingItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Recordings Without Game",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/{recording_id}/date": {
+      "delete": {
+        "description": "Goes back to the date that the names give.",
+        "operationId": "clear_recording_date",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Clear Recording Date",
+        "tags": [
+          "games"
+        ]
+      },
+      "put": {
+        "operationId": "set_recording_date",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingDateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Set Recording Date",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/{recording_id}/meaning": {
+      "get": {
+        "description": "Its game, date, versions, links and corrections, each with the reason.",
+        "operationId": "get_recording_meaning",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Recording Meaning",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/{recording_id}/refuse-game": {
+      "post": {
+        "description": "Says that a possible game is not the right one. It is not suggested for this recording again.",
+        "operationId": "refuse_recording_game",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefusalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Refuse Recording Game",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/recordings/{recording_id}/title": {
+      "put": {
+        "operationId": "rename_recording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "recording_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Recording Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingTitleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rename Recording",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/versions/{content_id}/alignment": {
+      "put": {
+        "description": "The owner confirms by hand that this version runs together with the original.",
+        "operationId": "confirm_version_alignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlignmentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Confirm Version Alignment",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/versions/{content_id}/alignment-check": {
+      "post": {
+        "operationId": "check_version_alignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Check Version Alignment",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/api/versions/{content_id}/separate": {
+      "post": {
+        "operationId": "separate_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Content Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Separate Version",
+        "tags": [
+          "games"
         ]
       }
     }

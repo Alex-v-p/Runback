@@ -1,6 +1,6 @@
 """Which copies of a recording run on the same timeline, and how to convert a position between them.
 
-ASSUMPTION(B7): `rendition.offset_ms` is where the copy starts on the timeline of the recording, so
+`rendition.offset_ms` is where the copy starts on the timeline of the recording, so
 `recording position = copy position + offset_ms`. When a pair is confirmed, both renditions sit on
 the same recording; when it is undone, each is back on its own.
 """

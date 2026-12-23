@@ -37,7 +37,7 @@ class GameCounts(BaseModel):
     suggested_files: int = Field(0, description="The game is a suggestion the owner has not confirmed.")
 
 
-class GameYear(GameCounts):
+class LibraryGameYear(GameCounts):
     year: int | None = Field(description="Null for files without a certain date.")
     source_id: UUID
 
@@ -67,14 +67,16 @@ class LibraryGameAlias(BaseModel):
 class LibraryGameDetail(BaseModel):
     game: LibraryGame
     aliases: list[LibraryGameAlias]
-    by_year: list[GameYear] = Field(description="One row per year and source, oldest first, unknown last.")
+    by_year: list[LibraryGameYear] = Field(
+        description="One row per year and source, oldest first, unknown last."
+    )
 
 
 @dataclass
 class Collected:
     """What was counted for one game."""
 
-    years: list[GameYear] = field(default_factory=list)
+    years: list[LibraryGameYear] = field(default_factory=list)
     last_added_at: datetime | None = None
 
 
@@ -85,7 +87,7 @@ def list_games(db: Session, *, limit: int, cursor: str | None) -> GamePage:
     without_visible_files = _games_with_files(db) - collected.keys()
     games = [
         game
-        for game in db.scalars(select(Game).where(Game.merged_into_id.is_(None)))
+        for game in db.scalars(select(Game).where(Game.merged_into_id.is_(None), Game.removed_at.is_(None)))
         # A game is shown without files too, unless all it has is hidden or gone.
         if game.origin == "owner" or game.id not in without_visible_files
     ]
@@ -110,7 +112,7 @@ def open_game(db: Session, game_id: UUID) -> LibraryGameDetail:
     """An id of a game that was merged gives the game it was merged into."""
     game = current_games(db, [game_id]).get(game_id)
 
-    if game is None:
+    if game is None or game.removed_at is not None:
         raise NotFound("This game is not in the library.")
 
     collected = _collect(db, with_merged_games(db, [game_id]))
@@ -134,8 +136,10 @@ def open_game(db: Session, game_id: UUID) -> LibraryGameDetail:
 
 
 def find_shown_games(db: Session, game_ids: Collection[UUID]) -> dict[UUID, Game]:
-    """By current id, without the games whose files are all hidden or gone. Counts nothing, so it is fast."""
-    games = {game.id: game for game in current_games(db, game_ids).values()}
+    """By current id, without removed games and those whose files are all hidden or gone. Counts nothing,
+    so it is fast.
+    """
+    games = {game.id: game for game in current_games(db, game_ids).values() if game.removed_at is None}
     members = with_merged_games(db, games)
     belongs = GameAssignment.game_id == Game.id
     shown_entry = (
@@ -204,7 +208,7 @@ def _collect(db: Session, game_ids: Collection[UUID] | None) -> dict[UUID | None
 
     rows = db.execute(statement.group_by(GameAssignment.game_id, Entry.source_id, year)).all()
     current = current_games(db, (row.game_id for row in rows))
-    merged: dict[UUID | None, dict[tuple[int | None, UUID], GameYear]] = {}
+    merged: dict[UUID | None, dict[tuple[int | None, UUID], LibraryGameYear]] = {}
     collected: dict[UUID | None, Collected] = {}
 
     for row in rows:
@@ -212,7 +216,7 @@ def _collect(db: Session, game_ids: Collection[UUID] | None) -> dict[UUID | None
         game_id = values.pop("game_id")
         last_added_at = values.pop("last_added_at")
         current_id = current[game_id].id if game_id else None
-        counted = GameYear(**values)
+        counted = LibraryGameYear(**values)
         by_year = merged.setdefault(current_id, {})
         place = (counted.year, counted.source_id)
         # Two games that were merged can both have files of one year in one source.

@@ -12,7 +12,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 | `sources` | `content`, `content_match`, `entry_content` | Content identity: which bytes, possible matches that wait for a decision, and which entry held them when |
 | `media` | `media_probe`, `readable_range`, `derived_asset` | Facts about a video, and the files made from it |
 | `documents` | `image_info`, `document_info`, `document_page`, `text_recognition`, `document_reading` | Facts about images and PDFs, searchable page text, how far text recognition got per page, and reading that is busy or ended without a result |
-| `games` | `game`, `game_alias`, `game_rule`, `game_assignment`, `playthrough`, `recording`, `rendition`, `copy_candidate`, `companion_link` | Library meaning |
+| `games` | `game`, `game_alias`, `game_rule`, `game_assignment`, `playthrough`, `recording`, `rendition`, `copy_candidate`, `companion_link`, `dismissed_suggestion` | Library meaning |
 | `moments` | `moment` | Positions and intervals in a recording |
 | `library` | `bookmark`, `playback_position`, `opened_item`, `note`, `saved_search`, `browse_state` | What the owner makes while browsing |
 
@@ -42,7 +42,11 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A `recording` is one logical session of play. Every video content gets one with a single `rendition`, until a pair of copies is confirmed. PDFs and images never get one.
 - `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known. `image_info.taken_local` works the same way; `taken_utc_offset_minutes` is only set when the file states it.
 - `recording.game_origin` and `playthrough_origin` say who chose the value. `owner` also counts when the value is NULL: the owner took the recording out, and grouping must not put it back.
-- A pair of contents has one `copy_candidate` per relation and one `content_match` per reason, in either order. A rejected pair therefore stays rejected.
+- `recording.game_evidence` says why a recording has its game or none. `recording.reviewed_at` is set once the owner confirmed or dismissed it in the list of new recordings.
+- `game.removed_at` and `playthrough.removed_at` mark a game whose creation was undone and a playthrough that was taken apart. The rows stay for history and undo, and no list shows them. `playthrough.folder_entry_id` is the folder it was suggested from.
+- A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason, in either order. A rejected pair therefore stays rejected.
+- `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
+- `dismissed_suggestion` holds the questions the owner does not want to see again, by key.
 - A page has at most one `document_page` per `text_source`: embedded text and recognised text (`ocr`) live side by side and neither replaces the other. An image is page 1.
 - `document_reading` says why nothing is known about a file yet, such as an offline source. That is never damage. The row goes away once the file is read.
 - Of a long PDF, text is read up to page 2000, and pictures and text recognition stop at page 500 (`document_info.recognition_read_to`). The API reports the pages that were left out.
@@ -50,7 +54,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes.
 - `bookmark.deleted_at`, `note.deleted_at` and `saved_search.deleted_at` mark what the owner removed. The rows stay, so a removal can be undone.
 - `rendition.offset_ms` is where that copy starts on the timeline of its recording. Copies share the playback position, bookmarks and links only through a `verified` alignment.
-- `game_rule` holds owner corrections only; a folder rule points at the directory's entry. A NULL `game_id` there means "not a game, or unknown". `game_assignment` is the result: it can be recomputed at any time, and rules always win.
+- `game_rule` holds owner corrections only; a folder rule points at the directory's entry. A NULL `game_id` there means "not a game, or unknown". `game_assignment` is the result: it can be recomputed at any time, and rules always win. `game_rule.content_id` is the version of the file the owner judged, for a rule about one file.
 
 ## History and jobs
 
