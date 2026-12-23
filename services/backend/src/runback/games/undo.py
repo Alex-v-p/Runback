@@ -6,11 +6,13 @@ differ. What follows from the restored values is worked out once, just before th
 The rule for the owner's grouping: an undo only gives a place back that the undone decision itself changed,
 and that no later decision touched. Every other place stays as it is now, also when its recording has
 another game than its playthrough after the undo. When a place cannot be given back, a later one would get
-lost, or a playthrough would be in a game that was removed, the whole undo is refused and nothing changes.
+lost, or a playthrough would end up in a removed game, the whole undo is refused and nothing changes. A place
+that a folder suggests counts as well: history never says that a recording went back when it did not.
 `_refuse_to_lose_places` is the only place that decides about this, and nothing in this module takes a
 recording out of a playthrough by itself.
 """
 
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -18,13 +20,13 @@ from typing import Any
 from uuid import UUID
 
 from pydantic_core import to_jsonable_python
-from sqlalchemy import ColumnElement, and_, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
 from sqlalchemy import event as orm_events
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from runback.activity.models import ActivityEvent
 from runback.activity.service import APP
-from runback.activity.undo import changed_field
+from runback.activity.undo import UNDO_KEY_PREFIX, changed_field
 from runback.core.db import Base
 from runback.core.errors import Conflict
 from runback.core.names import name_key
@@ -52,6 +54,7 @@ from runback.games.models import (
 from runback.games.pairs import check_alignment
 from runback.games.refresh import lock_library, refresh_library
 from runback.games.titlebook import TitleBook
+from runback.games.titles import is_run_name
 from runback.sources.models import Entry, EntryContent
 
 # Keys of `Session.info`, for the work that waits for the commit.
@@ -81,7 +84,8 @@ class Difference:
 
     # The value it had then.
     before: Any
-    # The event that gave it the present value.
+    # The event that gave it the present value. An undo that brought an older value back since the decision
+    # does not count: then it is the event that first gave that value.
     changed_by: ActivityEvent
 
 
@@ -91,6 +95,8 @@ class Restored:
 
     # The oldest undone decision: for a part, the whole decision.
     oldest: ActivityEvent
+    # Playthroughs that no game page showed before the undo either.
+    unreachable_before: set[UUID]
     # Contents that went to another recording.
     contents: set[UUID] = field(default_factory=set)
     # Recordings whose place was put back, with the playthrough they were in before the undo.
@@ -122,6 +128,16 @@ def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> M
         else:
             values[name] = read_field(row, field_name)
 
+            # A suggestion follows its folder without a decision, also while it is out of use. The refresh
+            # gives it the right game again once it is back in use.
+            if (
+                isinstance(row, Playthrough)
+                and field_name == "game_id"
+                and row.origin == "suggested"
+                and row.removed_at is not None
+            ):
+                values[name] = (event.changes or {})[name]["after"]
+
             # Without the row, newer decisions would lead to something that is gone.
             if field_name == ACTIVE and values[name] and _used_elsewhere(db, row, event):
                 values[name] = "in use"
@@ -131,7 +147,7 @@ def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> M
                 isinstance(row, Playthrough)
                 and field_name == "origin"
                 and values[name] == "owner"
-                and _has_other_placements(db, row, event)
+                and _has_later_placements(db, row, event)
             ):
                 values[name] = "in use"
 
@@ -140,11 +156,11 @@ def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> M
 
 def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any]) -> None:
     """Puts the values back."""
-    whole = db.get_one(ActivityEvent, event.parent_event_id) if event.parent_event_id else event
+    whole = _whole_decision(db, event)
     restored: Restored | None = db.info.get(RESTORED)
 
     if restored is None:
-        restored = db.info[RESTORED] = Restored(whole)
+        restored = db.info[RESTORED] = Restored(whole, _unreachable_playthroughs(db))
 
     restored.oldest = min(restored.oldest, whole, key=lambda item: (item.occurred_at, item.id))
 
@@ -229,7 +245,10 @@ def _refuse_to_lose_places(db: Session, restored: Restored) -> None:
     differences = _changed_since(db, restored.oldest)
     titles = TitleBook(db)
 
-    for playthrough_id in sorted(restored.playthroughs):
+    # Also those that this undo did not restore: the game may go while the playthrough stays behind.
+    left_behind = _unreachable_playthroughs(db) - restored.unreachable_before
+
+    for playthrough_id in sorted(restored.playthroughs | left_behind):
         playthrough = db.get_one(Playthrough, playthrough_id)
 
         if playthrough.removed_at is not None:
@@ -237,8 +256,8 @@ def _refuse_to_lose_places(db: Session, restored: Restored) -> None:
         elif titles.final(playthrough.game_id) is None:
             game = db.get_one(Game, playthrough.game_id)
             raise Conflict(
-                f"“{playthrough.title}” would be in the game “{game.title}”, which was removed when another"
-                " change was undone. Everything stays as it is now.",
+                f"“{playthrough.title}” would end up in the game “{game.title}”, which would not be in the"
+                " library. Everything stays as it is now.",
                 code="undo_game_removed",
             )
 
@@ -255,12 +274,26 @@ def _refuse_to_lose_places(db: Session, restored: Restored) -> None:
                 code="undo_changed_since",
             )
 
-    for recording in _returned_recordings(db, restored):
-        playthrough = db.get_one(Playthrough, recording.playthrough_id)
+    # The owner sees the recording that it became part of, and that one would stay where it is.
+    for recording_id in sorted(restored.placed.keys() - restored.joined):
+        recording = db.get_one(Recording, recording_id)
 
+        if recording.merged_into_id is not None:
+            raise Conflict(
+                f"“{recording_label(db, recording)}” became part of another recording since, so it cannot go"
+                " back to its earlier place. Separate that copy first.",
+                code="undo_place_does_not_fit",
+            )
+
+    for recording, playthrough in _returned_recordings(db, restored):
         if playthrough.removed_at is not None:
             taken_apart = differences.get(("playthrough", str(playthrough.id), ACTIVE))
             causes = [] if taken_apart is None else [taken_apart]
+
+            # Before the decision its folder did not suggest this playthrough either.
+            if not causes and recording.playthrough_id is None:
+                continue
+
             reason = "that playthrough was taken apart"
             by_hand = "You can put it in another playthrough by hand."
         else:
@@ -298,19 +331,75 @@ def _refuse_when_in_use(
     )
 
 
-def _returned_recordings(db: Session, restored: Restored) -> list[Recording]:
-    """The recordings that this undo puts in a playthrough."""
-    rows = [db.get_one(Recording, item) for item in sorted(restored.placed.keys() | restored.separated)]
+def _unreachable_playthroughs(db: Session) -> set[UUID]:
+    """Playthroughs in use that hold the owner's grouping while their game was removed: no page shows them."""
+    titles = TitleBook(db)
+    in_use = db.scalars(
+        select(Playthrough).where(
+            Playthrough.removed_at.is_(None),
+            or_(Playthrough.origin == "owner", _holds_owner_placements()),
+        )
+    )
 
-    return [
-        recording
-        for recording in rows
-        if recording.merged_into_id is None
-        and recording.playthrough_origin == "owner"
-        and recording.playthrough_id is not None
-        # Another number within the same playthrough always fits.
-        and (recording.id in restored.separated or recording.playthrough_id != restored.placed[recording.id])
-    ]
+    return {playthrough.id for playthrough in in_use if titles.final(playthrough.game_id) is None}
+
+
+def _returned_recordings(db: Session, restored: Restored) -> list[tuple[Recording, Playthrough]]:
+    """The recordings that this undo gives an earlier place, with the playthrough they belong in then.
+
+    When a suggestion applies again and gives no playthrough, it is the one that the folder stands for.
+    """
+    found: list[tuple[Recording, Playthrough]] = []
+
+    for recording_id in sorted(restored.placed.keys() | restored.separated):
+        recording = db.get_one(Recording, recording_id)
+
+        if recording.merged_into_id is not None:
+            continue
+
+        playthrough: Playthrough | None = None
+
+        if recording.playthrough_id is None:
+            # The owner may also have said that it belongs in none.
+            if recording.playthrough_origin != "owner":
+                playthrough = _folder_playthrough(db, recording)
+        elif recording.playthrough_origin == "owner" and (
+            recording.id in restored.separated
+            # Another number within the same playthrough always fits.
+            or recording.playthrough_id != restored.placed[recording.id]
+        ):
+            playthrough = db.get_one(Playthrough, recording.playthrough_id)
+
+        if playthrough is not None:
+            found.append((recording, playthrough))
+
+    return found
+
+
+def _folder_playthrough(db: Session, recording: Recording) -> Playthrough | None:
+    """The playthrough that stands for the nearest run folder of this recording, also when out of use."""
+    contents = select(Rendition.content_id).where(Rendition.recording_id == recording.id)
+    files = db.scalars(
+        select(Entry)
+        .where(Entry.kind == "file", Entry.presence == "present", Entry.content_id.in_(contents))
+        .order_by(Entry.source_id, Entry.relative_path, Entry.id)
+    ).all()
+
+    for entry in files:
+        folder = db.get(Entry, entry.parent_id) if entry.parent_id else None
+
+        while folder is not None:
+            if is_run_name(folder.name):
+                playthrough = db.scalars(
+                    select(Playthrough).where(Playthrough.folder_entry_id == folder.id).limit(1)
+                ).one_or_none()
+
+                if playthrough is not None:
+                    return playthrough
+
+            folder = db.get(Entry, folder.parent_id) if folder.parent_id else None
+
+    return None
 
 
 def _advice(causes: Iterable[Difference], decision: ActivityEvent, by_hand: str) -> str:
@@ -334,8 +423,11 @@ def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Differen
     """The followed fields that differ from just before this decision. What was changed and put back does
     not differ, however that came about.
     """
-    found: dict[Field, Difference] = {}
-    own_ids: set[UUID] = set()
+    values_before: dict[Field, Any] = {}
+    # What gave each field its value, or None while it has the value from before the decision.
+    causes: dict[Field, ActivityEvent | None] = {}
+    # The same, from just before each event: an undo of that event brings it back.
+    earlier_causes: dict[tuple[UUID, Field], ActivityEvent | None] = {}
     events = db.scalars(
         select(ActivityEvent)
         .where(
@@ -347,8 +439,7 @@ def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Differen
     )
 
     for event in events:
-        if _belongs_to(event, decision):
-            own_ids.add(event.id)
+        is_undo = event.idempotency_key == f"{UNDO_KEY_PREFIX}{event.corrects_event_id}"
 
         for name, change in (event.changes or {}).items():
             changed = _parse(event, name)
@@ -357,18 +448,18 @@ def _changed_since(db: Session, decision: ActivityEvent) -> dict[Field, Differen
             if (row_type, field_name) not in FOLLOWED_FIELDS:
                 continue
 
-            earlier = found.get(changed)
+            values_before.setdefault(changed, change["before"])
 
-            if earlier is None:
-                found[changed] = Difference(change["before"], event)
-            elif event.corrects_event_id not in own_ids:
-                # Taking a part of the decision back does not explain what the rest of it still changes.
-                found[changed] = Difference(earlier.before, event)
+            if is_undo and event.corrects_event_id and (event.corrects_event_id, changed) in earlier_causes:
+                causes[changed] = earlier_causes[event.corrects_event_id, changed]
+            else:
+                earlier_causes[event.id, changed] = causes.get(changed)
+                causes[changed] = event
 
     return {
-        changed: difference
-        for changed, difference in found.items()
-        if _present_value(db, changed) != difference.before
+        changed: Difference(values_before[changed], cause)
+        for changed, cause in causes.items()
+        if cause is not None and _present_value(db, changed) != values_before[changed]
     }
 
 
@@ -389,11 +480,20 @@ def _causes_of_other_game(
     differences: Mapping[Field, Difference],
     titles: TitleBook,
 ) -> list[Difference]:
-    """The differences that gave the recording another game than its playthrough. None when they agree."""
+    """The differences that gave the recording another game than its playthrough. None when they agree.
+
+    A decision that ended had linked two games, and several can form a chain: one folder was corrected to
+    a game that was merged into the next one. Every link between the two games is then a cause.
+    """
     if recording.game_id is None or recording.game_id == playthrough.game_id:
         return []
 
-    both = {recording.game_id, titles.final_id(playthrough.game_id)}
+    def final_id(game_id: UUID) -> UUID:
+        # A removed game can still be a step in between.
+        return titles.final_id(game_id) or game_id
+
+    recording_game_id = final_id(recording.game_id)
+    playthrough_game_id = final_id(playthrough.game_id)
     contents = select(Rendition.content_id).where(Rendition.recording_id == recording.id)
     held = select(EntryContent.entry_id).where(EntryContent.content_id.in_(contents))
     # Also files that are gone or hold other bytes now: the recording keeps the game they gave it.
@@ -405,43 +505,78 @@ def _causes_of_other_game(
     }
     folder_keys = {name_key(name) for entry in files.values() for name in entry.relative_path.split("/")[:-1]}
 
-    def explains(changed: Field, before: Any) -> bool:
-        row_type, row_id, field_name = changed
+    causes: list[Difference] = []
+    links: list[tuple[UUID, UUID, Difference]] = []
 
-        if row_type == "game":
+    for (row_type, row_id, field_name), difference in differences.items():
+        # The game that this difference leads to now, or led to before it ended.
+        linked_game_id: UUID | None = None
+        is_cause = False
+
+        if row_type == "game" and field_name == "merged_into_id":
             game = db.get_one(Game, UUID(row_id))
 
-            if game.merged_into_id is None:
-                # Taken apart again: one has the recording and the other the playthrough.
-                return both <= {game.id, titles.final_id(UUID(before))}
+            if difference.before is not None:
+                links.append((final_id(game.id), final_id(UUID(difference.before)), difference))
 
-            return game.title_key in folder_keys and titles.final_id(game.id) in both
-
-        if row_type == "game_alias":
+            if game.merged_into_id is not None and game.title_key in folder_keys:
+                linked_game_id = final_id(game.id)
+        elif row_type == "game_alias":
             alias = db.get(GameAlias, UUID(row_id))
 
-            # Without the row its name is not known any more, so any name that was taken away counts.
-            return alias is None or (
-                alias.alias_key in folder_keys and titles.final_id(alias.game_id) in both
-            )
-
-        if row_type == "game_rule":
+            if alias is None:
+                # Without the row its name is not known any more, so any name that was taken away counts.
+                is_cause = True
+            elif alias.alias_key in folder_keys:
+                linked_game_id = final_id(alias.game_id)
+        elif row_type == "game_rule":
             rule = db.get_one(GameRule, UUID(row_id))
-            # A correction that ended had given the recording the game of the playthrough.
-            game_id = recording.game_id if rule.revoked_at is None else playthrough.game_id
 
-            return titles.final_id(rule.game_id) == titles.final_id(game_id) and _is_about(
-                db, rule, recording, files.keys()
-            )
+            if rule.game_id is not None and _is_about(db, rule, recording, files.keys()):
+                rule_game_id = final_id(rule.game_id)
 
-        if field_name == "recording_id":
+                # One in use gave the recording its present game, and one that ended gave it another one.
+                if (rule.revoked_at is None) == (rule_game_id == recording_game_id):
+                    linked_game_id = rule_game_id
+        elif row_type == "rendition":
             version = db.get_one(Rendition, UUID(row_id))
+            is_cause = str(recording.id) in (difference.before, str(version.recording_id))
 
-            return str(recording.id) in (before, str(version.recording_id))
+        if linked_game_id == recording_game_id:
+            is_cause = True
+        elif linked_game_id is not None:
+            links.append((recording_game_id, linked_game_id, difference))
 
-        return False
+        if is_cause:
+            causes.append(difference)
 
-    return [difference for changed, difference in differences.items() if explains(changed, difference.before)]
+    return causes + _links_between(recording_game_id, playthrough_game_id, links)
+
+
+def _links_between(
+    start: UUID, end: UUID, links: Sequence[tuple[UUID, UUID, Difference]]
+) -> list[Difference]:
+    """The links on the shortest way from one game to the other. None when they are not connected."""
+    ways: dict[UUID, list[Difference]] = {start: []}
+    waiting = deque([start])
+
+    while waiting:
+        game_id = waiting.popleft()
+
+        if game_id == end:
+            return ways[game_id]
+
+        for one, other, difference in links:
+            if game_id not in (one, other):
+                continue
+
+            next_id = other if game_id == one else one
+
+            if next_id not in ways:
+                ways[next_id] = [*ways[game_id], difference]
+                waiting.append(next_id)
+
+    return []
 
 
 def _is_about(db: Session, rule: GameRule, recording: Recording, file_ids: Iterable[UUID]) -> bool:
@@ -464,9 +599,30 @@ def _target_of(rule: GameRule) -> CorrectionTarget:
 # ---------------------------------------------------------------- rows in use
 
 
-def _has_other_placements(db: Session, playthrough: Playthrough, event: ActivityEvent) -> bool:
-    """Whether the owner put recordings in this playthrough outside this decision."""
-    return _is_used_by(db, event, [(Recording, _placed_by_owner_in(playthrough))])
+def _has_later_placements(db: Session, playthrough: Playthrough, event: ActivityEvent) -> bool:
+    """Whether a recording got its present place in this playthrough from a decision after this one."""
+    members = db.scalars(select(Recording.id).where(_placed_by_owner_in(playthrough))).all()
+
+    if not members:
+        return False
+
+    decision = _whole_decision(db, event)
+    differences = _changed_since(db, decision)
+    places = [differences.get(("recording", str(item), OWN_PLACE)) for item in members]
+
+    return any(place is not None and not _belongs_to(place.changed_by, decision) for place in places)
+
+
+def _holds_owner_placements() -> ColumnElement[bool]:
+    return (
+        select(Recording.id)
+        .where(
+            Recording.playthrough_id == Playthrough.id,
+            Recording.playthrough_origin == "owner",
+            Recording.merged_into_id.is_(None),
+        )
+        .exists()
+    )
 
 
 def _placed_by_owner_in(playthrough: Playthrough) -> ColumnElement[bool]:
@@ -482,6 +638,16 @@ def _used_elsewhere(db: Session, row: Base, event: ActivityEvent) -> bool:
     uses: list[tuple[Any, Any]]
 
     if isinstance(row, Game):
+        # As a suggestion again, a playthrough can still hold what the owner put in it.
+        suggested = select(Playthrough).where(
+            Playthrough.game_id == row.id,
+            Playthrough.origin == "suggested",
+            Playthrough.removed_at.is_(None),
+        )
+
+        if any(_has_later_placements(db, item, event) for item in db.scalars(suggested)):
+            return True
+
         uses = [
             (GameRule, (GameRule.game_id == row.id) & GameRule.revoked_at.is_(None)),
             (Game, Game.merged_into_id == row.id),
@@ -522,15 +688,27 @@ def _is_used_by(db: Session, event: ActivityEvent, uses: Sequence[tuple[Any, Any
 
 
 def _rows_of_decision(db: Session, event: ActivityEvent) -> set[tuple[str, str]]:
-    """The rows that the decision changed, in all of its parts."""
+    """The rows that the decision changed, without the parts that were undone: what refers to something
+    through those rows now, came later.
+    """
     whole_id = event.parent_event_id or event.id
+    undoing = aliased(ActivityEvent)
+    was_undone = (
+        select(undoing.id)
+        .where(undoing.idempotency_key == func.concat(UNDO_KEY_PREFIX, ActivityEvent.id))
+        .exists()
+    )
     items = db.scalars(
         select(ActivityEvent).where(
-            or_(ActivityEvent.id == whole_id, ActivityEvent.parent_event_id == whole_id)
+            or_(ActivityEvent.id == whole_id, ActivityEvent.parent_event_id == whole_id), ~was_undone
         )
     )
 
     return {_parse(item, name)[:2] for item in items for name in item.changes or {}}
+
+
+def _whole_decision(db: Session, event: ActivityEvent) -> ActivityEvent:
+    return db.get_one(ActivityEvent, event.parent_event_id) if event.parent_event_id else event
 
 
 def _parse(event: ActivityEvent, name: str) -> Field:

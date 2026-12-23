@@ -6,7 +6,7 @@ around each decision, not from the history that the app uses itself.
 
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -51,6 +51,8 @@ class Snapshot:
 
     # By recording: the owner's own place, or None while a suggestion applies.
     places: dict[UUID, Any]
+    # By recording: the playthrough that shows it, also when that is a suggestion.
+    shown: dict[UUID, UUID | None]
     # By recording: the one it became part of.
     joined: dict[UUID, UUID | None]
     games: dict[UUID, UUID | None]
@@ -77,8 +79,14 @@ class Snapshot:
         return {item for item, found in self.shown_in().items() if not self.playthroughs[found][-1]}
 
     def in_removed_game(self) -> set[UUID]:
-        """Playthroughs in use that no page shows."""
-        return {item for item, row in self.playthroughs.items() if row[-1] and row[0] not in self.live_games}
+        """Playthroughs with the owner's grouping that no page shows."""
+        holding = set(self.shown_in().values())
+
+        return {
+            item
+            for item, (game_id, _, _, origin, in_use) in self.playthroughs.items()
+            if in_use and game_id not in self.live_games and (origin == "owner" or item in holding)
+        }
 
     def in_playthrough_of_another_game(self) -> set[UUID]:
         return {
@@ -95,9 +103,14 @@ class Decision:
     before: Snapshot
     after: Snapshot
     is_undone: bool = False
+    # Places that went back when a part was undone by itself.
+    given_back: set[UUID] = field(default_factory=set)
 
     def changed_places(self) -> set[UUID]:
-        return {item for item, place in self.after.places.items() if place != self.before.places[item]}
+        """Without what was given back already."""
+        changed = {item for item, place in self.after.places.items() if place != self.before.places[item]}
+
+        return changed - self.given_back
 
     def changed_joins(self) -> set[UUID]:
         return {item for item, into_id in self.after.joined.items() if into_id != self.before.joined[item]}
@@ -106,8 +119,12 @@ class Decision:
 class Owner:
     """Takes random decisions, through the same functions as the app."""
 
-    def __init__(self, library: Library, seed: int, *, is_small: bool = False) -> None:
-        """`is_small`: one game with few files, so that more decisions are about the same recordings."""
+    def __init__(
+        self, library: Library, seed: int, *, is_small: bool = False, has_runs: bool = False
+    ) -> None:
+        """`is_small`: one game with few files, so that more decisions are about the same recordings.
+        `has_runs`: also run folders, so that some playthroughs and places are suggestions.
+        """
         self.library = library
         self.db = library.db
         self.random = random.Random(seed)
@@ -128,6 +145,10 @@ class Owner:
                     path = f"2024/{game}/{folder}take {take}.mp4"
                     self.files.append(library.file(path, seconds=seconds + 0.8 * step))
 
+            if has_runs:
+                for take in (4, 5):
+                    self.files.append(library.file(f"2024/{game}/Run A/take {take}.mp4", seconds=60 * take))
+
         library.refresh()
         self.db.commit()
 
@@ -137,6 +158,7 @@ class Owner:
 
         return Snapshot(
             places={item.id: read_field(item, OWN_PLACE) for item in recordings},
+            shown={item.id: item.playthrough_id for item in recordings},
             joined={item.id: item.merged_into_id for item in recordings},
             games={item.id: item.game_id for item in recordings},
             playthroughs={
@@ -353,6 +375,52 @@ class Owner:
 
         return True
 
+    def undo_a_part(self, decision: Decision) -> bool:
+        """One line of a decision. Whether it was possible."""
+        parts = self.db.scalars(
+            select(ActivityEvent.id)
+            .where(ActivityEvent.parent_event_id == decision.event_id)
+            .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
+        ).all()
+
+        # One acceptance can move an original twice, and then a part goes back to a place in between.
+        if not parts or decision.name == "accept_copies":
+            return False
+
+        before = self.snapshot()
+        self.db.commit()
+
+        try:
+            undo(self.db, self.random.choice(parts))
+        except CannotUndo:
+            self.db.rollback()
+            assert self.snapshot() == before
+            return False
+
+        after = self.snapshot()
+        changed = {item for item, place in after.places.items() if place != before.places[item]}
+        story = (decision.name, [item.name for item in self.decisions])
+        assert changed <= decision.changed_places(), story
+        assert not changed & self._touched_after(decision), story
+        assert all(after.places[item] == decision.before.places[item] for item in changed), story
+        self._check_reachable(before, after, story)
+        decision.given_back |= changed
+
+        return True
+
+    def _touched_after(self, decision: Decision) -> set[UUID]:
+        """The places that a later decision changed, as far as it still stands."""
+        later = self.decisions[self.decisions.index(decision) + 1 :]
+
+        return {item for other in later if not other.is_undone for item in other.changed_places()}
+
+    def _check_reachable(self, before: Snapshot, after: Snapshot, story: object) -> None:
+        # Every playthrough can be reached from the page of a game.
+        assert not after.in_removed_game(), story
+
+        # No playthrough goes while it holds recordings, and none comes back in one that is gone.
+        assert after.in_removed_playthrough() <= before.in_removed_playthrough(), story
+
     def _check_undone(self, decision: Decision, before: Snapshot, after: Snapshot) -> None:
         places, joins = decision.changed_places(), decision.changed_joins()
         story = [f"{'undone ' if item.is_undone else ''}{item.name}" for item in self.decisions]
@@ -365,19 +433,17 @@ class Owner:
             assert after.joined[item] == expected_join, (decision.name, story)
 
         # None of those had been touched by a later decision that still stands.
-        later = self.decisions[self.decisions.index(decision) + 1 :]
-        touched = {item for other in later if not other.is_undone for item in other.changed_places()}
+        touched = self._touched_after(decision)
         assert not places & touched, (decision.name, story)
 
         # A copy that is joined again would hide the place that the owner gave it since.
         hidden = before.shown_in().keys() - after.shown_in().keys()
         assert not hidden & touched, (decision.name, story)
 
-        # Every playthrough can be reached from the page of a game.
-        assert not after.in_removed_game(), (decision.name, story)
+        # A place only counts as given back when the owner sees the recording there.
+        assert all(after.joined[item] is None or item in joins for item in places), (decision.name, story)
 
-        # No playthrough goes while it holds recordings, and none comes back in one that is gone.
-        assert after.in_removed_playthrough() <= before.in_removed_playthrough(), (decision.name, story)
+        self._check_reachable(before, after, (decision.name, story))
 
     # ------------------------------------------------------------ choices
 
@@ -510,10 +576,40 @@ def test_decisions_about_the_same_recordings_are_undone_in_any_order(library: Li
             owner.undo(decision)
 
 
-@pytest.mark.parametrize("seed", range(100, 112))
-def test_undoing_everything_newest_first_goes_back_to_the_start(library: Library, seed: int):
+@pytest.mark.parametrize("seed", [*range(300, 330), 5050])
+def test_suggested_playthroughs_and_single_parts_keep_the_rule(library: Library, seed: int):
+    """A part can be undone by itself, so a suggested playthrough can hold places of the owner."""
+    owner = Owner(library, seed, is_small=seed % 2 == 0, has_runs=True)
+
+    for _ in range(DECISIONS_PER_SEQUENCE):
+        owner.decide()
+        standing = [item for item in owner.decisions if not item.is_undone]
+
+        if not standing or owner.random.random() > 0.7:
+            continue
+
+        decision = owner.random.choice(standing)
+
+        if owner.random.random() < 0.6:
+            owner.undo_a_part(decision)
+            continue
+
+        # Without a playthrough before, a folder may suggest one now that it did not then.
+        returning = {item for item in decision.changed_places() if decision.before.shown[item] is not None}
+
+        if owner.undo(decision):
+            # History says that these went back, so they are where they were.
+            after = owner.snapshot()
+            assert {item: after.shown[item] for item in returning} == {
+                item: decision.before.shown[item] for item in returning
+            }
+
+
+@pytest.mark.parametrize("has_runs", [False, True])
+@pytest.mark.parametrize("seed", [*range(100, 112), 2043])
+def test_undoing_everything_newest_first_goes_back_to_the_start(library: Library, seed: int, has_runs: bool):
     """Refusing is safe, but it may never happen without a newer change."""
-    owner = Owner(library, seed)
+    owner = Owner(library, seed, has_runs=has_runs)
     start = owner.snapshot()
 
     for _ in range(DECISIONS_PER_SEQUENCE):
