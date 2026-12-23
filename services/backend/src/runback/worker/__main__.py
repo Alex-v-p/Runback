@@ -9,6 +9,9 @@ import threading
 
 from sqlalchemy.exc import OperationalError
 
+# Before any thread starts: a job row refers to the tables of other features, and SQLAlchemy can only
+# save it when all their models are loaded.
+import runback.features  # noqa: F401
 from runback.core.config import Settings, get_settings
 from runback.core.db import configure_database, create_database_engine, session_scope
 from runback.core.errors import StartupRefused

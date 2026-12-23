@@ -1,6 +1,8 @@
 """A whole worker: several slots, upkeep, stopping. Needs real commits, because each slot is a thread."""
 
 import multiprocessing
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -247,6 +249,19 @@ def test_a_worker_waits_for_a_database_that_is_down_at_the_start(monkeypatch: py
 
     assert worker_process.prepare_database(get_settings(), threading.Event())
     assert next(failures, None) is None
+
+
+def test_a_worker_knows_every_table_before_it_takes_a_job():
+    # In a new process: this one has loaded all features already.
+    code = (
+        "import runback.worker.__main__\n"
+        "from runback.jobs.models import Job\n"
+        "assert Job.__table__.c.source_id.references(Job.metadata.tables['source'].c.id)\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
 
 
 def run_worker_process(database_url: str, scratch_root: Path, lease: timedelta) -> None:
