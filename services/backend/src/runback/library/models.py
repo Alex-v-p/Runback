@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from runback.core import clock
 from runback.core.db import Base, Json
 from runback.core.ids import new_id
+from runback.library import indexes as indexes  # Registers them with the tables they are on.
 
 
 class Bookmark(Base):
@@ -21,8 +22,9 @@ class Bookmark(Base):
     __tablename__ = "bookmark"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
-    moment_id: Mapped[UUID | None] = mapped_column(ForeignKey("moment.id"))
-    entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"))
+    # Plain indexes besides the partial ones below: foreign key checks and undo also see removed rows.
+    moment_id: Mapped[UUID | None] = mapped_column(ForeignKey("moment.id"), index=True)
+    entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
     content_id: Mapped[UUID | None] = mapped_column(ForeignKey("content.id"), index=True)
     # Starts at 1, like `document_page.page_number`.
     page_number: Mapped[int | None]
@@ -67,7 +69,9 @@ class PlaybackPosition(Base):
     finished: Mapped[bool] = mapped_column(default=False)
     # Taken out of "continue watching" by the owner; the position itself stays.
     dismissed_at: Mapped[datetime | None]
-    updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now, index=True)
+    # When the owner was there. No `onupdate`: the latest position among copies wins, so dismissing
+    # an old one must not make it the latest.
+    updated_at: Mapped[datetime] = mapped_column(default=clock.now, index=True)
 
 
 class OpenedItem(Base):
@@ -89,6 +93,8 @@ class Note(Base):
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+    # Removed by the owner, who can undo it.
+    deleted_at: Mapped[datetime | None]
 
     __table_args__ = (
         CheckConstraint("num_nonnulls(content_id, entry_id, recording_id) >= 1", name="has_target"),
@@ -105,6 +111,8 @@ class SavedSearch(Base):
     sort: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+    # Removed by the owner, who can undo it.
+    deleted_at: Mapped[datetime | None]
 
 
 class BrowseState(Base):

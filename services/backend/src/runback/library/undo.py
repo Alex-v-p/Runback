@@ -1,0 +1,223 @@
+"""Undoing a change the owner made here. It is a new event that points at the one it corrects.
+
+Allowed without a time limit, as long as the same fields still hold what that change put there.
+"""
+
+from collections.abc import Callable
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from runback.activity.models import ActivityEvent
+from runback.core.db import Json
+from runback.core.errors import Conflict, NotFound
+from runback.library import bookmarks, earlier_versions, notes, saved_searches
+from runback.library.history import record_change
+from runback.library.models import Bookmark, Note, SavedSearch
+from runback.library.saved_searches import SavedSearchEdit
+from runback.moments.models import Moment
+
+
+class UndoResult(BaseModel):
+    event_id: UUID = Field(description="The new event. Undoing this one does the change again.")
+
+
+def undo(db: Session, event_id: UUID) -> UndoResult:
+    # Locked, so that pressing undo twice corrects the event once.
+    event = db.scalar(select(ActivityEvent).where(ActivityEvent.id == event_id).with_for_update())
+    undo_change = UNDO_BY_ACTION.get(event.action) if event else None
+
+    if event is None or event.outcome != "succeeded" or undo_change is None:
+        raise NotFound("There is nothing to undo for this change.", code="nothing_to_undo")
+
+    if db.scalar(select(ActivityEvent.id).where(ActivityEvent.corrects_event_id == event_id).limit(1)):
+        raise Conflict("This change was undone already.", code="already_undone")
+
+    return UndoResult(event_id=undo_change(db, event))
+
+
+def _undo_bookmark_added(db: Session, event: ActivityEvent) -> UUID:
+    changes = _changes(event)
+    holder = _bookmark_text(db, _target(event))
+    _require_unchanged(holder, {name: changes[name] for name in ("title", "note")})
+
+    return bookmarks.remove_bookmark(db, _target(event), corrects_event_id=event.id).event_id
+
+
+def _undo_bookmarks_added(db: Session, event: ActivityEvent) -> UUID:
+    ids = [UUID(bookmark_id) for bookmark_id in _changes(event)["bookmark_ids"]]
+    # Bookmarks removed one by one since then are gone already.
+    live = db.scalars(
+        select(Bookmark).where(Bookmark.id.in_(ids), Bookmark.deleted_at.is_(None)).with_for_update()
+    ).all()
+
+    if any(bookmark.title or bookmark.note for bookmark in live):
+        raise _changed_since()
+
+    group = record_change(
+        db,
+        "bookmarks.removed",
+        target_type="bookmark_group",
+        target_id=_target(event),
+        target_label=None,
+        summary=event.summary,
+        changes={"bookmark_ids": [bookmark.id for bookmark in live]},
+        corrects_event_id=event.id,
+    )
+
+    for bookmark in live:
+        bookmarks.remove_bookmark(db, bookmark.id, parent_event_id=group.id)
+
+    return group.id
+
+
+def _undo_bookmarks_removed(db: Session, event: ActivityEvent) -> UUID:
+    ids = [UUID(bookmark_id) for bookmark_id in _changes(event)["bookmark_ids"]]
+    group = record_change(
+        db,
+        "bookmarks.added",
+        target_type="bookmark_group",
+        target_id=_target(event),
+        target_label=None,
+        summary=event.summary,
+        changes={"bookmark_ids": ids},
+        corrects_event_id=event.id,
+    )
+
+    for bookmark_id in ids:
+        bookmarks.restore_bookmark(db, bookmark_id, parent_event_id=group.id)
+
+    return group.id
+
+
+def _undo_bookmark_changed(db: Session, event: ActivityEvent) -> UUID:
+    changes = _changes(event)
+    _require_unchanged(_bookmark_text(db, _target(event)), changes)
+    before = {name: values[0] for name, values in changes.items()}
+    change = bookmarks.change_bookmark(db, _target(event), before, corrects_event_id=event.id)
+
+    return _made(change.event_id)
+
+
+def _undo_bookmark_removed(db: Session, event: ActivityEvent) -> UUID:
+    return _made(bookmarks.restore_bookmark(db, _target(event), corrects_event_id=event.id).event_id)
+
+
+def _undo_bookmark_restored(db: Session, event: ActivityEvent) -> UUID:
+    return bookmarks.remove_bookmark(db, _target(event), corrects_event_id=event.id).event_id
+
+
+def _undo_note_added(db: Session, event: ActivityEvent) -> UUID:
+    _require_unchanged(_live(db.get(Note, _target(event))), _changes(event))
+
+    return notes.remove_note(db, _target(event), corrects_event_id=event.id).event_id
+
+
+def _undo_note_changed(db: Session, event: ActivityEvent) -> UUID:
+    changes = _changes(event)
+    _require_unchanged(_live(db.get(Note, _target(event))), changes)
+    change = notes.change_note(db, _target(event), changes["body"][0], corrects_event_id=event.id)
+
+    return _made(change.event_id)
+
+
+def _undo_note_removed(db: Session, event: ActivityEvent) -> UUID:
+    return _made(notes.restore_note(db, _target(event), corrects_event_id=event.id).event_id)
+
+
+def _undo_note_restored(db: Session, event: ActivityEvent) -> UUID:
+    return notes.remove_note(db, _target(event), corrects_event_id=event.id).event_id
+
+
+def _undo_saved_search_added(db: Session, event: ActivityEvent) -> UUID:
+    return saved_searches.remove_saved_search(db, _target(event), corrects_event_id=event.id).event_id
+
+
+def _undo_saved_search_changed(db: Session, event: ActivityEvent) -> UUID:
+    changes = _changes(event)
+
+    if "search_changed" in changes:
+        # The words are not in the history, so there is nothing to go back to.
+        raise Conflict("Only the name of a saved search can be changed back.", code="not_undoable")
+
+    _require_unchanged(_live(db.get(SavedSearch, _target(event))), changes)
+    edit = SavedSearchEdit(name=changes["name"][0])
+
+    return _made(
+        saved_searches.change_saved_search(db, _target(event), edit, corrects_event_id=event.id).event_id
+    )
+
+
+def _undo_saved_search_removed(db: Session, event: ActivityEvent) -> UUID:
+    change = saved_searches.restore_saved_search(db, _target(event), corrects_event_id=event.id)
+
+    return _made(change.event_id)
+
+
+def _undo_carry_over(db: Session, event: ActivityEvent) -> UUID:
+    return earlier_versions.undo_carry_over(db, _target(event), _changes(event), event_id=event.id)
+
+
+UNDO_BY_ACTION: dict[str, Callable[[Session, ActivityEvent], UUID]] = {
+    "bookmark.added": _undo_bookmark_added,
+    "bookmark.changed": _undo_bookmark_changed,
+    "bookmark.removed": _undo_bookmark_removed,
+    "bookmark.restored": _undo_bookmark_restored,
+    "bookmarks.added": _undo_bookmarks_added,
+    "bookmarks.removed": _undo_bookmarks_removed,
+    "note.added": _undo_note_added,
+    "note.changed": _undo_note_changed,
+    "note.removed": _undo_note_removed,
+    "note.restored": _undo_note_restored,
+    "saved_search.added": _undo_saved_search_added,
+    "saved_search.changed": _undo_saved_search_changed,
+    "saved_search.removed": _undo_saved_search_removed,
+    "saved_search.restored": _undo_saved_search_added,
+    "file.carried_over": _undo_carry_over,
+}
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _target(event: ActivityEvent) -> UUID:
+    assert event.target_id is not None
+
+    return UUID(event.target_id)
+
+
+def _changes(event: ActivityEvent) -> Json:
+    return event.changes or {}
+
+
+def _made(event_id: UUID | None) -> UUID:
+    """The event of the correction. None means that everything was as before already."""
+    if event_id is None:
+        raise _changed_since()
+
+    return event_id
+
+
+def _bookmark_text(db: Session, bookmark_id: UUID) -> Bookmark | Moment:
+    bookmark = _live(db.get(Bookmark, bookmark_id))
+
+    return bookmark if bookmark.moment_id is None else db.get_one(Moment, bookmark.moment_id)
+
+
+def _live[Row: (Bookmark, Note, SavedSearch)](row: Row | None) -> Row:
+    if row is None or row.deleted_at is not None:
+        raise _changed_since()
+
+    return row
+
+
+def _require_unchanged(row: object, changes: Json) -> None:
+    """`changes` maps a field to its value before and after."""
+    if any(getattr(row, name) != after for name, (_, after) in changes.items()):
+        raise _changed_since()
+
+
+def _changed_since() -> Conflict:
+    return Conflict("This has changed since, so it cannot be undone.", code="changed_since")
