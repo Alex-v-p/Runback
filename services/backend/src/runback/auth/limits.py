@@ -1,12 +1,13 @@
 """Slows down guessing of the password, the setup token and reset codes.
 
-Every try is stored as failed, in its own transaction, before the secret is checked: parallel tries
-cannot slip past the count, and a refused request does not roll the count back.
+Every password try is stored as failed, in its own transaction, before the password is checked: parallel
+tries cannot slip past the count, and a refused request does not roll the count back. The setup token and
+reset codes are too long to guess, so they are checked first and only wrong ones are counted.
 
 Each purpose has its own budget, so guessing at one never blocks another. Within a budget the limits
 hold for as long as the guessing goes on, so somebody else can use up the tries for signing in from an
 unknown browser. The owner still gets in from a browser that signed in before (`known_devices`) and
-with a reset code, which is checked before its budget (`service.reset_password`).
+with a reset code, and can always do the first setup with the right token.
 """
 
 import math
@@ -29,6 +30,15 @@ CLIENT_LIMIT = 5
 # Failures from all addresses together, because one guesser can use many addresses.
 TOTAL_WINDOW = timedelta(minutes=5)
 TOTAL_LIMIT = 20
+
+# Secrets that are checked before their budget. Waiting does not help here, and a reset code would
+# expire meanwhile, so the answer must not tell the owner to wait.
+WRONG_SECRET_DETAILS: dict[AttemptPurpose, str] = {
+    "setup": "That setup token is not right. Check it and enter it again; the right one works at once.",
+    "password_reset": (
+        "That code is not right or no longer valid. Check it and enter it again; a right code works at once."
+    ),
+}
 
 
 class TooManyAttempts(AppError):
@@ -61,7 +71,7 @@ def begin_attempt(purpose: AttemptPurpose, client_key: str) -> UUID:
     minutes = math.ceil(seconds / 60)
 
     raise TooManyAttempts(
-        f"Try again in {minutes} minute{'' if minutes == 1 else 's'}.",
+        WRONG_SECRET_DETAILS.get(purpose, f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."),
         headers={"Retry-After": str(seconds)},
     )
 

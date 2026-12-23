@@ -101,7 +101,11 @@ def test_wrong_codes_are_limited_and_a_new_code_lifts_the_block(client: TestClie
     for _attempt in range(limits.CLIENT_LIMIT):
         assert reset(client, "AAAA-AAAA-AAAA-AAAA").status_code == 400
 
-    assert reset(client, "AAAA-AAAA-AAAA-AAAA").status_code == 429
+    blocked = reset(client, "AAAA-AAAA-AAAA-AAAA")
+
+    assert blocked.status_code == 429
+    # A code expires while the owner waits, so the answer must not ask for it.
+    assert "minute" not in blocked.json()["detail"]
 
     code = new_code()
 
