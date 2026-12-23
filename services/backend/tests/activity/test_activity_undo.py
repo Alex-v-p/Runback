@@ -241,3 +241,52 @@ def test_who_and_what_can_be_undone(db: Session, titles: dict):
     del titles["a"]
 
     assert undo.plan(db, renamed, OWNER).reason == "target_gone"
+
+
+def test_parts_with_different_targets_can_change_the_same_field(db: Session, monkeypatch: pytest.MonkeyPatch):
+    """`item:a.title` in the change of another item is the same field as `title` of item a."""
+    items = {"a": "One"}
+    monkeypatch.setattr(undo, "_handlers", {})
+    undo.register(
+        undo.UndoHandler(
+            action="pair.accepted",
+            current=lambda db, event, *, lock: dict.fromkeys(event.changes or {}, items["a"]),
+            restore=lambda db, event, values: items.update(a=next(iter(values.values()))),
+        )
+    )
+
+    def rename(target_id: str, name: str, title: str, parent: ActivityEvent | None = None) -> ActivityEvent:
+        changes = {name: {"before": items["a"], "after": title}}
+        items["a"] = title
+
+        return record(
+            db,
+            actor=OWNER,
+            action="pair.accepted",
+            target_type="item",
+            target_id=target_id,
+            summary="Renamed",
+            changes=changes,
+            source="web",
+            parent_event_id=None if parent is None else parent.id,
+        )
+
+    task = record(db, actor=OWNER, action="pairs.saved", target_type="item", summary="Saved", source="web")
+    first = rename("b", "item:a.title", "Two", task)
+    rename("c", "item:a.title", "Three", task)
+
+    assert undo.plan(db, first, OWNER).reason == "changed_since"
+
+    undo.undo(db, task.id, actor=OWNER, source="web")
+    assert items["a"] == "One"
+
+    older = rename("b", "item:a.title", "Two")
+    newer = [rename("a", "title", "One"), rename("a", "title", "Two")]
+
+    # The value fits again, but the newer changes stand.
+    assert undo.plan(db, older, OWNER).reason == "changed_since"
+
+    for event in (*reversed(newer), older):
+        undo.undo(db, event.id, actor=OWNER, source="web")
+
+    assert items["a"] == "One"

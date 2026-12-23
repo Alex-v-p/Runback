@@ -172,6 +172,13 @@ def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
     changes = ChangeSet(db)
     changes.set(home, merged_into_id=None)
 
+    # Its own playthrough may have been taken apart while it was shown as a copy.
+    if (
+        home.playthrough_id is not None
+        and db.get_one(Playthrough, home.playthrough_id).removed_at is not None
+    ):
+        changes.set(home, **{OWN_PLACE: None})
+
     if joining is not None:
         _take_back(db, joining, changes)
 

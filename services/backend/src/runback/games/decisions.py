@@ -166,7 +166,7 @@ def preview_correction(db: Session, target: CorrectionTarget, choice: GameChoice
                 .where(Entry.kind == "file")
             ).all()
         )
-        covered = _covered_files(db, target)
+        covered = covered_files(db, target)
         changed = sorted(covered & {entry_id for entry_id in result.entries if entry_id in assigned})
         kept = [entry_id for entry_id in covered if assigned.get(entry_id) not in rule_ids]
         conflicts = len(result.new_conflicts)
@@ -570,7 +570,7 @@ def _new_rules(
     return rules
 
 
-def _covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
+def covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
     """The present files a correction is about, whether or not a closer one wins."""
     present = select(Entry.id).where(Entry.kind == "file", Entry.presence == "present")
 
@@ -687,8 +687,8 @@ def refresh_and_regroup(
     result = refresh_library(db)
     change_sets = [changes, *(part.changes for part in parts)]
     placed = {recording_id for change_set in change_sets for recording_id in _placed_recordings(change_set)}
-    misplaced = wrongly_placed(db, result.recordings.keys() | placed, known=known)
-    left = leave_playthroughs(db, misplaced, change_sets)
+    misplaced = _wrongly_placed(db, result.recordings.keys() | placed, known=known)
+    left = _leave_playthroughs(db, misplaced, change_sets)
 
     if left.recording_ids:
         # They may belong to a run folder of their new game.
@@ -697,21 +697,16 @@ def refresh_and_regroup(
     return result, left
 
 
-def wrongly_placed(
-    db: Session,
-    recording_ids: Collection[UUID],
-    playthrough_ids: Collection[UUID] = (),
-    *,
-    known: Collection[Mismatch] = (),
+def _wrongly_placed(
+    db: Session, recording_ids: Collection[UUID], *, known: Collection[Mismatch] = ()
 ) -> list[Recording]:
-    """Of these recordings and the members of these playthroughs: those that the owner put in a
-    playthrough of another game, or in one that was taken apart. Without those that have a `known` mismatch.
+    """Of these recordings: those that the owner put in a playthrough of another game, or in one that was
+    taken apart. Without those that have a `known` mismatch.
 
     Only ask for what a decision affected. A renamed folder gives recordings another game as well, and
     then the owner's grouping stays until the owner decides about the games.
     """
-    affected = or_(Recording.id.in_(recording_ids), Playthrough.id.in_(playthrough_ids))
-    found = db.scalars(_misplaced().where(affected))
+    found = db.scalars(_misplaced().where(Recording.id.in_(recording_ids)))
 
     return [recording for recording in found if (recording.playthrough_id, recording.game_id) not in known]
 
@@ -730,7 +725,7 @@ def _misplaced() -> Select[Recording]:
     )
 
 
-def leave_playthroughs(
+def _leave_playthroughs(
     db: Session, recordings: Sequence[Recording], change_sets: Sequence[ChangeSet] = ()
 ) -> LeftPlaythroughs:
     """One part per recording: together they can be more than one history event may hold.

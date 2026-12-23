@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.activity import undo as activity_undo
+from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER
 from runback.core import clock
 from runback.core.enums import MediaKind
@@ -212,11 +213,26 @@ class CannotUndo(Exception):
     pass
 
 
-def undo(db: Session, event_id: UUID) -> None:
+def undo(db: Session, event_id: UUID) -> ActivityEvent:
     """Reverses a decision through the history, as the owner does."""
     try:
-        activity_undo.undo(db, event_id, actor=OWNER, source="test")
+        compensation = activity_undo.undo(db, event_id, actor=OWNER, source="test")
         # Works out what follows, as the commit of a request does.
         db.commit()
     except Conflict as error:
         raise CannotUndo(error.code) from error
+
+    return compensation
+
+
+def refused_undo(db: Session, event_id: UUID) -> str:
+    """Tries an undo that has to be refused, and returns the code. Nothing before it is lost."""
+    db.commit()
+
+    try:
+        undo(db, event_id)
+    except CannotUndo as error:
+        db.rollback()
+        return str(error)
+
+    raise AssertionError("This undo was not refused.")
