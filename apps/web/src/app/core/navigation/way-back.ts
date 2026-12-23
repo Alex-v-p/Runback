@@ -1,5 +1,5 @@
 import { DOCUMENT, Location } from '@angular/common';
-import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, NavigationStart, Router } from '@angular/router';
 
@@ -9,6 +9,8 @@ import { PageHead } from './page-head';
 /** Where the owner was on a page: the link that was used and how far it had scrolled. */
 export interface Spot {
   item: string | null;
+  /** The `data-roving-item` of the card or row, where it has one: two can have the same link. */
+  key?: string;
   scrollY: number;
 }
 
@@ -64,6 +66,12 @@ export class WayBack {
 
   private readonly shown = signal<WayBackLine | null>(null);
 
+  /**
+   * How many pages of this visit lie before the one on screen. Kept in the history, as the
+   * router counts from the start again after a reload.
+   */
+  private readonly depth = signal(0);
+
   private readonly arrived = signal<Arrival>({
     data: BARE_PAGE,
     number: 0,
@@ -75,23 +83,38 @@ export class WayBack {
 
   readonly arrival = this.arrived.asReadonly();
 
+  readonly hasEarlier = computed(() => this.depth() > 0);
+
   private left: Left | null = null;
 
-  private lastItem: string | null = null;
+  private lastUsed: Pick<Spot, 'item' | 'key'> = { item: null };
 
   private popped = false;
 
   constructor() {
     // Safari doesn't focus a clicked link, so the link is noted here.
+    // What opened a menu stays noted while an entry of it is chosen.
     const note = (event: Event) => {
-      const link = (event.target as Element | null)?.closest?.('a[href]');
+      const target = event.target as Element | null;
 
-      this.lastItem = link?.closest('main') ? link.getAttribute('href') : null;
+      if (!target?.closest || target.closest('[role="menu"]')) {
+        return;
+      }
+
+      const inMain = target.closest('main') !== null;
+      const link = inMain ? target.closest('a[href]') : null;
+      const card = inMain ? target.closest('[data-roving-item]') : null;
+
+      this.lastUsed = {
+        item: link?.getAttribute('href') ?? null,
+        key: card?.getAttribute('data-roving-item') || undefined,
+      };
     };
+    const events = ['click', 'contextmenu'];
 
-    this.document.addEventListener('click', note, { capture: true });
+    events.forEach((name) => this.document.addEventListener(name, note, { capture: true }));
     inject(DestroyRef).onDestroy(() =>
-      this.document.removeEventListener('click', note, { capture: true }),
+      events.forEach((name) => this.document.removeEventListener(name, note, { capture: true })),
     );
 
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
@@ -109,7 +132,7 @@ export class WayBack {
     const line = this.shown();
 
     if (line) {
-      const returning: Spot = { item: line.item, scrollY: line.scrollY };
+      const returning: Spot = { item: line.item, key: line.key, scrollY: line.scrollY };
 
       void this.router.navigateByUrl(line.url, { state: { returning } });
     }
@@ -123,7 +146,7 @@ export class WayBack {
     const url = this.router.url;
     const heading = this.pageHead.heading();
     const spot: Spot = {
-      item: this.lastItem,
+      ...this.lastUsed,
       scrollY: this.document.defaultView?.scrollY ?? 0,
     };
 
@@ -135,7 +158,7 @@ export class WayBack {
       beside: heading?.beside,
       spot,
     };
-    this.lastItem = null;
+    this.lastUsed = { item: null };
 
     // In a step back the browser shows the other entry already.
     if (!this.popped) {
@@ -145,10 +168,12 @@ export class WayBack {
 
   private arrive(url: string): void {
     const data = pageData(this.router.routerState.snapshot.root);
-    const mark = (this.router.currentNavigation()?.extras.state ?? {}) as NavigationMark;
+    const extras = this.router.currentNavigation()?.extras;
+    const mark = (extras?.state ?? {}) as NavigationMark;
     const stored = (this.location.getState() ?? {}) as {
       wayBack?: WayBackLine;
       spot?: Spot;
+      depth?: number;
     };
     const left = this.left;
 
@@ -156,8 +181,12 @@ export class WayBack {
     const isKnown = this.popped || left === null;
     const line = isKnown ? (stored.wayBack ?? null) : lineFor(data, url, mark, left);
 
+    const step = extras?.replaceUrl ? 0 : 1;
+    const depth = isKnown ? (stored.depth ?? 0) : this.depth() + step;
+
+    this.depth.set(depth);
     this.shown.set(line);
-    this.keep({ wayBack: line });
+    this.keep({ wayBack: line, depth });
 
     this.arrived.set({
       data,
@@ -167,7 +196,7 @@ export class WayBack {
     });
   }
 
-  private keep(more: { wayBack?: WayBackLine | null; spot?: Spot }): void {
+  private keep(more: { wayBack?: WayBackLine | null; spot?: Spot; depth?: number }): void {
     const state = (this.location.getState() ?? {}) as object;
 
     this.location.replaceState(this.location.path(true), '', {

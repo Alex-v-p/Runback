@@ -6,6 +6,7 @@ import { addresses } from '../core/addresses/addresses';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { PageHead } from '../core/navigation/page-head';
 import { QuickOpen } from '../core/navigation/quick-open';
+import { WayBack } from '../core/navigation/way-back';
 import { SignOut } from '../core/session/sign-out';
 import { MenuItem, Menus } from '../shared/layers/menus';
 import { Icon } from '../shared/ui/icon';
@@ -38,6 +39,8 @@ export class TopBar {
 
   private readonly location = inject(Location);
 
+  private readonly wayBack = inject(WayBack);
+
   protected readonly title = computed(() => {
     const heading = this.pageHead.heading();
 
@@ -46,9 +49,8 @@ export class TopBar {
 
   protected readonly toDecide = this.facts.toDecide;
 
-  protected readonly menuName = computed(() =>
-    this.toDecide() > 0 ? `Menu, ${this.toDecide()} to decide` : 'Menu',
-  );
+  /** The number is left out while it isn't known, as when it is 0. */
+  protected readonly menuName = computed(() => this.withToDecide('Menu'));
 
   protected search(): void {
     this.quickOpen.open();
@@ -56,9 +58,7 @@ export class TopBar {
 
   protected back(): void {
     // A page opened from a link has nothing before it.
-    const state = this.location.getState() as { navigationId?: number } | null;
-
-    if ((state?.navigationId ?? 1) > 1) {
+    if (this.wayBack.hasEarlier()) {
       this.location.back();
     } else {
       void this.router.navigate(addresses.home().commands);
@@ -69,8 +69,7 @@ export class TopBar {
     const links: MenuItem[] = UPKEEP_LINKS.map(({ name, icon }) => ({
       id: name,
       icon,
-      label:
-        name === 'Check-up' && this.toDecide() > 0 ? `${name}, ${this.toDecide()} to decide` : name,
+      label: name === 'Check-up' ? this.withToDecide(name) : name,
     }));
     const chosen = await this.menus.open({
       title: 'Menu',
@@ -86,5 +85,11 @@ export class TopBar {
     } else if (chosen === 'sign-out') {
       this.signOut.run();
     }
+  }
+
+  private withToDecide(name: string): string {
+    const count = this.toDecide();
+
+    return count ? `${name}, ${count} to decide` : name;
   }
 }

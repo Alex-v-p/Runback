@@ -84,4 +84,21 @@ describe('WayBack', () => {
     expect(router.url).toBe('/');
     expect(wayBack.line()).toBeNull();
   });
+
+  it('knows whether a page of this visit lies before, also after a reload', async () => {
+    await go('/');
+    expect(wayBack.hasEarlier()).toBe(false);
+
+    await go('/games');
+    expect(wayBack.hasEarlier()).toBe(true);
+  });
+
+  it('keeps that in the history, which outlives the count of the router', async () => {
+    // As after a reload: the entry still has its state, and the router starts counting again.
+    TestBed.inject(Location).replaceState('/games', '', { navigationId: 3, depth: 2 });
+    router.initialNavigation();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(wayBack.hasEarlier()).toBe(true);
+  });
 });
