@@ -1,13 +1,16 @@
-"""Reading recordings by content, and telling other features about new files."""
+"""What other features may ask about files: reading them, and whether they are there.
 
-import os
+`announce_content_ready` works the other way round: it tells the other features about a file.
+"""
+
+from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.core.config import get_settings
-from runback.core.paths import resolve_inside
 from runback.sources.contracts import (
     ContentHandle,
     ContentUnavailable,
@@ -17,6 +20,7 @@ from runback.sources.contracts import (
     FileSourceError,
     UnavailableReason,
 )
+from runback.sources.entries import real_path
 from runback.sources.local import LocalFileSource
 from runback.sources.models import Content, Dataset, Entry, Source
 
@@ -38,8 +42,76 @@ REASON_BY_FILE_ERROR: dict[FileErrorCode, UnavailableReason] = {
 }
 
 
+Availability = Literal[
+    "available",
+    "growing",
+    "missing",
+    "offline",
+    "no_access",
+    "unreadable",
+    "needs_check",
+    "not_checked",
+]
+
+
+def availability(entry: Entry, source: Source, dataset: Dataset) -> Availability:
+    """What a list may say about a file without opening it. "Hidden" is separate: `entry.hidden_at`.
+
+    `needs_check`: the folder looks different from before, and the owner has not said yet what is true.
+    """
+    # Before the health of its folder: a file that was gone already does not come back with the share.
+    if entry.presence == "missing":
+        return "missing"
+
+    for health in (source.health, dataset.health):
+        if health == "offline":
+            return "offline"
+
+        if health == "denied":
+            return "no_access"
+
+    if "unverified" in (source.health, dataset.health):
+        return "needs_check"
+
+    if entry.access in ("denied", "excluded"):
+        return "no_access"
+
+    if entry.access == "unreadable":
+        return "unreadable"
+
+    if entry.stability == "growing":
+        return "growing"
+
+    return "available" if entry.kind == "directory" or entry.content_id is not None else "not_checked"
+
+
+@dataclass(frozen=True)
+class UnreadableFile:
+    entry: Entry
+    availability: Availability
+
+
+def unreadable_files(db: Session) -> list[UnreadableFile]:
+    """The files and folders of reachable datasets that could not be read, for the check-up list."""
+    rows = db.execute(
+        select(Entry, Source, Dataset)
+        .join(Source, Source.id == Entry.source_id)
+        .join(Dataset, Dataset.id == Entry.dataset_id)
+        .where(
+            Entry.access != "ok",
+            Entry.presence == "present",
+            Entry.hidden_at.is_(None),
+            Source.removed_at.is_(None),
+        )
+        .order_by(Entry.sort_key, Entry.id)
+    ).all()
+    files = [UnreadableFile(entry, availability(entry, source, dataset)) for entry, source, dataset in rows]
+
+    return [file for file in files if file.availability in ("no_access", "unreadable")]
+
+
 def file_source(source: Source) -> FileSource:
-    return LocalFileSource(resolve_inside(get_settings().sources_root, source.root_path))
+    return LocalFileSource(get_settings().sources_root, source.root_path)
 
 
 def open_content(db: Session, content_id: UUID) -> ContentHandle:
@@ -62,10 +134,12 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
             continue
 
         files = file_source(source)
-        relative_path = entry_path(entry)
+        relative_path = real_path(entry)
 
         try:
             facts = files.stat(relative_path)
+            # A permission that was taken away since the scan does not show in the facts.
+            files.open(relative_path).close()
         except FileSourceError as error:
             reasons.add(REASON_BY_FILE_ERROR[error.code])
             continue
@@ -79,15 +153,11 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
     raise ContentUnavailable(min(reasons, key=REASONS_BY_USEFULNESS.index))
 
 
-def entry_path(entry: Entry) -> str:
-    """The path that opens the file, also when `relative_path` is an escaped form of it."""
-    return entry.relative_path if entry.path_bytes is None else os.fsdecode(entry.path_bytes)
-
-
 def announce_content_ready(db: Session, content: Content, entry: Entry) -> None:
     """Lets every feature queue its follow-up work, in the caller's transaction.
 
-    Nothing calls this yet: the scanner does, once a file is stable and has a content identity.
+    Called for a finished file that is new, was replaced, moved or came back. A file that is still
+    being written, or that cannot be read, is not announced.
     """
     # Imported here: features.py imports this package.
     from runback.features import CONTENT_LISTENERS
@@ -119,5 +189,8 @@ def _known_problem(entry: Entry, source: Source, dataset: Dataset) -> Unavailabl
 
     if entry.access in ("denied", "excluded"):
         return "denied"
+
+    if entry.stability == "growing":
+        return "changed"
 
     return "unreadable" if entry.access == "unreadable" else None
