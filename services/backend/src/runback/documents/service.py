@@ -1,7 +1,223 @@
+"""Images, PDFs and other files that are not video: what is known about them and how to read them."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO, Literal
+from uuid import UUID
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from runback.sources.models import Content, Entry
+from runback.core.errors import AppError, Conflict, NotFound
+from runback.documents import store
+from runback.documents.models import DocumentInfo, DocumentPage, ImageInfo, TextRecognition
+from runback.documents.recognition import recognise_text
+from runback.documents.work import ReadPayload, queue_reading
+from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
+from runback.sources.models import Content, Dataset, Entry, Source
+from runback.sources.service import REASON_BY_FILE_ERROR, open_content
+
+__all__ = [
+    "Availability",
+    "UnreadableContent",
+    "describe_availability",
+    "find_entry",
+    "find_thumbnail",
+    "list_unreadable",
+    "on_content_ready",
+    "open_file",
+    "open_original",
+    "recognise_text",
+    "retry_reading",
+]
+
+Availability = Literal["available", "offline", "denied", "missing", "changed", "unreadable", "unknown"]
+
+UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
+    "offline": (503, "The folder with this file is offline."),
+    "denied": (403, "The app is not allowed to read this file."),
+    "missing": (404, "This file is not there any more."),
+    "changed": (409, "This file changed. It shows again after the next scan."),
+    "unreadable": (503, "This file could not be read just now."),
+    "unknown": (409, "This file is not ready yet."),
+}
+
+
+@dataclass(frozen=True)
+class UnreadableContent:
+    """For the check-up list."""
+
+    content_id: UUID
+    media_kind: Literal["image", "pdf"]
+    state: str
+    error_code: str | None
+    error_detail: str | None
 
 
 def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
-    """Called when a stable file has a content identity. The documents slice queues images and PDFs here."""
+    """Queues reading of an image or PDF that has no result yet."""
+    if content.media_kind not in ("image", "pdf"):
+        return
+
+    info_table = ImageInfo if content.media_kind == "image" else DocumentInfo
+
+    if db.get(info_table, content.id) is None:
+        queue_reading(db, ReadPayload(content_id=content.id, kind=content.media_kind), entry)
+
+
+def find_entry(db: Session, entry_id: UUID) -> Entry:
+    # Stopgap: the sources package offers no lookup of an entry yet.
+    entry = db.get(Entry, entry_id)
+
+    if entry is None or entry.kind != "file":
+        raise NotFound("This file does not exist.", code="file_not_found")
+
+    return entry
+
+
+def open_original(db: Session, entry: Entry) -> ContentHandle:
+    """An available location with the entry's bytes. Raises an `AppError` that says why not."""
+    if entry.content_id is None:
+        reason: str = _entry_availability(db, entry)
+        reason = "unknown" if reason == "available" else reason
+    else:
+        try:
+            return open_content(db, entry.content_id)
+        except ContentUnavailable as error:
+            reason = error.reason
+
+    raise _cannot_open(reason)
+
+
+def open_file(handle: ContentHandle) -> BinaryIO:
+    try:
+        return handle.open()
+    except FileSourceError as error:
+        raise _cannot_open(REASON_BY_FILE_ERROR[error.code]) from error
+
+
+def describe_availability(db: Session, entry: Entry) -> Availability:
+    if entry.content_id is None:
+        return _entry_availability(db, entry)
+
+    try:
+        open_content(db, entry.content_id)
+    except ContentUnavailable as error:
+        return error.reason
+
+    return "available"
+
+
+def retry_reading(db: Session, entry: Entry) -> None:
+    """One more check of a file that was damaged or could not be read."""
+    if entry.content_id is None or entry.media_kind not in ("image", "pdf"):
+        raise Conflict("There is nothing to read in this file.", code="nothing_to_read")
+
+    payload = ReadPayload(content_id=entry.content_id, kind=entry.media_kind, again=True)
+    queue_reading(db, payload, entry)
+
+
+def neighbour_images(db: Session, entry: Entry) -> tuple[UUID | None, UUID | None]:
+    """The images before and after this one in its folder, in natural name order."""
+    siblings = db.scalars(
+        select(Entry.id)
+        .where(
+            Entry.source_id == entry.source_id,
+            Entry.parent_id.is_not_distinct_from(entry.parent_id),
+            Entry.media_kind == "image",
+            Entry.presence == "present",
+            (Entry.hidden_at.is_(None)) | (Entry.id == entry.id),
+        )
+        .order_by(Entry.sort_key, Entry.id)
+    ).all()
+
+    if entry.id not in siblings:
+        return None, None
+
+    position = siblings.index(entry.id)
+    previous_id = siblings[position - 1] if position > 0 else None
+    next_id = siblings[position + 1] if position + 1 < len(siblings) else None
+
+    return previous_id, next_id
+
+
+def get_image_info(db: Session, content_id: UUID) -> ImageInfo | None:
+    return db.get(ImageInfo, content_id)
+
+
+def get_document_info(db: Session, content_id: UUID) -> DocumentInfo | None:
+    return db.get(DocumentInfo, content_id)
+
+
+def get_page(db: Session, content_id: UUID, page_number: int) -> DocumentPage | None:
+    return db.scalars(
+        select(DocumentPage).where(
+            DocumentPage.content_id == content_id, DocumentPage.page_number == page_number
+        )
+    ).one_or_none()
+
+
+def get_recognitions(db: Session, content_id: UUID) -> dict[int, TextRecognition]:
+    rows = db.scalars(select(TextRecognition).where(TextRecognition.content_id == content_id))
+
+    return {row.page_number: row for row in rows}
+
+
+def count_text_pages(db: Session, content_id: UUID) -> int:
+    query = select(func.count()).select_from(DocumentPage).where(DocumentPage.content_id == content_id)
+
+    return db.scalar(query) or 0
+
+
+def find_thumbnail(db: Session, content_id: UUID) -> Path | None:
+    return store.find_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY)
+
+
+def find_page_picture(db: Session, content_id: UUID, page_number: int) -> Path | None:
+    return store.find_picture(db, content_id, "page_image", store.page_key(page_number))
+
+
+def list_unreadable(db: Session) -> list[UnreadableContent]:
+    """Images and PDFs that were looked at and could not be read."""
+    images = db.scalars(select(ImageInfo).where(ImageInfo.state != "ok"))
+    documents = db.scalars(select(DocumentInfo).where(DocumentInfo.state != "ok"))
+
+    return [
+        *(
+            UnreadableContent(row.content_id, "image", row.state, row.error_code, row.error_detail)
+            for row in images
+        ),
+        *(
+            UnreadableContent(row.content_id, "pdf", row.state, row.error_code, row.error_detail)
+            for row in documents
+        ),
+    ]
+
+
+def _cannot_open(reason: str) -> AppError:
+    status, detail = UNAVAILABLE_ERRORS[reason]
+
+    return AppError(detail, code=f"file_{reason}", title="This file cannot be opened now", status=status)
+
+
+def _entry_availability(db: Session, entry: Entry) -> Availability:
+    """For a file without a content identity, from what the last scan saw."""
+    healths = db.execute(
+        select(Source.health, Dataset.health)
+        .join(Dataset, Dataset.source_id == Source.id)
+        .where(Source.id == entry.source_id, Dataset.id == entry.dataset_id)
+    ).one()
+
+    if "offline" in healths:
+        return "offline"
+
+    if "denied" in healths:
+        return "denied"
+
+    if entry.presence == "missing":
+        return "missing"
+
+    if entry.access in ("denied", "excluded"):
+        return "denied"
+
+    return "unreadable" if entry.access == "unreadable" else "available"
