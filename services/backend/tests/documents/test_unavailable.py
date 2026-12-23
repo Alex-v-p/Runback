@@ -10,12 +10,12 @@ from sqlalchemy import select, update
 
 from runback.activity.service import Actor
 from runback.core import clock
-from runback.documents import pdfs, recognition, service
+from runback.documents import local_copy, pdfs, processing, recognition, service, tools
 from runback.documents.models import DocumentInfo, DocumentReading, ImageInfo, TextRecognition
-from runback.documents.tools import ToolStopped
+from runback.documents.tools import ToolFailed, ToolStopped
 from runback.documents.work import CATCH_UP_KIND, CatchUpPayload
 from runback.jobs.models import Job
-from runback.jobs.service import enqueue, work_by_source
+from runback.jobs.service import enqueue, request_cancel, work_by_source
 from runback.sources.local import LocalFileSource
 
 from .conftest import FIELD_NOTES, Share
@@ -225,3 +225,127 @@ def test_work_of_a_killed_worker_does_not_wait_for_ever(share, run_until_settled
     share.db.expire_all()
     failed = service.get_failed_reading(share.db, entry.content_id, "pdf")
     assert failed is not None and failed.error_code == "interrupted"
+
+
+def test_files_of_a_source_that_was_switched_off_are_read_once_it_is_on_again(share, run_until_settled):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    share.source.enabled = False
+    share.db.commit()
+    run_until_settled()
+    failed = service.get_failed_reading(share.db, entry.content_id, "pdf")
+    assert failed is not None and failed.error_code == "file_unknown"
+
+    share.source.enabled = True
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    assert share.db.get_one(DocumentInfo, entry.content_id).state == "ok"
+
+
+def _cancel(share: Share, kind: str) -> None:
+    for job_id in share.db.scalars(select(Job.id).where(Job.kind == kind, Job.state == "queued")).all():
+        request_cancel(share.db, job_id)
+
+    share.db.commit()
+
+
+def test_a_reading_cancelled_in_the_queue_is_not_left_waiting(share, run_until_settled):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    _cancel(share, "documents.read")
+
+    _catch_up(share, run_until_settled)
+    _catch_up(share, run_until_settled)
+
+    failed = service.get_failed_reading(share.db, entry.content_id, "pdf")
+    assert failed is not None and failed.error_code == "cancelled"
+    assert share.db.get(DocumentInfo, entry.content_id) is None
+
+
+def test_recognition_cancelled_in_the_queue_is_not_left_waiting(
+    share, run_jobs, run_until_settled, edge_case_files, monkeypatch
+):
+    def cancel_the_rest(*_arguments, **_options):
+        _cancel(share, "documents.recognise_text")
+
+        raise ToolStopped
+
+    # Page pictures are drawn after recognition was queued and before it starts.
+    monkeypatch.setattr(pdfs, "render_page", cancel_the_rest)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+    run_until_settled()
+
+    _catch_up(share, run_until_settled)
+
+    share.db.expire_all()
+    rows = service.get_recognitions(share.db, entry.content_id).values()
+    assert [(row.state, row.error_code) for row in rows] == [("failed", "cancelled")] * 2
+
+
+def _cancel_running(share: Share, kind: str) -> None:
+    job = share.db.scalars(select(Job).where(Job.kind == kind, Job.state == "running")).first()
+    assert job is not None
+    request_cancel(share.db, job.id)
+    share.db.commit()
+
+
+def test_a_cancelled_running_reading_says_so(share, run_until_settled, monkeypatch):
+    def cancel(context, payload):
+        _cancel_running(share, "documents.read")
+        context.check_stop()
+
+    monkeypatch.setattr(processing, "_read_pdf", cancel)
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+
+    run_until_settled()
+
+    failed = service.get_failed_reading(share.db, entry.content_id, "pdf")
+    assert failed is not None and failed.error_code == "cancelled"
+
+
+def test_a_cancelled_running_recognition_says_so(share, run_until_settled, edge_case_files, monkeypatch):
+    def cancel(context, payload):
+        _cancel_running(share, "documents.recognise_text")
+        context.check_stop()
+
+    monkeypatch.setattr(processing, "_recognise_page", cancel)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_until_settled()
+
+    share.db.expire_all()
+    rows = service.get_recognitions(share.db, entry.content_id).values()
+    assert [(row.state, row.error_code) for row in rows] == [("failed", "cancelled")] * 2
+
+
+def test_a_warning_the_whole_file_gives_too_does_not_copy_it_for_every_page(
+    share, run_until_settled, edge_case_files, monkeypatch
+):
+    run_limited = tools.run_limited
+
+    def warn(arguments, **options):
+        accept = options.pop("accept_warning", None)
+        output = run_limited(arguments, **options)
+
+        if accept is not None and not accept(f"Syntax Warning ({len(arguments[-2])}): odd font"):
+            raise ToolFailed("warned")
+
+        return output
+
+    copies = []
+    copy_to_scratch = local_copy.copy_to_scratch
+
+    def count_copy(context, handle):
+        copies.append(handle)
+
+        return copy_to_scratch(context, handle)
+
+    monkeypatch.setattr(pdfs, "run_limited", warn)
+    monkeypatch.setattr(processing, "copy_to_scratch", count_copy)
+    entry = share.add("Scanned map.pdf", edge_case_files("Documents/Scanned map.pdf"))
+
+    run_until_settled()
+
+    # One copy to read the file, one to check the warning of the first page that is recognised.
+    assert len(copies) == 2
+    info = share.db.get_one(DocumentInfo, entry.content_id)
+    assert info.reader_warnings == ["Syntax Warning (#): odd font"]

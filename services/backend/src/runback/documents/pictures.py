@@ -15,6 +15,10 @@ from PIL import Image, ImageOps
 # A small file can declare a picture that needs gigabytes. Checked on the header, before decoding.
 MAX_PIXELS = 80_000_000
 MAX_FILE_BYTES = 200 * 1024 * 1024
+# Pillow's WebP decoder needs far more memory per pixel than the others, and when it gets none it
+# fails like it does on damaged data. About this much fits in `tools.MEMORY_LIMIT_BYTES`.
+MAX_WEBP_PIXELS = 32_000_000
+WEBP_HEADER_BYTES = 30
 
 # Named explicitly: some of Pillow's other readers start external programs (EPS runs Ghostscript).
 PILLOW_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP", "TIFF")
@@ -55,6 +59,10 @@ class ImageFacts:
 
 def read_upright(file: BinaryIO, *, max_side: int) -> tuple[ImageFacts, Image.Image]:
     """The facts of the image, and its first frame as an upright RGB picture of at most `max_side`."""
+    # Before Pillow sees the file: opening a WebP already takes the memory for the whole picture.
+    if _webp_pixels(file) > MAX_WEBP_PIXELS:
+        raise _too_large()
+
     try:
         with Image.open(file, formats=PILLOW_FORMATS) as image:
             if image.width * image.height > MAX_PIXELS:
@@ -79,6 +87,32 @@ def read_upright(file: BinaryIO, *, max_side: int) -> tuple[ImageFacts, Image.Im
         raise BrokenImage("damaged", "This picture is damaged or incomplete.") from error
 
     return facts, upright
+
+
+def _webp_pixels(file: BinaryIO) -> int:
+    """The pixel count a WebP header declares, 0 for anything else. Leaves the file at its start."""
+    header = file.read(WEBP_HEADER_BYTES)
+    file.seek(0)
+
+    if len(header) < WEBP_HEADER_BYTES or header[:4] != b"RIFF" or header[8:12] != b"WEBP":
+        return 0
+
+    chunk = header[12:16]
+
+    if chunk == b"VP8X":
+        width = int.from_bytes(header[24:27], "little") + 1
+        height = int.from_bytes(header[27:30], "little") + 1
+    elif chunk == b"VP8L":
+        sizes = int.from_bytes(header[21:25], "little")
+        width = (sizes & 0x3FFF) + 1
+        height = ((sizes >> 14) & 0x3FFF) + 1
+    elif chunk == b"VP8 ":
+        width = int.from_bytes(header[26:28], "little") & 0x3FFF
+        height = int.from_bytes(header[28:30], "little") & 0x3FFF
+    else:
+        return 0
+
+    return width * height
 
 
 def _read_facts(image: Image.Image) -> ImageFacts:

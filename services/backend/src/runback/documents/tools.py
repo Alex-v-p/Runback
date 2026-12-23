@@ -5,6 +5,7 @@ and output can end.
 """
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 # Two of these run at once by default (RUNBACK_WORKER_CPU), in a worker that may use 2 GB in all.
@@ -34,12 +35,17 @@ class ToolMissing(Exception):
 
 
 def run_limited(
-    arguments: list[str], *, workdir: Path, timeout_seconds: int, accept_warnings: bool = True
+    arguments: list[str],
+    *,
+    workdir: Path,
+    timeout_seconds: int,
+    accept_warning: Callable[[str], bool] | None = None,
 ) -> str:
     """Runs a command and returns what it printed. Files it writes belong in `workdir`.
 
-    Poppler reports success after skipping what it could not read, and only prints a warning.
-    Without `accept_warnings` that counts as a failure.
+    Poppler reports success after skipping what it could not read, and only prints a warning. With
+    `accept_warning`, every line it prints is shown to that function, and one it refuses counts as a
+    failure.
     """
     output_file = workdir / "tool-output.txt"
     error_file = workdir / "tool-errors.txt"
@@ -81,7 +87,10 @@ def run_limited(
     if result.returncode < 0 or (result.returncode != 0 and "Out of memory" in message):
         raise ToolStopped
 
-    if result.returncode != 0 or (message and not accept_warnings):
+    if result.returncode != 0:
+        raise ToolFailed(message)
+
+    if accept_warning is not None and not all(map(accept_warning, message.splitlines())):
         raise ToolFailed(message)
 
     return output_file.read_bytes().decode("utf-8", "replace")
