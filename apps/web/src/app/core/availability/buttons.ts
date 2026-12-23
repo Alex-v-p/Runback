@@ -34,6 +34,8 @@ export interface ButtonPlace {
   emptyFile?: boolean;
   /** A PDF that is too large to read: trying would end the same. Its row has Open. */
   tooLargePdf?: boolean;
+  /** A changed file that Runback has looked at again. */
+  changeLookedAt?: boolean;
 }
 
 export function stateActions(state: StateKey, place: ButtonPlace = {}): StateAction[] {
@@ -50,6 +52,7 @@ export function stateActions(state: StateKey, place: ButtonPlace = {}): StateAct
     case 'paused':
       return ['goOn'];
     case 'fileChanged':
+      return place.changeLookedAt ? [] : ['checkNow'];
     case 'stillRecording':
     case 'notCheckedYet':
       return ['checkNow'];

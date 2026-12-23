@@ -81,17 +81,19 @@ function blockedReason(
     return 'Can’t be reached now';
   }
 
-  if (context.yearToDecide !== undefined && (has('fileChanged') || has('noLongerInFolder'))) {
-    return has('fileChanged')
-      ? `Decide about ${context.yearToDecide} first`
-      : 'Can’t be reached now';
+  if (context.yearToDecide !== undefined && has('fileChanged')) {
+    return `Decide about ${context.yearToDecide} first`;
+  }
+
+  if (away && context.yearToDecide !== undefined && has('noLongerInFolder')) {
+    return 'Can’t be reached now';
   }
 
   if (away && has('noLongerInFolder')) {
     return 'No longer in its folder';
   }
 
-  if (has('fileChanged') && !context.changeLookedAt) {
+  if ((away && has('notCheckedYet')) || (has('fileChanged') && !context.changeLookedAt)) {
     return 'Not checked yet';
   }
 

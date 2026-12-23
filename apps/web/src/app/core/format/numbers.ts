@@ -18,7 +18,11 @@ export function formatSize(bytes: number): string {
   let value = bytes;
   let unit = 0;
 
-  while (value >= SIZE_STEP && unit < SIZE_UNITS.length - 1) {
+  // The written number counts: 1023.6 KB would read "1024 KB".
+  while (
+    unit < SIZE_UNITS.length - 1 &&
+    Number(value.toFixed(decimalsFor(value, unit))) >= SIZE_STEP
+  ) {
     value /= SIZE_STEP;
     unit += 1;
   }

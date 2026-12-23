@@ -94,3 +94,48 @@ describe('the line under a source', () => {
     expect(line).toMatchObject({ text: 'Still checking', needsWarning: false });
   });
 });
+
+describe('a file nobody checked', () => {
+  it.each([
+    'offline',
+    'no_access',
+    'denied',
+    'excluded',
+    'unreadable',
+    'not_checked',
+    'unknown',
+    'growing',
+    'missing',
+    'changed',
+  ] as const)('never looks fine: %s', (availability) => {
+    const states = fileStates({ availability });
+
+    expect(states).toHaveLength(1);
+    expect(playBlockedReason(states)).not.toBeNull();
+    // Rule 41: a file that couldn't be read can still be downloaded.
+    expect(downloadBlockedReason(states) === null).toBe(availability === 'unreadable');
+  });
+
+  it('says so, also beside what was read of it before', () => {
+    const states = fileStates({ availability: 'not_checked', contentState: 'partial' });
+
+    expect(states).toEqual(['notCheckedYet', 'damagedEnding']);
+    expect(playBlockedReason(states)).toBe('Not checked yet');
+  });
+});
+
+describe('a file that changed or is gone', () => {
+  it('works when it can be read elsewhere, also while its year waits', () => {
+    const context = { yearToDecide: 2025 };
+
+    expect(playBlockedReason(['noLongerInFolder'], context)).toBe('Can’t be reached now');
+    expect(
+      playBlockedReason(['noLongerInFolder'], { ...context, readableElsewhere: true }),
+    ).toBeNull();
+  });
+
+  it('offers Check now only until the change was looked at', () => {
+    expect(stateActions('fileChanged')).toEqual(['checkNow']);
+    expect(stateActions('fileChanged', { changeLookedAt: true })).toEqual([]);
+  });
+});

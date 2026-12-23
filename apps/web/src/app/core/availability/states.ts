@@ -102,6 +102,8 @@ export const FILE_STATE_ORDER: readonly StateKey[] = [
   'notAllowed',
   'cantBeReached',
   'noLongerInFolder',
+  // ASSUMPTION(state-order): rule 23 doesn't name it; what is in doubt goes before what was read.
+  'notCheckedYet',
   'fileChanged',
   'stillRecording',
   'notReady',
