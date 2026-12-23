@@ -1,0 +1,47 @@
+# Live reload on top of compose.yaml: development images with the source code mounted from the host.
+# Started by ./scripts/up-dev and by `npm run wt:up -- <name>`.
+
+x-development-backend: &development-backend
+  build:
+    target: development
+
+services:
+  migrate:
+    <<: *development-backend
+    volumes:
+      - ./services/backend/src:/workspace/services/backend/src:ro
+      - ./services/backend/migrations:/workspace/services/backend/migrations:ro
+
+  demo-library:
+    <<: *development-backend
+    volumes:
+      - ./services/backend/src:/workspace/services/backend/src:ro
+
+  api:
+    <<: *development-backend
+    volumes:
+      - ./services/backend/src:/workspace/services/backend/src:ro
+
+  worker:
+    <<: *development-backend
+    command: [watchfiles, --filter, python, --target-type, command, python -m runback.worker, src]
+    volumes:
+      - ./services/backend/src:/workspace/services/backend/src:ro
+
+  web:
+    build:
+      target: development
+    # The Angular build cache is inside the container.
+    read_only: false
+    # Only these folders: mounting all of apps/web would hide the image's node_modules.
+    volumes:
+      - ./apps/web/src:/repo/apps/web/src:ro
+      - ./apps/web/public:/repo/apps/web/public:ro
+    mem_limit: 2g
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:8080/").then((page) => process.exit(page.ok ? 0 : 1), () => process.exit(1))'
+      start_period: 60s

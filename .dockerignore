@@ -1,0 +1,3 @@
+# Every image lists what it needs in its own Dockerfile.dockerignore (apps/web, services/backend).
+# This file only serves a Dockerfile without one: it gets nothing, so no secret can slip in.
+*

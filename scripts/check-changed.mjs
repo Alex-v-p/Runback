@@ -26,7 +26,8 @@ const BACKEND_DIR = 'services/backend'
 const BACKEND_IMAGE = 'runback-backend-check'
 const BACKEND_DOCKERFILE = `${BACKEND_DIR}/Dockerfile`
 const OPENAPI_FILE = `${BACKEND_DIR}/openapi/runback-v1.json`
-const GENERIC_MODULES = new Set(['__init__', 'main', 'models', 'schemas', 'routes', 'service'])
+// File names that most feature packages have: only the package name says which tests belong to them.
+const GENERIC_MODULES = new Set(['__init__', 'contracts', 'jobs', 'main', 'models', 'schemas', 'routes', 'service'])
 const WEB_PRETTIER_PATTERN = /\.(ts|html|scss|css|json|md|mjs|js|ya?ml)$/
 const WEB_PRETTIER_SKIP = /(^|\/)package-lock\.json$/
 

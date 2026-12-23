@@ -24,8 +24,8 @@ if (args.includes('pytest') && args.includes('-q') && args.some((item) => item.s
 }
 `
 
-/** Runs the checks in a throwaway repo where one new backend test file was added. */
-function runWithNewTest({ status, output }, ...options) {
+/** Runs the checks in a throwaway repo where only `files` (path to content) were added. */
+function runWithNewFiles(files, environment, options) {
   const directory = mkdtempSync(join(tmpdir(), 'check-changed-'))
   const git = (...args) => {
     const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], {
@@ -43,12 +43,16 @@ function runWithNewTest({ status, output }, ...options) {
     git('init', '--quiet')
     write('.gitignore', 'bin/\n')
     write('.env.example', '')
+
+    for (const [file, content] of Object.entries(files.existing ?? {})) write(file, content)
+
     git('add', '.')
     git('commit', '--quiet', '-m', 'base')
 
     write('bin/docker', FAKE_DOCKER)
     chmodSync(join(directory, 'bin/docker'), 0o755)
-    write('services/backend/tests/test_new.py', '')
+
+    for (const [file, content] of Object.entries(files.added)) write(file, content)
 
     return spawnSync(process.execPath, [script, '--base', 'HEAD', ...options], {
       cwd: directory,
@@ -56,13 +60,19 @@ function runWithNewTest({ status, output }, ...options) {
       env: {
         ...process.env,
         PATH: join(directory, 'bin') + delimiter + process.env.PATH,
-        FAKE_PYTEST_STATUS: String(status),
-        FAKE_PYTEST_OUTPUT: output,
+        ...environment,
       },
     })
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+}
+
+/** One new backend test file, for which pytest ends as given. */
+function runWithNewTest({ status, output }, ...options) {
+  const files = { added: { 'services/backend/tests/test_new.py': '' } }
+
+  return runWithNewFiles(files, { FAKE_PYTEST_STATUS: String(status), FAKE_PYTEST_OUTPUT: output }, options)
 }
 
 const pytestLine = (result) => result.stdout.split('\n').find((line) => /^ {2}\S+ +\S+ +pytest \(/.test(line)) ?? ''
@@ -95,4 +105,20 @@ test('a file without any test still fails the check', () => {
 
   assert.equal(result.status, 1)
   assert.match(pytestLine(result), /FAIL/)
+})
+
+test('a file name that every feature has selects the tests of its own feature only', () => {
+  const files = {
+    existing: {
+      'services/backend/tests/games/test_games_rules.py': '',
+      'services/backend/tests/jobs/test_jobs_leases.py': '',
+    },
+    added: { 'services/backend/src/runback/games/jobs.py': '' },
+  }
+
+  const result = runWithNewFiles(files, {}, ['--dry-run'])
+  const pytestCommand = result.stdout.split('\n').find((line) => line.includes(' pytest -q ')) ?? ''
+
+  assert.match(pytestCommand, /test_games_rules\.py/)
+  assert.doesNotMatch(pytestCommand, /test_jobs_leases\.py/)
 })

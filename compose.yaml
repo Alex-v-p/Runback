@@ -1,0 +1,144 @@
+# The production-like stack. compose.dev.yaml adds live reload on top of it.
+# Settings come from .env (see .env.example); docs/development/containers.md explains the parts.
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+# The API, the worker and the one-shot services run the same image with another command.
+x-backend: &backend
+  <<: *hardening
+  build:
+    context: .
+    dockerfile: services/backend/Dockerfile
+  tmpfs: [/tmp]
+  environment: &backend-environment
+    RUNBACK_MODE: ${RUNBACK_MODE:?set it to demo or real in .env}
+    RUNBACK_DATABASE_URL: postgresql+psycopg://runback:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/runback
+    RUNBACK_DEMO_LIBRARY: ${RUNBACK_DEMO_LIBRARY:-mixed-smb}
+    RUNBACK_TIMEZONE: ${RUNBACK_TIMEZONE:-Europe/Brussels}
+
+# Recordings are read-only here. Only demo-library may write, and only to the demo volume.
+x-library-volumes: &library-volumes
+  - ${RUNBACK_SOURCES_PATH:-demo-library}:/sources:ro
+  - derived:/data/derived
+  - cache:/data/cache
+  - scratch:/data/scratch
+  - exports:/data/exports
+
+x-after-setup: &after-setup
+  postgres:
+    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
+  demo-library:
+    condition: service_completed_successfully
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17.12-trixie
+    user: postgres
+    tmpfs: [/tmp, '/var/run/postgresql:uid=999,gid=999']
+    environment:
+      POSTGRES_USER: runback
+      POSTGRES_DB: runback
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    shm_size: 128m
+    mem_limit: 768m
+    healthcheck:
+      # Over TCP: the temporary server that initialises a new volume only listens on the socket.
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=runback, --dbname=runback]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  # Runs once and exits: brings the database to the version of this image.
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+
+  # Runs once and exits: fills the demo volume. Does nothing for a real library.
+  demo-library:
+    <<: *backend
+    command: [python, -m, runback.demo]
+    volumes:
+      - demo-library:/sources
+    network_mode: none
+    mem_limit: 256m
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-environment
+      RUNBACK_SETUP_TOKEN: ${RUNBACK_SETUP_TOKEN:-}
+      RUNBACK_COOKIE_SECURE: ${RUNBACK_COOKIE_SECURE:-true}
+      RUNBACK_SESSION_IDLE_DAYS: ${RUNBACK_SESSION_IDLE_DAYS:-30}
+      RUNBACK_SESSION_MAX_DAYS: ${RUNBACK_SESSION_MAX_DAYS:-90}
+    init: true
+    depends_on: *after-setup
+    volumes: *library-volumes
+    ports:
+      - '127.0.0.1:${API_PORT:-9200}:8000'
+    mem_limit: 512m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+  # No health check: the worker serves nothing, and its container ends when the process does.
+  worker:
+    <<: *backend
+    command: [python, -m, runback.worker]
+    # Reaps the FFmpeg processes of an interrupted job.
+    init: true
+    depends_on: *after-setup
+    volumes: *library-volumes
+    mem_limit: 2g
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    tmpfs: [/tmp]
+    # Not "healthy": the page should also load, and say so, when the API does not answer.
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - '${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-5200}:8080'
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, wget, --quiet, --spider, 'http://127.0.0.1:8080/index.html']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  demo-library:
+  derived:
+  cache:
+  scratch:
+  exports:

@@ -3,3 +3,5 @@
 User-visible changes to Runback.
 
 ## Unreleased
+
+- The app starts with Docker Compose as a demo with a synthetic library. Recordings are mounted read-only, and a demo and a real library can never share a database.
