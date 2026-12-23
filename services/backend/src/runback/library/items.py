@@ -269,7 +269,7 @@ def count_children(db: Session, condition: ColumnElement[bool]) -> dict[UUID | N
             count(is_file & hidden).label("hidden_files"),
             count((Entry.presence == "missing") & (Entry.kind == "file")).label("missing_files"),
         )
-        .where(condition)
+        .where(condition, Entry.joined_into_id.is_(None))
         .group_by(Entry.parent_id)
     )
     facts: dict[UUID | None, FolderFacts] = {}

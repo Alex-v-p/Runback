@@ -145,13 +145,20 @@ class Content(Base):
 
 
 class ContentMatch(Base):
-    """Two contents with the same sampled fingerprint, until a full hash or the owner decides."""
+    """A pair that may be the same file, until a full comparison or the owner decides.
+
+    A possible move also names its two entries: `entry_id` is the file that is gone or out of reach,
+    `other_entry_id` the one that turned up. Their contents are the same row when the bytes were
+    compared in full, and two rows when only samples were.
+    """
 
     __tablename__ = "content_match"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), index=True)
     other_content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), index=True)
+    entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
+    other_entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
     reason: Mapped[MatchReason] = mapped_column(Text)
     state: Mapped[ReviewState] = mapped_column(Text, default="suggested")
     evidence: Mapped[Json | None]
@@ -161,21 +168,29 @@ class ContentMatch(Base):
     __table_args__ = (
         one_of("reason", MatchReason),
         one_of("state", ReviewState),
-        CheckConstraint("content_id <> other_content_id", name="two_contents"),
+        CheckConstraint(
+            "content_id <> other_content_id OR COALESCE(entry_id <> other_entry_id, false)",
+            name="two_files",
+        ),
         # In either order, so a pair the owner rejected is not suggested again.
         Index(
             "uq_content_match_pair",
             "reason",
             text("LEAST(content_id, other_content_id)"),
             text("GREATEST(content_id, other_content_id)"),
+            text("LEAST(entry_id, other_entry_id)"),
+            text("GREATEST(entry_id, other_entry_id)"),
             unique=True,
+            postgresql_nulls_not_distinct=True,
         ),
     )
 
 
 class Entry(Base):
-    """A file or folder at a path. Never deleted by a scan, and never marked "offline" itself:
-    readers derive availability from the health of the source and dataset plus `presence`.
+    """A file or folder at a path. The root folder of a source is one too, with path '' and depth 0.
+
+    Never deleted by a scan, and never marked "offline" itself: readers derive availability from the
+    health of the source and dataset plus `presence` (`sources.service.availability`).
     """
 
     __tablename__ = "entry"
@@ -210,6 +225,9 @@ class Entry(Base):
     missing_since: Mapped[datetime | None]
     # Hidden by the owner; survives rescans and moves.
     hidden_at: Mapped[datetime | None]
+    # This record turned out to be a file that Runback already knew under another path. That entry took
+    # over the path and the owner's work; this one stays as history and is left out of every list.
+    joined_into_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
 
     __table_args__ = (
         one_of("kind", EntryKind),

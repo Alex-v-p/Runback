@@ -854,6 +854,85 @@
         "title": "AuthStatus",
         "type": "object"
       },
+      "AvailableFolderOut": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "overlaps_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overlaps With",
+            "type": "array"
+          },
+          "root_path": {
+            "title": "Root Path",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "state": {
+            "enum": [
+              "healthy",
+              "offline",
+              "denied",
+              "unverified"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "was_removed": {
+            "title": "Was Removed",
+            "type": "boolean"
+          },
+          "year_folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Year Folders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "root_path",
+          "display_name",
+          "state",
+          "year_folders",
+          "source_id",
+          "was_removed",
+          "overlaps_with"
+        ],
+        "title": "AvailableFolderOut",
+        "type": "object"
+      },
+      "AvailableFoldersOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableFolderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AvailableFoldersOut",
+        "type": "object"
+      },
       "BookmarkChange": {
         "properties": {
           "bookmark": {
@@ -1217,6 +1296,20 @@
         "title": "CarryOver",
         "type": "object"
       },
+      "CarryOverAsk": {
+        "properties": {
+          "from_content_id": {
+            "format": "uuid",
+            "title": "From Content Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_content_id"
+        ],
+        "title": "CarryOverAsk",
+        "type": "object"
+      },
       "CarryOverIn": {
         "properties": {
           "entry_id": {
@@ -1258,6 +1351,60 @@
           "from_content_id"
         ],
         "title": "CarryOverInput",
+        "type": "object"
+      },
+      "ChangedFileOut": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/FileVersionOut"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry_id",
+          "name",
+          "relative_path",
+          "source_id",
+          "versions"
+        ],
+        "title": "ChangedFileOut",
+        "type": "object"
+      },
+      "ChangedFilesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedFileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ChangedFilesOut",
         "type": "object"
       },
       "ChapterMark": {
@@ -1935,6 +2082,158 @@
         "title": "CorrectionPreviewOut",
         "type": "object"
       },
+      "DatasetOut": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "title": "Folders",
+            "type": "integer"
+          },
+          "growing_files": {
+            "title": "Growing Files",
+            "type": "integer"
+          },
+          "health": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "offline",
+              "denied",
+              "unverified",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "health_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Checked At"
+          },
+          "health_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Detail"
+          },
+          "hidden_files": {
+            "title": "Hidden Files",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "last_scan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_seen_healthy_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen Healthy At"
+          },
+          "missing_files": {
+            "title": "Missing Files",
+            "type": "integer"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanQuestionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
+          "unreadable": {
+            "title": "Unreadable",
+            "type": "integer"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "relative_path",
+          "display_name",
+          "year",
+          "health",
+          "health_detail",
+          "health_checked_at",
+          "last_seen_healthy_at",
+          "last_complete_scan_at",
+          "files",
+          "folders",
+          "hidden_files",
+          "growing_files",
+          "unreadable",
+          "missing_files",
+          "last_scan",
+          "question"
+        ],
+        "title": "DatasetOut",
+        "type": "object"
+      },
       "DateClueOut": {
         "properties": {
           "precision": {
@@ -1976,6 +2275,36 @@
         "title": "DateClueOut",
         "type": "object"
       },
+      "DecisionAsk": {
+        "description": "`suggested` undoes an earlier decision.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "match_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Match Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "match_ids",
+          "decision"
+        ],
+        "title": "DecisionAsk",
+        "type": "object"
+      },
       "DecisionIn": {
         "properties": {
           "accept": {
@@ -1987,6 +2316,19 @@
           "accept"
         ],
         "title": "DecisionIn",
+        "type": "object"
+      },
+      "DecisionOut": {
+        "properties": {
+          "decided": {
+            "title": "Decided",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decided"
+        ],
+        "title": "DecisionOut",
         "type": "object"
       },
       "DismissIn": {
@@ -2054,6 +2396,82 @@
           "in_another_place"
         ],
         "title": "EarlierVersion",
+        "type": "object"
+      },
+      "FailedJobOut": {
+        "properties": {
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Name"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "error_code",
+          "error_detail",
+          "failed_at",
+          "entry_id",
+          "file_name"
+        ],
+        "title": "FailedJobOut",
         "type": "object"
       },
       "FailedWork": {
@@ -2405,6 +2823,111 @@
         "title": "FileRef",
         "type": "object"
       },
+      "FileVersionOut": {
+        "properties": {
+          "content_id": {
+            "format": "uuid",
+            "title": "Content Id",
+            "type": "string"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "media_kind": {
+            "enum": [
+              "video",
+              "image",
+              "pdf",
+              "other"
+            ],
+            "title": "Media Kind",
+            "type": "string"
+          },
+          "owner_data": {
+            "$ref": "#/components/schemas/OwnerDataOut"
+          },
+          "seen_from": {
+            "format": "date-time",
+            "title": "Seen From",
+            "type": "string"
+          },
+          "seen_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Until"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "media_kind",
+          "size_bytes",
+          "seen_from",
+          "seen_until",
+          "is_current",
+          "owner_data"
+        ],
+        "title": "FileVersionOut",
+        "type": "object"
+      },
+      "FileVersionsOut": {
+        "description": "Newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FileVersionsOut",
+        "type": "object"
+      },
+      "FolderDecisionAsk": {
+        "description": "All suggested moves between two folders, named by the paths that `/sources/matches/folders` gave.\n\nOne decision however many files it covers, so the limit on bulk actions does not apply.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "accepted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "other_folder_id": {
+            "format": "uuid",
+            "title": "Other Folder Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "other_folder_id",
+          "decision"
+        ],
+        "title": "FolderDecisionAsk",
+        "type": "object"
+      },
       "FolderFacts": {
         "description": "Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.",
         "properties": {
@@ -2467,6 +2990,80 @@
           "state"
         ],
         "title": "FolderFacts",
+        "type": "object"
+      },
+      "FolderMatchOut": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "folder_path": {
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "match_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Match Ids",
+            "type": "array"
+          },
+          "other_folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Folder Id"
+          },
+          "other_folder_path": {
+            "title": "Other Folder Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "folder_path",
+          "other_folder_id",
+          "other_folder_path",
+          "files",
+          "match_ids"
+        ],
+        "title": "FolderMatchOut",
+        "type": "object"
+      },
+      "FolderMatchesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FolderMatchOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FolderMatchesOut",
         "type": "object"
       },
       "FolderRef": {
@@ -3279,6 +3876,73 @@
           }
         },
         "title": "Health",
+        "type": "object"
+      },
+      "HiddenFileOut": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "hidden_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden At"
+          }
+        },
+        "required": [
+          "entry_id",
+          "hidden_at"
+        ],
+        "title": "HiddenFileOut",
+        "type": "object"
+      },
+      "HideAsk": {
+        "properties": {
+          "entry_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Entry Ids",
+            "type": "array"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry_ids",
+          "hidden"
+        ],
+        "title": "HideAsk",
+        "type": "object"
+      },
+      "HideOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HiddenFileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "HideOut",
         "type": "object"
       },
       "Highlight": {
@@ -5497,6 +6161,141 @@
         "title": "LinkIn",
         "type": "object"
       },
+      "MatchFileOut": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id",
+          "source_id",
+          "name",
+          "relative_path",
+          "size_bytes",
+          "modified_at"
+        ],
+        "title": "MatchFileOut",
+        "type": "object"
+      },
+      "MatchOut": {
+        "description": "For a possible move, `file` is the one that is gone and `other_file` the one that turned up.",
+        "properties": {
+          "compared_in_full": {
+            "title": "Compared In Full",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchFileOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "other_file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchFileOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "possible_duplicate",
+              "possible_move"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "suggested",
+              "accepted",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "state",
+          "compared_in_full",
+          "created_at",
+          "decided_at",
+          "file",
+          "other_file"
+        ],
+        "title": "MatchOut",
+        "type": "object"
+      },
       "MergeIn": {
         "properties": {
           "into_id": {
@@ -5841,6 +6640,34 @@
         "title": "OrganisedPlaythrough",
         "type": "object"
       },
+      "OwnerDataOut": {
+        "properties": {
+          "bookmarks": {
+            "title": "Bookmarks",
+            "type": "integer"
+          },
+          "corrections": {
+            "title": "Corrections",
+            "type": "integer"
+          },
+          "has_position": {
+            "title": "Has Position",
+            "type": "boolean"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bookmarks",
+          "notes",
+          "has_position",
+          "corrections"
+        ],
+        "title": "OwnerDataOut",
+        "type": "object"
+      },
       "PageDetails": {
         "properties": {
           "has_picture": {
@@ -6113,6 +6940,44 @@
         "title": "Page[LibraryBookmark]",
         "type": "object"
       },
+      "Page_MatchOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MatchOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[MatchOut]",
+        "type": "object"
+      },
       "Page_RecentItem_": {
         "properties": {
           "items": {
@@ -6187,6 +7052,82 @@
           "items"
         ],
         "title": "Page[RecordingItem]",
+        "type": "object"
+      },
+      "Page_ScanErrorOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanErrorOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[ScanErrorOut]",
+        "type": "object"
+      },
+      "Page_ScanRunOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanRunOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[ScanRunOut]",
         "type": "object"
       },
       "PasswordChange": {
@@ -7672,6 +8613,49 @@
         "title": "RetriedJobs",
         "type": "object"
       },
+      "RetryAsk": {
+        "description": "One job, all failed work of one kind, or all failed work of the source.",
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        "title": "RetryAsk",
+        "type": "object"
+      },
+      "RetryOut": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "RetryOut",
+        "type": "object"
+      },
       "ReviewIn": {
         "properties": {
           "items": {
@@ -8004,6 +8988,316 @@
           "event_id"
         ],
         "title": "SavedSearchRemoval",
+        "type": "object"
+      },
+      "ScanAsk": {
+        "description": "What to scan: one source, one dataset, the dataset around a file or folder, or everything.",
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          }
+        },
+        "title": "ScanAsk",
+        "type": "object"
+      },
+      "ScanErrorOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relative_path",
+          "code",
+          "detail"
+        ],
+        "title": "ScanErrorOut",
+        "type": "object"
+      },
+      "ScanJobOut": {
+        "properties": {
+          "files_seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Seen"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "files_seen",
+          "started_at"
+        ],
+        "title": "ScanJobOut",
+        "type": "object"
+      },
+      "ScanQuestionOut": {
+        "description": "The scan found something that looks wrong and changed nothing. The owner can confirm it.",
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "examples": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "gone": {
+            "title": "Gone",
+            "type": "integer"
+          },
+          "is_other_disk": {
+            "title": "Is Other Disk",
+            "type": "boolean"
+          },
+          "known_files": {
+            "title": "Known Files",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "empty",
+              "most_files_gone"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "scan_run_id": {
+            "format": "uuid",
+            "title": "Scan Run Id",
+            "type": "string"
+          },
+          "unread": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scan_run_id",
+          "reason",
+          "gone",
+          "known_files",
+          "examples",
+          "is_other_disk",
+          "unread",
+          "asked_at"
+        ],
+        "title": "ScanQuestionOut",
+        "type": "object"
+      },
+      "ScanRunOut": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "error_count": {
+            "title": "Error Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          },
+          "seen_directories": {
+            "title": "Seen Directories",
+            "type": "integer"
+          },
+          "seen_files": {
+            "title": "Seen Files",
+            "type": "integer"
+          },
+          "skipped_links": {
+            "title": "Skipped Links",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "complete",
+              "incomplete",
+              "needs_confirmation",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dataset_id",
+          "state",
+          "trigger",
+          "started_at",
+          "finished_at",
+          "seen_directories",
+          "seen_files",
+          "added",
+          "changed",
+          "missing",
+          "moved",
+          "error_count",
+          "skipped_links"
+        ],
+        "title": "ScanRunOut",
+        "type": "object"
+      },
+      "ScanSettings": {
+        "properties": {
+          "rescan_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 60,
+            "title": "Rescan Minutes"
+          },
+          "stable_after_seconds": {
+            "default": 120,
+            "maximum": 3600.0,
+            "minimum": 5.0,
+            "title": "Stable After Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "ScanSettings",
         "type": "object"
       },
       "SearchDefinition": {
@@ -8477,6 +9771,48 @@
         "title": "Snippet",
         "type": "object"
       },
+      "SourceAdd": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "root_path": {
+            "maxLength": 4096,
+            "title": "Root Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_path"
+        ],
+        "title": "SourceAdd",
+        "type": "object"
+      },
+      "SourceEdit": {
+        "properties": {
+          "display_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "SourceEdit",
+        "type": "object"
+      },
       "SourceLabel": {
         "properties": {
           "display_name": {
@@ -8499,6 +9835,167 @@
           "display_name"
         ],
         "title": "SourceLabel",
+        "type": "object"
+      },
+      "SourceListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SourceListOut",
+        "type": "object"
+      },
+      "SourceOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetOut"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "title": "Folders",
+            "type": "integer"
+          },
+          "health": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "offline",
+              "denied",
+              "unverified",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "health_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Checked At"
+          },
+          "health_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Detail"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_complete_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Scan At"
+          },
+          "origin": {
+            "enum": [
+              "demo",
+              "configured"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
+          "root_path": {
+            "title": "Root Path",
+            "type": "string"
+          },
+          "scan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work": {
+            "items": {
+              "$ref": "#/components/schemas/WorkOut"
+            },
+            "title": "Work",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "display_name",
+          "root_path",
+          "origin",
+          "health",
+          "health_detail",
+          "health_checked_at",
+          "last_complete_scan_at",
+          "created_at",
+          "removed_at",
+          "files",
+          "folders",
+          "datasets",
+          "scan",
+          "work"
+        ],
+        "title": "SourceOut",
         "type": "object"
       },
       "SourceRef": {
@@ -9078,6 +10575,48 @@
           "state"
         ],
         "title": "VideoRange",
+        "type": "object"
+      },
+      "WorkOut": {
+        "description": "`kind` is the job kind, such as `sources.scan`. The screen names it.",
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/FailedJobOut"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "waiting",
+          "running",
+          "paused",
+          "failed",
+          "failures"
+        ],
+        "title": "WorkOut",
         "type": "object"
       }
     },
@@ -17017,6 +18556,1311 @@
         "summary": "Rename Recording",
         "tags": [
           "games"
+        ]
+      }
+    },
+    "/api/sources": {
+      "get": {
+        "operationId": "list_sources",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_removed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Removed",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Sources",
+        "tags": [
+          "sources"
+        ]
+      },
+      "post": {
+        "description": "Also adds a removed source again, with its files and everything the owner made for them.",
+        "operationId": "add_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/available": {
+      "get": {
+        "description": "The folders that this computer made visible to Runback.",
+        "operationId": "list_available_folders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableFoldersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Available Folders",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/changed": {
+      "get": {
+        "description": "Files that were replaced while bookmarks, notes or corrections sit on the earlier version.",
+        "operationId": "list_changed_files",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedFilesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Changed Files",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/hide": {
+      "post": {
+        "description": "Hides files from the library or shows them again. Nothing happens to the files themselves.",
+        "operationId": "hide_files",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HideOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Hide Files",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/{entry_id}/carry-over": {
+      "post": {
+        "description": "Moves bookmarks, notes, position and corrections from an earlier version to the current one.",
+        "operationId": "carry_file_version_over",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryOverAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Carry File Version Over",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/{entry_id}/carry-over/undo": {
+      "post": {
+        "operationId": "undo_file_version_carry_over",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Undo File Version Carry Over",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/{entry_id}/versions": {
+      "get": {
+        "operationId": "list_file_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List File Versions",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/matches": {
+      "get": {
+        "operationId": "list_matches",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "suggested",
+              "enum": [
+                "suggested",
+                "accepted",
+                "rejected"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "possible_duplicate",
+                    "possible_move"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_MatchOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Matches",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/matches/decide": {
+      "post": {
+        "description": "All or none of them.",
+        "operationId": "decide_matches",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Decide Matches",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/matches/folders": {
+      "get": {
+        "description": "The suggested moves, grouped by folder: a renamed year is one question.",
+        "operationId": "list_folder_matches",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderMatchesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Folder Matches",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/matches/folders/decide": {
+      "post": {
+        "operationId": "decide_folder_match",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderDecisionAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Decide Folder Match",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/matches/{match_id}/compare": {
+      "post": {
+        "description": "Reads both files completely. That can take long, so it only happens when asked.",
+        "operationId": "compare_match",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "match_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Match Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Compare Match",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/scan": {
+      "post": {
+        "description": "Asking again while the same scan waits joins that one.",
+        "operationId": "start_scan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Start Scan",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/scans/{scan_run_id}/confirm": {
+      "post": {
+        "description": "The files that this scan missed are really gone. Runback looks again before it believes it.",
+        "operationId": "confirm_scan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scan_run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Scan Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Confirm Scan",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/scans/{scan_run_id}/errors": {
+      "get": {
+        "operationId": "list_scan_errors",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scan_run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Scan Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ScanErrorOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Scan Errors",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/settings": {
+      "get": {
+        "operationId": "get_scan_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Scan Settings",
+        "tags": [
+          "sources"
+        ]
+      },
+      "put": {
+        "operationId": "update_scan_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Update Scan Settings",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}": {
+      "get": {
+        "operationId": "get_source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Source",
+        "tags": [
+          "sources"
+        ]
+      },
+      "patch": {
+        "operationId": "rename_source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rename Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}/remove": {
+      "post": {
+        "description": "Takes a source out of Runback. The recordings stay where they are, and adding it again brings\neverything back.",
+        "operationId": "remove_source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}/restore": {
+      "post": {
+        "operationId": "restore_source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Restore Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}/scans": {
+      "get": {
+        "description": "Newest first.",
+        "operationId": "list_scans",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ScanRunOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Scans",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}/work": {
+      "get": {
+        "description": "Waiting, running and failed work, by kind, with the latest failures.",
+        "operationId": "list_source_work",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkOut"
+                  },
+                  "title": "Response List Source Work",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Source Work",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source_id}/work/retry": {
+      "post": {
+        "operationId": "retry_source_work",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Retry Source Work",
+        "tags": [
+          "sources"
         ]
       }
     },

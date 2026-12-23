@@ -78,6 +78,32 @@ def test_an_exact_copy_stands_in_for_an_offline_one(db: Session, content: Conten
         assert file.read() == FOOTAGE
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read everything")
+def test_an_exact_copy_stands_in_for_an_unreadable_one(
+    db: Session, content: Content, add_location, stores: Path
+):
+    add_location("Recordings")
+    _, _, second_entry = add_location("Recordings-Archive")
+    (stores / "sources" / "Recordings" / "run.mp4").chmod(0)
+    db.flush()
+    db.expire_all()
+
+    assert open_content(db, content.id).entry is second_entry
+
+
+def test_an_exact_copy_stands_in_for_a_source_that_leads_elsewhere(
+    db: Session, content: Content, add_location, stores: Path
+):
+    first_source, _, _ = add_location("Recordings")
+    _, _, second_entry = add_location("Recordings-Archive")
+    (stores / "sources" / "Link").symlink_to(stores)
+    first_source.root_path = "Link"
+    db.flush()
+    db.expire_all()
+
+    assert open_content(db, content.id).entry is second_entry
+
+
 def test_offline_is_not_reported_as_missing(db: Session, content: Content, add_location):
     _, dataset, _ = add_location("Recordings")
     _, _, missing_entry = add_location("Recordings-Archive")

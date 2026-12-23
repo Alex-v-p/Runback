@@ -144,7 +144,11 @@ def filter_conditions(
     Hidden files stay out unless they are what is asked for, or the list is their own folder
     (`include_hidden`). Missing files stay out unless asked for or `include_missing`.
     """
-    conditions: list[ColumnElement[bool]] = [Entry.relative_path != ""]
+    conditions: list[ColumnElement[bool]] = [
+        Entry.relative_path != "",
+        # The second record of a file that turned out to be a known one.
+        Entry.joined_into_id.is_(None),
+    ]
 
     if filters.hidden_only:
         conditions.append(is_hidden())

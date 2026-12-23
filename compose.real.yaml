@@ -10,6 +10,10 @@ x-recordings: &recordings
     # A missing folder stops the start. By default Docker would create it, possibly on the NAS, and
     # the library would look empty.
     create_host_path: false
+    # Also every mount below that folder, such as a year that is a share of its own. An engine that
+    # cannot do this refuses to start, instead of leaving those writable.
+    recursive: readonly
+    propagation: rprivate
 
 services:
   api:

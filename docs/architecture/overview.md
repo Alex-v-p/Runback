@@ -15,7 +15,7 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 
 ## Code placement
 
-- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. Two exceptions: `library` is the read side, so it may join other features' tables to *read* a list page, and `documents` reads `sources` rows and records its pictures in `derived_asset` directly, because no service functions exist for that yet. Foreign keys may point at another feature's tables.
+- `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature uses another feature through its service functions, not its tables. Three exceptions: `library` is the read side, so it may join other features' tables to *read* a list page, and `documents` reads `sources` rows and records its pictures in `derived_asset` directly, because no service functions exist for that yet. `sources/owner_data.py` moves the owner's work between two files or versions in the tables of other features, so that it succeeds or fails as a whole. Foreign keys may point at another feature's tables.
 - `services/backend/src/runback/features.py`: the explicit list of features: routers, public routers, job handlers, periodic jobs and the listeners that queue work for a new file.
 - `services/backend/src/runback/core/`, `api/`, `worker/`: shared basics, the API process and the worker process.
 - `services/backend/migrations/`: Alembic, one head. The schema and its rules: [data model](data-model.md).

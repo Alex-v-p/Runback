@@ -39,6 +39,12 @@ def quick_polling(committed_database: Engine, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(loop, "IDLE_WAIT_SECONDS", 0.05)
 
 
+@pytest.fixture(autouse=True)
+def only_the_jobs_of_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the regular work of the features, such as scans, which every worker starts by itself."""
+    monkeypatch.setattr(features, "PERIODIC_JOBS", [])
+
+
 @pytest.fixture
 def start_worker(stores: Path, tmp_path: Path) -> Iterator[Callable[..., threading.Event]]:
     """Starts a worker in a thread and returns the event that stops it."""

@@ -33,18 +33,20 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A path is unique among `present` entries only: a missing entry keeps its last path as history.
 - Only a complete scan of a verified dataset may set `presence` to `missing`. A scan never deletes an entry.
 - A move is the same content at a new path while the old path goes missing in a complete scan. The entry keeps its id and gets the new path, and the move is recorded in the activity history. When duplicates make it ambiguous, it is not a move.
+- The root folder of a source is an entry too: path `''`, depth 0, no parent.
+- `entry.joined_into_id` marks a second record of a file or folder that turned out to be a known one. The known entry took over its path and the owner's work. The second record stays as history, is always `missing`, and no list shows it.
 - `entry.hidden_at` and `source.removed_at` are owner decisions that can be undone. They keep every owner edit and never touch a file.
 
 ## Content and meaning
 
-- `content` is one row per distinct file content. Exact duplicates, proven by a `full` fingerprint, share it and keep their own entries. Files that only share a `sampled` fingerprint get a row each and a `content_match`.
+- `content` is one row per distinct file content. Exact duplicates, proven by a `full` fingerprint, share it and keep their own entries. Files that only share a `sampled` fingerprint get a row each and a `content_match`. For a possible move, `content_match.entry_id` is the file that is gone or out of reach and `other_entry_id` the one that turned up; `evidence` keeps what accepting it changed, so that it can be undone.
 - Everything the owner makes hangs on `content`, `recording` or `entry`, never on a path.
 - A `recording` is one logical session of play. Every video content gets one with a single `rendition`, until a pair of copies is confirmed. PDFs and images never get one.
 - `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known. `image_info.taken_local` works the same way; `taken_utc_offset_minutes` is only set when the file states it.
 - `recording.game_origin` and `playthrough_origin` say who chose the value. `owner` also counts when the value is NULL: the owner took the recording out, and grouping must not put it back.
 - `recording.game_evidence` says why a recording has its game or none. `recording.reviewed_at` is set once the owner confirmed or dismissed it in the list of new recordings.
 - `game.removed_at` and `playthrough.removed_at` mark a game whose creation was undone and a playthrough that was taken apart. The rows stay for history and undo, and no list shows them. `playthrough.folder_entry_id` is the folder it was suggested from.
-- A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason, in either order. A rejected pair therefore stays rejected.
+- A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason and pair of entries, in either order. A rejected pair therefore stays rejected.
 - `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
 - `media_probe.duration_source` says whether the length comes from the picture or the container. `chapters` are facts of the file, apart from the owner's bookmarks. `full_checked_at` is set once the whole video was read; `full_check_job_id` is the latest request for that.
 - A `saved_frame` with `kept` is in the saved store and stays; `deleted_at` marks one the owner removed, which can be put back. The others were only downloaded and go at `expires_at`.

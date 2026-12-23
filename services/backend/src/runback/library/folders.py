@@ -152,7 +152,7 @@ def _totals_by_dataset(db: Session) -> dict[UUID, Totals]:
             func.count().filter(present, is_file, Entry.hidden_at.is_not(None)).label("hidden_files"),
             func.count().filter(~present, is_file).label("missing_files"),
         )
-        .where(Entry.relative_path != "")
+        .where(Entry.relative_path != "", Entry.joined_into_id.is_(None))
         .group_by(Entry.dataset_id)
     )
 

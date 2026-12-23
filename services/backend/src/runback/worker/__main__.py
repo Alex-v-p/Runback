@@ -16,6 +16,7 @@ from runback.core.library_mode import ensure_library_mode
 from runback.core.logs import configure_logging
 from runback.demo.service import ensure_sources_match_mode
 from runback.jobs.runner import remove_abandoned_scratch
+from runback.sources.mounts import ensure_sources_are_read_only
 from runback.worker.loop import Worker
 
 logger = logging.getLogger("runback.worker")
@@ -36,6 +37,7 @@ def main() -> int:
     try:
         # First: a wrong mount must not stamp the database with its mode.
         ensure_sources_match_mode(settings)
+        ensure_sources_are_read_only(settings)
 
         if not prepare_database(settings, stop):
             return 0

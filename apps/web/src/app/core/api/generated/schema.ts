@@ -1846,6 +1846,423 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Sources */
+    get: operations['list_sources'];
+    put?: never;
+    /**
+     * Add Source
+     * @description Also adds a removed source again, with its files and everything the owner made for them.
+     */
+    post: operations['add_source'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/available': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Available Folders
+     * @description The folders that this computer made visible to Runback.
+     */
+    get: operations['list_available_folders'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/files/changed': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Changed Files
+     * @description Files that were replaced while bookmarks, notes or corrections sit on the earlier version.
+     */
+    get: operations['list_changed_files'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/files/hide': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Hide Files
+     * @description Hides files from the library or shows them again. Nothing happens to the files themselves.
+     */
+    post: operations['hide_files'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/files/{entry_id}/carry-over': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Carry File Version Over
+     * @description Moves bookmarks, notes, position and corrections from an earlier version to the current one.
+     */
+    post: operations['carry_file_version_over'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/files/{entry_id}/carry-over/undo': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo File Version Carry Over */
+    post: operations['undo_file_version_carry_over'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/files/{entry_id}/versions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List File Versions */
+    get: operations['list_file_versions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/matches': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Matches */
+    get: operations['list_matches'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/matches/decide': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decide Matches
+     * @description All or none of them.
+     */
+    post: operations['decide_matches'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/matches/folders': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Folder Matches
+     * @description The suggested moves, grouped by folder: a renamed year is one question.
+     */
+    get: operations['list_folder_matches'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/matches/folders/decide': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Decide Folder Match */
+    post: operations['decide_folder_match'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/matches/{match_id}/compare': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Compare Match
+     * @description Reads both files completely. That can take long, so it only happens when asked.
+     */
+    post: operations['compare_match'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/scan': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Scan
+     * @description Asking again while the same scan waits joins that one.
+     */
+    post: operations['start_scan'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/scans/{scan_run_id}/confirm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm Scan
+     * @description The files that this scan missed are really gone. Runback looks again before it believes it.
+     */
+    post: operations['confirm_scan'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/scans/{scan_run_id}/errors': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Scan Errors */
+    get: operations['list_scan_errors'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Scan Settings */
+    get: operations['get_scan_settings'];
+    /** Update Scan Settings */
+    put: operations['update_scan_settings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/{source_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Source */
+    get: operations['get_source'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Rename Source */
+    patch: operations['rename_source'];
+    trace?: never;
+  };
+  '/api/sources/{source_id}/remove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove Source
+     * @description Takes a source out of Runback. The recordings stay where they are, and adding it again brings
+     *     everything back.
+     */
+    post: operations['remove_source'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/{source_id}/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Restore Source */
+    post: operations['restore_source'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/{source_id}/scans': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Scans
+     * @description Newest first.
+     */
+    get: operations['list_scans'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/{source_id}/work': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Source Work
+     * @description Waiting, running and failed work, by kind, with the latest failures.
+     */
+    get: operations['list_source_work'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sources/{source_id}/work/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry Source Work */
+    post: operations['retry_source_work'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/versions/{content_id}/alignment': {
     parameters: {
       query?: never;
@@ -2182,6 +2599,31 @@ export interface components {
       /** Setup Required */
       setup_required: boolean;
     };
+    /** AvailableFolderOut */
+    AvailableFolderOut: {
+      /** Display Name */
+      display_name: string;
+      /** Overlaps With */
+      overlaps_with: string[];
+      /** Root Path */
+      root_path: string;
+      /** Source Id */
+      source_id: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'healthy' | 'offline' | 'denied' | 'unverified';
+      /** Was Removed */
+      was_removed: boolean;
+      /** Year Folders */
+      year_folders: string[];
+    };
+    /** AvailableFoldersOut */
+    AvailableFoldersOut: {
+      /** Items */
+      items: components['schemas']['AvailableFolderOut'][];
+    };
     /** BookmarkChange */
     BookmarkChange: {
       bookmark: components['schemas']['LibraryBookmark'];
@@ -2294,6 +2736,14 @@ export interface components {
       /** Position */
       position: boolean;
     };
+    /** CarryOverAsk */
+    CarryOverAsk: {
+      /**
+       * From Content Id
+       * Format: uuid
+       */
+      from_content_id: string;
+    };
     /** CarryOverIn */
     CarryOverIn: {
       /**
@@ -2316,6 +2766,30 @@ export interface components {
       pages?: {
         [key: string]: number;
       };
+    };
+    /** ChangedFileOut */
+    ChangedFileOut: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /** Name */
+      name: string;
+      /** Relative Path */
+      relative_path: string;
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+      /** Versions */
+      versions: components['schemas']['FileVersionOut'][];
+    };
+    /** ChangedFilesOut */
+    ChangedFilesOut: {
+      /** Items */
+      items: components['schemas']['ChangedFileOut'][];
     };
     /**
      * ChapterMark
@@ -2575,6 +3049,47 @@ export interface components {
       /** Sample */
       sample: components['schemas']['FileRef'][];
     };
+    /** DatasetOut */
+    DatasetOut: {
+      /** Display Name */
+      display_name: string;
+      /** Files */
+      files: number;
+      /** Folders */
+      folders: number;
+      /** Growing Files */
+      growing_files: number;
+      /**
+       * Health
+       * @enum {string}
+       */
+      health: 'healthy' | 'degraded' | 'offline' | 'denied' | 'unverified' | 'unknown';
+      /** Health Checked At */
+      health_checked_at: string | null;
+      /** Health Detail */
+      health_detail: string | null;
+      /** Hidden Files */
+      hidden_files: number;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      last_scan: components['schemas']['ScanRunOut'] | null;
+      /** Last Seen Healthy At */
+      last_seen_healthy_at: string | null;
+      /** Missing Files */
+      missing_files: number;
+      question: components['schemas']['ScanQuestionOut'] | null;
+      /** Relative Path */
+      relative_path: string;
+      /** Unreadable */
+      unreadable: number;
+      /** Year */
+      year: number | null;
+    };
     /** DateClueOut */
     DateClueOut: {
       /**
@@ -2595,10 +3110,28 @@ export interface components {
        */
       value: string;
     };
+    /**
+     * DecisionAsk
+     * @description `suggested` undoes an earlier decision.
+     */
+    DecisionAsk: {
+      /**
+       * Decision
+       * @enum {string}
+       */
+      decision: 'suggested' | 'accepted' | 'rejected';
+      /** Match Ids */
+      match_ids: string[];
+    };
     /** DecisionIn */
     DecisionIn: {
       /** Accept */
       accept: boolean;
+    };
+    /** DecisionOut */
+    DecisionOut: {
+      /** Decided */
+      decided: number;
     };
     /** DismissIn */
     DismissIn: {
@@ -2625,6 +3158,24 @@ export interface components {
       notes: number;
       /** Replaced At */
       replaced_at: string | null;
+    };
+    /** FailedJobOut */
+    FailedJobOut: {
+      /** Entry Id */
+      entry_id: string | null;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Failed At */
+      failed_at: string | null;
+      /** File Name */
+      file_name: string | null;
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
     };
     /** FailedWork */
     FailedWork: {
@@ -2732,6 +3283,62 @@ export interface components {
       /** Year */
       year: number | null;
     };
+    /** FileVersionOut */
+    FileVersionOut: {
+      /**
+       * Content Id
+       * Format: uuid
+       */
+      content_id: string;
+      /** Is Current */
+      is_current: boolean;
+      /**
+       * Media Kind
+       * @enum {string}
+       */
+      media_kind: 'video' | 'image' | 'pdf' | 'other';
+      owner_data: components['schemas']['OwnerDataOut'];
+      /**
+       * Seen From
+       * Format: date-time
+       */
+      seen_from: string;
+      /** Seen Until */
+      seen_until: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+    };
+    /**
+     * FileVersionsOut
+     * @description Newest first.
+     */
+    FileVersionsOut: {
+      /** Items */
+      items: components['schemas']['FileVersionOut'][];
+    };
+    /**
+     * FolderDecisionAsk
+     * @description All suggested moves between two folders, named by the paths that `/sources/matches/folders` gave.
+     *
+     *     One decision however many files it covers, so the limit on bulk actions does not apply.
+     */
+    FolderDecisionAsk: {
+      /**
+       * Decision
+       * @enum {string}
+       */
+      decision: 'accepted' | 'rejected';
+      /**
+       * Folder Id
+       * Format: uuid
+       */
+      folder_id: string;
+      /**
+       * Other Folder Id
+       * Format: uuid
+       */
+      other_folder_id: string;
+    };
     /**
      * FolderFacts
      * @description Counts of what is directly in the folder. Files the owner hid are in `files` and its parts.
@@ -2790,6 +3397,26 @@ export interface components {
        * @default 0
        */
       videos: number;
+    };
+    /** FolderMatchOut */
+    FolderMatchOut: {
+      /** Files */
+      files: number;
+      /** Folder Id */
+      folder_id: string | null;
+      /** Folder Path */
+      folder_path: string;
+      /** Match Ids */
+      match_ids: string[];
+      /** Other Folder Id */
+      other_folder_id: string | null;
+      /** Other Folder Path */
+      other_folder_path: string;
+    };
+    /** FolderMatchesOut */
+    FolderMatchesOut: {
+      /** Items */
+      items: components['schemas']['FolderMatchOut'][];
     };
     /** FolderRef */
     FolderRef: {
@@ -3147,6 +3774,28 @@ export interface components {
        * @constant
        */
       status: 'ok';
+    };
+    /** HiddenFileOut */
+    HiddenFileOut: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /** Hidden At */
+      hidden_at: string | null;
+    };
+    /** HideAsk */
+    HideAsk: {
+      /** Entry Ids */
+      entry_ids: string[];
+      /** Hidden */
+      hidden: boolean;
+    };
+    /** HideOut */
+    HideOut: {
+      /** Items */
+      items: components['schemas']['HiddenFileOut'][];
     };
     /** Highlight */
     Highlight: {
@@ -3935,6 +4584,59 @@ export interface components {
        */
       target_type: 'game' | 'playthrough' | 'recording';
     };
+    /** MatchFileOut */
+    MatchFileOut: {
+      /**
+       * Entry Id
+       * Format: uuid
+       */
+      entry_id: string;
+      /** Modified At */
+      modified_at: string | null;
+      /** Name */
+      name: string;
+      /** Relative Path */
+      relative_path: string;
+      /** Size Bytes */
+      size_bytes: number | null;
+      /**
+       * Source Id
+       * Format: uuid
+       */
+      source_id: string;
+    };
+    /**
+     * MatchOut
+     * @description For a possible move, `file` is the one that is gone and `other_file` the one that turned up.
+     */
+    MatchOut: {
+      /** Compared In Full */
+      compared_in_full: boolean;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Decided At */
+      decided_at: string | null;
+      file: components['schemas']['MatchFileOut'] | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      other_file: components['schemas']['MatchFileOut'] | null;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: 'possible_duplicate' | 'possible_move';
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'suggested' | 'accepted' | 'rejected';
+    };
     /** MergeIn */
     MergeIn: {
       /**
@@ -4072,6 +4774,17 @@ export interface components {
       /** Title */
       title: string;
     };
+    /** OwnerDataOut */
+    OwnerDataOut: {
+      /** Bookmarks */
+      bookmarks: number;
+      /** Corrections */
+      corrections: number;
+      /** Has Position */
+      has_position: boolean;
+      /** Notes */
+      notes: number;
+    };
     /** PageDetails */
     PageDetails: {
       /** Has Picture */
@@ -4134,6 +4847,15 @@ export interface components {
       /** Total */
       total?: number | null;
     };
+    /** Page[MatchOut] */
+    Page_MatchOut_: {
+      /** Items */
+      items: components['schemas']['MatchOut'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
     /** Page[RecentItem] */
     Page_RecentItem_: {
       /** Items */
@@ -4147,6 +4869,24 @@ export interface components {
     Page_RecordingItem_: {
       /** Items */
       items: components['schemas']['RecordingItem'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[ScanErrorOut] */
+    Page_ScanErrorOut_: {
+      /** Items */
+      items: components['schemas']['ScanErrorOut'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[ScanRunOut] */
+    Page_ScanRunOut_: {
+      /** Items */
+      items: components['schemas']['ScanRunOut'][];
       /** Next Cursor */
       next_cursor?: string | null;
       /** Total */
@@ -4714,6 +5454,21 @@ export interface components {
       /** Jobs */
       jobs: number;
     };
+    /**
+     * RetryAsk
+     * @description One job, all failed work of one kind, or all failed work of the source.
+     */
+    RetryAsk: {
+      /** Job Id */
+      job_id?: string | null;
+      /** Kind */
+      kind?: string | null;
+    };
+    /** RetryOut */
+    RetryOut: {
+      /** Queued */
+      queued: number;
+    };
     /** ReviewIn */
     ReviewIn: {
       /** Items */
@@ -4831,6 +5586,131 @@ export interface components {
        * Format: uuid
        */
       event_id: string;
+    };
+    /**
+     * ScanAsk
+     * @description What to scan: one source, one dataset, the dataset around a file or folder, or everything.
+     */
+    ScanAsk: {
+      /** Dataset Id */
+      dataset_id?: string | null;
+      /** Entry Id */
+      entry_id?: string | null;
+      /** Source Id */
+      source_id?: string | null;
+    };
+    /** ScanErrorOut */
+    ScanErrorOut: {
+      /** Code */
+      code: string;
+      /** Detail */
+      detail: string | null;
+      /** Relative Path */
+      relative_path: string;
+    };
+    /** ScanJobOut */
+    ScanJobOut: {
+      /** Files Seen */
+      files_seen: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Started At */
+      started_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'queued' | 'running' | 'paused' | 'succeeded' | 'failed' | 'cancelled';
+    };
+    /**
+     * ScanQuestionOut
+     * @description The scan found something that looks wrong and changed nothing. The owner can confirm it.
+     */
+    ScanQuestionOut: {
+      /**
+       * Asked At
+       * Format: date-time
+       */
+      asked_at: string;
+      /** Examples */
+      examples: string[];
+      /** Gone */
+      gone: number;
+      /** Is Other Disk */
+      is_other_disk: boolean;
+      /** Known Files */
+      known_files: number;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: 'empty' | 'most_files_gone';
+      /**
+       * Scan Run Id
+       * Format: uuid
+       */
+      scan_run_id: string;
+      /** Unread */
+      unread: string[];
+    };
+    /** ScanRunOut */
+    ScanRunOut: {
+      /** Added */
+      added: number;
+      /** Changed */
+      changed: number;
+      /**
+       * Dataset Id
+       * Format: uuid
+       */
+      dataset_id: string;
+      /** Error Count */
+      error_count: number;
+      /** Finished At */
+      finished_at: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Missing */
+      missing: number;
+      /** Moved */
+      moved: number;
+      /** Seen Directories */
+      seen_directories: number;
+      /** Seen Files */
+      seen_files: number;
+      /** Skipped Links */
+      skipped_links: number;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'running' | 'complete' | 'incomplete' | 'needs_confirmation' | 'failed' | 'cancelled';
+      /** Trigger */
+      trigger: string;
+    };
+    /** ScanSettings */
+    ScanSettings: {
+      /**
+       * Rescan Minutes
+       * @default 60
+       */
+      rescan_minutes: number | null;
+      /**
+       * Stable After Seconds
+       * @default 120
+       */
+      stable_after_seconds: number;
     };
     /**
      * SearchDefinition
@@ -4993,6 +5873,18 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** SourceAdd */
+    SourceAdd: {
+      /** Display Name */
+      display_name?: string | null;
+      /** Root Path */
+      root_path: string;
+    };
+    /** SourceEdit */
+    SourceEdit: {
+      /** Display Name */
+      display_name: string;
+    };
     /** SourceLabel */
     SourceLabel: {
       /** Display Name */
@@ -5004,6 +5896,57 @@ export interface components {
       id: string;
       /** Key */
       key: string;
+    };
+    /** SourceListOut */
+    SourceListOut: {
+      /** Items */
+      items: components['schemas']['SourceOut'][];
+    };
+    /** SourceOut */
+    SourceOut: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Datasets */
+      datasets: components['schemas']['DatasetOut'][];
+      /** Display Name */
+      display_name: string;
+      /** Files */
+      files: number;
+      /** Folders */
+      folders: number;
+      /**
+       * Health
+       * @enum {string}
+       */
+      health: 'healthy' | 'degraded' | 'offline' | 'denied' | 'unverified' | 'unknown';
+      /** Health Checked At */
+      health_checked_at: string | null;
+      /** Health Detail */
+      health_detail: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Key */
+      key: string;
+      /** Last Complete Scan At */
+      last_complete_scan_at: string | null;
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'demo' | 'configured';
+      /** Removed At */
+      removed_at: string | null;
+      /** Root Path */
+      root_path: string;
+      scan: components['schemas']['ScanJobOut'] | null;
+      /** Work */
+      work: components['schemas']['WorkOut'][];
     };
     /** SourceRef */
     SourceRef: {
@@ -5195,6 +6138,24 @@ export interface components {
        * @enum {string}
        */
       state: 'readable' | 'failed' | 'unverified';
+    };
+    /**
+     * WorkOut
+     * @description `kind` is the job kind, such as `sources.scan`. The screen names it.
+     */
+    WorkOut: {
+      /** Failed */
+      failed: number;
+      /** Failures */
+      failures: components['schemas']['FailedJobOut'][];
+      /** Kind */
+      kind: string;
+      /** Paused */
+      paused: number;
+      /** Running */
+      running: number;
+      /** Waiting */
+      waiting: number;
     };
   };
   responses: never;
@@ -9229,6 +10190,812 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SavedOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_sources: {
+    parameters: {
+      query?: {
+        include_removed?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceListOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  add_source: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SourceAdd'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_available_folders: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AvailableFoldersOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_changed_files: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ChangedFilesOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  hide_files: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['HideAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HideOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  carry_file_version_over: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CarryOverAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileVersionsOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  undo_file_version_carry_over: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileVersionsOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_file_versions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileVersionsOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_matches: {
+    parameters: {
+      query?: {
+        state?: 'suggested' | 'accepted' | 'rejected';
+        reason?: ('possible_duplicate' | 'possible_move') | null;
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_MatchOut_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  decide_matches: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DecisionAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DecisionOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_folder_matches: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FolderMatchesOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  decide_folder_match: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FolderDecisionAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DecisionOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  compare_match: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        match_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanJobOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  start_scan: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ScanAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanJobOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  confirm_scan: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        scan_run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanJobOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_scan_errors: {
+    parameters: {
+      query?: {
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path: {
+        scan_run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_ScanErrorOut_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_scan_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanSettings'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  update_scan_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ScanSettings'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScanSettings'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  get_source: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  rename_source: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SourceEdit'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  remove_source: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  restore_source: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SourceOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_scans: {
+    parameters: {
+      query?: {
+        /** @description Items per page. */
+        limit?: number;
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+      };
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_ScanRunOut_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_source_work: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['WorkOut'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  retry_source_work: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RetryAsk'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RetryOut'];
         };
       };
       /** @description The request failed. */

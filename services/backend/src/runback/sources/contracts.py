@@ -58,6 +58,8 @@ class ListedEntry:
 class ListingError:
     relative_path: str
     code: FileErrorCode
+    # What the folder says about a child whose own facts cannot be read. None: it does not say.
+    kind: FileKind | None = None
 
 
 @dataclass(frozen=True)
