@@ -1,10 +1,10 @@
-"""What is known about a video, and the files made from it."""
+"""What is known about a video, the files made from it, and the pictures the owner took from it."""
 
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, Index, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,7 @@ RangeState = Literal["readable", "failed", "unverified"]
 AssetKind = Literal["thumbnail", "seek_sheet", "preview", "page_image"]
 AssetState = Literal["pending", "ready", "failed"]
 AssetStore = Literal["derived", "cache"]
+DurationSource = Literal["video_stream", "container"]
 
 
 class MediaProbe(Base):
@@ -28,6 +29,8 @@ class MediaProbe(Base):
     container: Mapped[str | None] = mapped_column(Text)
     # An unknown duration is valid.
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    # The length the picture states for itself, or else that of the whole file.
+    duration_source: Mapped[DurationSource | None] = mapped_column(Text)
     start_offset_ms: Mapped[int | None] = mapped_column(BigInteger)
     width: Mapped[int | None]
     height: Mapped[int | None]
@@ -37,13 +40,18 @@ class MediaProbe(Base):
     video_codec: Mapped[str | None] = mapped_column(Text)
     audio_track_count: Mapped[int | None]
     streams: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # Marks that the file itself holds, apart from the owner's bookmarks: start_ms, end_ms, title.
+    chapters: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
     tags: Mapped[Json | None]
     tool_version: Mapped[str | None] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
     probed_at: Mapped[datetime | None]
+    # The last job that decodes everything. Not a foreign key: old jobs may be cleaned up.
+    full_check_job_id: Mapped[UUID | None]
+    full_checked_at: Mapped[datetime | None]
 
-    __table_args__ = (one_of("state", ProbeState),)
+    __table_args__ = (one_of("state", ProbeState), one_of("duration_source", DurationSource))
 
 
 class ReadableRange(Base):
@@ -87,4 +95,48 @@ class DerivedAsset(Base):
         one_of("state", AssetState),
         one_of("store", AssetStore),
         UniqueConstraint("content_id", "kind", "config_key"),
+    )
+
+
+class SavedFrame(Base):
+    """One picture of a video at full size, asked for by the owner.
+
+    A kept one lives in the `saved` store and cannot be rebuilt once the recording is gone. One that
+    was only meant to be downloaded lives in the cache until `expires_at`.
+    """
+
+    __tablename__ = "saved_frame"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), index=True)
+    # The position the owner chose, and the time of the picture that was on screen then.
+    at_ms: Mapped[int] = mapped_column(BigInteger)
+    frame_ms: Mapped[int | None] = mapped_column(BigInteger)
+    kept: Mapped[bool]
+    state: Mapped[AssetState] = mapped_column(Text, default="pending")
+    job_id: Mapped[UUID | None]
+    relative_path: Mapped[str | None] = mapped_column(Text)
+    mime_type: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    error_code: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    expires_at: Mapped[datetime | None]
+    # Removed by the owner, who can undo it: the file stays.
+    deleted_at: Mapped[datetime | None]
+    # The activity event of that removal, which an undo refers to.
+    removed_event_id: Mapped[UUID | None]
+
+    __table_args__ = (
+        one_of("state", AssetState),
+        # A second click saves nothing twice.
+        Index(
+            "uq_saved_frame_position",
+            "content_id",
+            "at_ms",
+            "kept",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )

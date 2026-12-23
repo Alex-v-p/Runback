@@ -13,11 +13,16 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
 from runback.core.config import DemoLibrary, Settings
 from runback.core.errors import StartupRefused
+from runback.demo.edge_cases_video import EdgeCaseError, build_edge_case_videos
+
+# `core.config.DemoLibrary` decides what a stack may select.
+LibraryName = DemoLibrary | Literal["edge-cases"]
 
 # Next to the share roots, never inside one, so the library does not show them.
 MARKER_NAME = ".runback-demo.json"
@@ -33,7 +38,7 @@ class DemoMarker(BaseModel):
     """Proof that the demo builder filled this folder, with which library, and which roots are finished."""
 
     format: int = 1
-    library: DemoLibrary
+    library: LibraryName
     roots: list[str] = []
 
 
@@ -43,7 +48,7 @@ class DemoShares:
     build: Callable[[Path, Path], None]
 
 
-def build_demo_library(sources_root: Path, fixtures: Path, library: DemoLibrary) -> list[str]:
+def build_demo_library(sources_root: Path, fixtures: Path, library: LibraryName) -> list[str]:
     """Adds the share roots that are not there yet and returns their names.
 
     Safe to repeat and to interrupt: a root is built in a staging folder and appears in one rename.
@@ -134,13 +139,21 @@ def _build_signal_ridge(fixtures: Path, staging: Path) -> None:
             shutil.copyfile(video, target / video.name)
 
 
-DEMO_SHARES: dict[DemoLibrary, DemoShares] = {
+def _build_edge_cases(_fixtures: Path, staging: Path) -> None:
+    try:
+        build_edge_case_videos(staging)
+    except EdgeCaseError as error:
+        raise DemoLibraryError(str(error)) from error
+
+
+DEMO_SHARES: dict[LibraryName, DemoShares] = {
     "mixed-smb": DemoShares(("Recordings", "Recordings-Archive"), _build_mixed_smb),
     "signal-ridge": DemoShares(("Signal-Ridge",), _build_signal_ridge),
+    "edge-cases": DemoShares(("Recordings", "Recordings-Archive"), _build_edge_cases),
 }
 
 
-def _read_marker(sources_root: Path, library: DemoLibrary) -> DemoMarker:
+def _read_marker(sources_root: Path, library: LibraryName) -> DemoMarker:
     if not sources_root.is_dir():
         raise DemoLibraryError(f"{sources_root} does not exist")
 
