@@ -97,6 +97,11 @@ export class Shortcuts {
     }
 
     const key = isCharacter ? event.key.toLowerCase() : event.key;
+
+    // In a field, Ctrl A selects its text.
+    if (withControl && key === 'a' && isTyping(event.target)) {
+      return;
+    }
     const run = this.handlers.get(withControl ? `ctrl+${key}` : key);
 
     if (run) {

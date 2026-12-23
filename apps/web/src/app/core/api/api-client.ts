@@ -4,7 +4,10 @@ import { Observable } from 'rxjs';
 
 import { API_BASE_PATH } from './api-config';
 
-export type QueryParams = Record<string, string | number | boolean | null | undefined>;
+type QueryValue = string | number | boolean;
+
+/** A list is sent as the same name several times. */
+export type QueryParams = Record<string, QueryValue | readonly QueryValue[] | null | undefined>;
 
 /**
  * Calls to the Runback API. Paths are relative to `/api`, for example `/health`.
@@ -45,8 +48,12 @@ function toHttpParams(query: QueryParams): HttpParams {
   let params = new HttpParams();
 
   for (const [name, value] of Object.entries(query)) {
-    if (value !== null && value !== undefined) {
-      params = params.set(name, value);
+    if (value === null || value === undefined) {
+      continue;
+    }
+
+    for (const each of Array.isArray(value) ? value : [value as QueryValue]) {
+      params = params.append(name, each);
     }
   }
 

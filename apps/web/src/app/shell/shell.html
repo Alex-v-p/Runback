@@ -9,6 +9,7 @@
 <!-- The two properties keep messages clear of the menu and the tabs. -->
 <div
   class="desktop:[--beside-messages:--spacing(26)] wide:[--beside-messages:--spacing(62)] phone:[--below-messages:--spacing(18)]"
+  [style.--below-messages.px]="selecting.messagesAbove()"
 >
   <div class="mx-auto flex min-h-dvh w-full flex-col" [class]="width()">
     @if (framed() && phone()) {
@@ -84,7 +85,8 @@
       </div>
     </div>
 
-    @if (framed() && phone()) {
+    <!-- While selecting, the bar takes their place. -->
+    @if (framed() && phone() && !selecting.active()) {
       <app-tabs />
     }
   </div>

@@ -20,6 +20,7 @@ import { Shortcuts } from '../core/keyboard/shortcuts';
 import { focusArrival } from '../core/navigation/focus-arrival';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { QuickOpen } from '../core/navigation/quick-open';
+import { Selecting } from '../core/navigation/selecting';
 import { WayBack } from '../core/navigation/way-back';
 import { WindowSize } from '../core/navigation/window-size';
 import { ServerStatus } from '../core/server/server-status';
@@ -74,6 +75,8 @@ export class Shell {
   private readonly windowSize = inject(WindowSize);
 
   private readonly document = inject(DOCUMENT);
+
+  protected readonly selecting = inject(Selecting);
 
   private readonly main = viewChild.required<ElementRef<HTMLElement>>('main');
 

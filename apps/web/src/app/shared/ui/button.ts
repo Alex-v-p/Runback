@@ -71,6 +71,9 @@ export class Button {
   /** Why it can't be used now; empty when it can. */
   readonly reason = input('', { alias: 'blocked' });
 
+  /** Greyed where the boards give no words for why, such as Save before anything differs. */
+  readonly off = input(false);
+
   /** "Saving…", "Trying…" or "Checking…" while it is at work. */
   readonly busy = input('');
 
@@ -79,7 +82,7 @@ export class Button {
 
   protected readonly reasonId = nextId('reason');
 
-  protected readonly isOff = computed(() => !!this.reason() || !!this.busy());
+  protected readonly isOff = computed(() => this.off() || !!this.reason() || !!this.busy());
 
   protected readonly classes = computed(() => {
     // An empty `appButton` is the ordinary one.
