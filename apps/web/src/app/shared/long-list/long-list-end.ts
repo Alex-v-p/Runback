@@ -13,6 +13,8 @@ import {
 import { DOCUMENT } from '@angular/common';
 
 import { formatCount } from '../../core/format/numbers';
+import { Button } from '../ui/button';
+import { Icon } from '../ui/icon';
 import { PartFailedLine } from '../ui/part-failed-line';
 import { ShapeKind, Shapes } from '../ui/shapes';
 import type { LongList } from './long-list';
@@ -20,12 +22,25 @@ import type { LongList } from './long-list';
 /** Stands after a long list: loads the next part when it comes near, and says where it ends. */
 @Component({
   selector: 'app-long-list-end',
-  imports: [PartFailedLine, Shapes],
+  imports: [Button, Icon, PartFailedLine, Shapes],
   template: `
     @if (list().moreFailed()) {
       <app-part-failed-line [text]="failedText()" (tryAgain)="list().tryAgain()" />
     } @else if (list().loadingMore()) {
-      <app-shapes [kind]="shapes()" />
+      @if (list().morePhase() === 'slow') {
+        <div class="my-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted">
+          <span class="flex-1" role="status">This takes longer than usual.</span>
+
+          <button appButton type="button" size="small" (click)="list().tryAgain()">
+            <app-icon name="refresh" [size]="18" />
+            Try again
+          </button>
+        </div>
+      }
+
+      @if (list().morePhase() !== 'waiting') {
+        <app-shapes [kind]="shapes()" />
+      }
     } @else if (list().allCount(); as count) {
       <p class="py-4 text-center text-muted">That’s all {{ formatCount(count) }}.</p>
     }

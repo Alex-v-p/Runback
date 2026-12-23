@@ -6,9 +6,10 @@ import { formatGameAndName } from '../../core/format/names';
 
 /**
  * `library`: across the library. `home`: Home, where the title also has the playthrough. `group`:
- * inside a game, a playthrough or a folder.
+ * inside a game or a playthrough. `recent`: Recently opened, which has no folder line. `folder`: a
+ * folder as a grid.
  */
-export type WordsPlace = 'library' | 'home' | 'group';
+export type WordsPlace = 'library' | 'home' | 'group' | 'recent' | 'folder';
 
 export interface RecordingFacts {
   name: string;
@@ -34,14 +35,26 @@ export interface WordsOptions {
   showWatched?: boolean;
   /** The big card has it on the same line. */
   oneLine?: boolean;
+  /** The small cards of the phone have each part on a line of its own. */
+  stacked?: boolean;
   now?: Date;
 }
 
 export function recordingWords(
   facts: RecordingFacts,
   place: WordsPlace,
-  { withoutFolderLine, showWatched, oneLine, now = new Date() }: WordsOptions = {},
+  { withoutFolderLine, showWatched, oneLine, stacked, now = new Date() }: WordsOptions = {},
 ): CardWords {
+  if (place === 'folder') {
+    return { title: facts.name, lines: [formatRecorded(facts.recorded ?? null, 'short')] };
+  }
+
+  if (place === 'recent') {
+    const about = [facts.game, facts.playthrough, progressWords(facts)].filter(Boolean).join(', ');
+
+    return { title: facts.name, lines: about ? [about] : [] };
+  }
+
   const fileIsTitle = place === 'group' || !facts.game;
   const withPlaythrough = [facts.game, place === 'home' ? facts.playthrough : null];
   const title = fileIsTitle ? facts.name : withPlaythrough.filter(Boolean).join(', ');
@@ -55,9 +68,13 @@ export function recordingWords(
   const watched =
     showWatched && facts.lastWatchedAt ? formatWatched(facts.lastWatchedAt, now) : null;
 
-  const lines = oneLine
-    ? [[...second, watched].filter(Boolean).join(', ')]
-    : [second.filter(Boolean).join(', '), watched ?? ''];
+  const parts = [...second, watched].filter((part): part is string => !!part);
+
+  if (stacked) {
+    return { title, lines: parts };
+  }
+
+  const lines = oneLine ? [parts.join(', ')] : [second.filter(Boolean).join(', '), watched ?? ''];
 
   return { title, lines: lines.filter(Boolean) };
 }

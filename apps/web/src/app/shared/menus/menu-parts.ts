@@ -35,7 +35,8 @@ export function greyed(
 }
 
 /**
- * The entries that someone can act on. Greyed ones stay: they say why, and need nobody behind them.
+ * The entries that someone can act on. One that is greyed on purpose (`blocked`) stays: it needs
+ * nobody behind it. A passing reason doesn't keep an entry that the page can't do.
  */
 export function offered<Id extends string>(
   items: MenuItem[],
@@ -46,7 +47,7 @@ export function offered<Id extends string>(
   for (const item of items) {
     if (item === 'divider') {
       groups.push([]);
-    } else if (item.reason || item.blocked || item.id in handlers) {
+    } else if (item.blocked || item.id in handlers) {
       groups.at(-1)!.push(item);
     }
   }

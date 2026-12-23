@@ -4,11 +4,24 @@
  */
 
 import { DOCUMENT } from '@angular/common';
-import { DestroyRef, Signal, computed, inject, linkedSignal, signal } from '@angular/core';
+import {
+  DestroyRef,
+  Signal,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  signal,
+  untracked,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Navigation, NavigationStart, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 
-import { Load, createLoad } from '../../core/api/load';
-import { countNewItems } from '../../core/refresh/new-items';
+import { ApiError, isNoAnswerStatus } from '../../core/api/api-error';
+import { Load, LoadPhase, createLoad } from '../../core/api/load';
+import { keepOrder } from '../../core/refresh/held-list';
+import { ServerStatus } from '../../core/server/server-status';
 
 export const PART_SIZE = 60;
 
@@ -34,14 +47,18 @@ export interface LongList<Item> {
   /** For "4 new files." */
   readonly newCount: Signal<number>;
   readonly loadingMore: Signal<boolean>;
+  /** How long the next part has been on its way (rule 381); `waiting` when none is. */
+  readonly morePhase: Signal<LoadPhase>;
   readonly moreFailed: Signal<boolean>;
   readonly hasMore: Signal<boolean>;
   /** The end is reached of a list that needed more than one part. */
   readonly allCount: Signal<number | null>;
   loadMore(): void;
-  /** After a part failed. */
+  /** After a part failed, or instead of one that takes long. */
   tryAgain(): void;
   showNew(): void;
+  /** After an own action took items out of the list, also out of later parts. */
+  remove(ids: Iterable<string>): void;
   /** For another subject, such as other filters. */
   restart(): void;
 }
@@ -53,15 +70,40 @@ interface Height {
 
 const STORAGE_PREFIX = 'runback.list.';
 
+// The same moments as `createLoad` (rule 381).
+const SHAPES_AFTER_MS = 300;
+
+const SLOW_AFTER_MS = 10_000;
+
+const GIVE_UP_AFTER_MS = 60_000;
+
 /** Call in an injection context. */
 export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>): LongList<Item> {
   const view = inject(DOCUMENT).defaultView;
+  const router = inject(Router);
+  const serverStatus = inject(ServerStatus);
   const first = createLoad(() => fetch(null, PART_SIZE));
 
-  // Taken from the first answer only: a later look never moves what is on screen.
+  // What has been on screen, so that it is never counted as new and Undo puts it back.
+  const everShown = new Set<string>();
+
+  // A later look never moves what is on screen: it only updates it and takes out what is gone.
   const items = linkedSignal<ListPart<Item> | undefined, Item[] | undefined>({
     source: first.value,
-    computation: (fresh, previous) => (fresh ? (previous?.value ?? fresh.items) : undefined),
+    computation: (fresh, previous) => {
+      if (!fresh) {
+        return undefined;
+      }
+
+      // Read before anything else, so the first answer's cursor is taken and not a later one's.
+      const moreToLoad = !!cursor();
+      const shown = previous?.value;
+      const next = shown ? lookedAgain(shown, fresh, moreToLoad) : fresh.items;
+
+      next.forEach((item) => everShown.add(idOf(item)));
+
+      return next;
+    },
   });
   const cursor = linkedSignal<ListPart<Item> | undefined, string | null | undefined>({
     source: first.value,
@@ -74,14 +116,43 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     },
   });
   const loadingMore = signal(false);
+  const morePhase = signal<LoadPhase>('waiting');
   const moreFailed = signal(false);
 
   let pending: Subscription | undefined;
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // The height is put back after Back and a reload only, not on a new visit.
+  let returning = untracked(() =>
+    isReturning(router.currentNavigation() ?? router.lastSuccessfulNavigation()),
+  );
   let comingBackTo = readHeight();
+
+  if (key && view?.history) {
+    // Else the browser scrolls on its own, before the list is long enough again.
+    view.history.scrollRestoration = 'manual';
+  }
+
+  function isReturning(navigation: Navigation | null): boolean {
+    if (!navigation) {
+      return false;
+    }
+
+    // The line on top leads back with a navigation of its own.
+    if (navigation.trigger === 'popstate' || navigation.extras.state?.['returning']) {
+      return true;
+    }
+
+    const [load] = view?.performance?.getEntriesByType?.('navigation') ?? [];
+    const loadType = (load as PerformanceNavigationTiming | undefined)?.type;
+
+    return navigation.id === 1 && (loadType === 'reload' || loadType === 'back_forward');
+  }
 
   function readHeight(): Height | null {
     try {
-      const text = key && view?.sessionStorage.getItem(STORAGE_PREFIX + key());
+      const text = returning && key && view?.sessionStorage.getItem(STORAGE_PREFIX + key());
 
       return text ? (JSON.parse(text) as Height) : null;
     } catch {
@@ -89,10 +160,12 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     }
   }
 
+  /** While the page is still on screen: once it is taken away, `scrollY` is no longer its own. */
   function keepHeight(): void {
     const count = items()?.length;
 
-    if (!key || !view || !count) {
+    // Still on the way back: what was kept before is the better answer.
+    if (!key || !view || !count || comingBackTo) {
       return;
     }
 
@@ -121,7 +194,44 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
     comingBackTo = null;
     // After the list is drawn.
-    setTimeout(() => view?.scrollTo(0, scrollY));
+    scrollTimer = setTimeout(() => view?.scrollTo(0, scrollY));
+  }
+
+  /** What is shown after a later look at the first part. */
+  function lookedAgain(shown: Item[], fresh: ListPart<Item>, moreToLoad: boolean): Item[] {
+    const shownIds = shown.map(idOf);
+    const freshIds = fresh.items.map(idOf);
+    const gone = goneIds(shownIds, freshIds, !fresh.next_cursor, moreToLoad);
+    const inFresh = new Set(freshIds);
+
+    // Those of later parts, which the first part says nothing about.
+    const beyond = shown.filter((item) => !inFresh.has(idOf(item)) && !gone.has(idOf(item)));
+
+    return keepOrder<Item & {}>(
+      shown as (Item & {})[],
+      [...fresh.items, ...beyond] as (Item & {})[],
+      idOf,
+      everShown,
+    );
+  }
+
+  function stopPart(): void {
+    pending?.unsubscribe();
+    pending = undefined;
+    timers.forEach(clearTimeout);
+    timers = [];
+    loadingMore.set(false);
+    moreFailed.set(false);
+  }
+
+  function partFailed(error: unknown): void {
+    stopPart();
+    morePhase.set('failed');
+    moreFailed.set(true);
+
+    if (error instanceof ApiError && isNoAnswerStatus(error.status)) {
+      serverStatus.check();
+    }
   }
 
   function loadMore(): void {
@@ -131,56 +241,81 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
       return;
     }
 
-    loadingMore.set(true);
+    // After Try again the shapes stay.
+    const retried = morePhase() === 'slow' || morePhase() === 'failed';
 
-    pending = fetch(next, PART_SIZE).subscribe({
+    loadingMore.set(true);
+    morePhase.set(retried ? 'shapes' : 'waiting');
+
+    timers = [
+      setTimeout(() => morePhase.set('shapes'), SHAPES_AFTER_MS),
+      setTimeout(() => morePhase.set('slow'), SLOW_AFTER_MS),
+      setTimeout(() => partFailed(new ApiError(0, 'too_slow', 'Too slow', '')), GIVE_UP_AFTER_MS),
+    ];
+
+    const subscription = fetch(next, PART_SIZE).subscribe({
       next: (part) => {
         const shown = items() ?? [];
         const shownIds = new Set(shown.map(idOf));
+        const added = part.items.filter((item) => !shownIds.has(idOf(item)));
 
-        items.set([...shown, ...part.items.filter((item) => !shownIds.has(idOf(item)))]);
+        stopPart();
+        morePhase.set('waiting');
+        added.forEach((item) => everShown.add(idOf(item)));
+        items.set([...shown, ...added]);
         cursor.set(part.next_cursor ?? null);
-        loadingMore.set(false);
         comeBack();
       },
-      error: () => {
-        loadingMore.set(false);
-        moreFailed.set(true);
-      },
+      error: partFailed,
     });
+
+    // An answer that came at once has finished already, and may have asked for the next part.
+    if (!subscription.closed) {
+      pending = subscription;
+    }
   }
 
-  const shownItems = computed(() => {
-    const shown = items() ?? [];
-    const fresh = new Map((first.value()?.items ?? []).map((item) => [idOf(item), item]));
+  const newCount = computed(() => {
+    const freshIds = (first.value()?.items ?? []).map(idOf);
+    const shownIds = new Set((items() ?? []).map(idOf));
 
-    // What a later look knows better, such as a state, in place.
-    return shown.map((item) => fresh.get(idOf(item)) ?? item);
+    // While there is more to load, what follows the last shown item is the next part, not new.
+    const lastShared = cursor() ? lastIndexIn(freshIds, shownIds) : -1;
+    const inPlace = lastShared < 0 ? freshIds : freshIds.slice(0, lastShared);
+
+    return inPlace.filter((id) => !shownIds.has(id) && !everShown.has(id)).length;
   });
 
-  const stopPending = () => {
-    pending?.unsubscribe();
-    loadingMore.set(false);
-    moreFailed.set(false);
-  };
+  // Coming back, also when the first part is all there was.
+  effect(() => {
+    if (first.value()) {
+      untracked(comeBack);
+    }
+  });
+
+  router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+    if (event instanceof NavigationStart) {
+      keepHeight();
+      clearTimeout(scrollTimer);
+      returning = untracked(() => isReturning(router.currentNavigation()));
+    }
+  });
 
   view?.addEventListener('pagehide', keepHeight);
 
   inject(DestroyRef).onDestroy(() => {
-    keepHeight();
     pending?.unsubscribe();
+    timers.forEach(clearTimeout);
+    clearTimeout(scrollTimer);
     view?.removeEventListener('pagehide', keepHeight);
   });
 
   return {
     first,
-    items: shownItems,
-    newCount: computed(() => {
-      const fresh = first.value()?.items ?? [];
-
-      return countNewItems(shownItems().map(idOf), fresh.map(idOf));
-    }),
+    items: computed(() => items() ?? []),
+    newCount,
     loadingMore: loadingMore.asReadonly(),
+    morePhase: morePhase.asReadonly(),
     moreFailed: moreFailed.asReadonly(),
     hasMore: computed(() => !!cursor()),
     allCount: computed(() => {
@@ -188,24 +323,85 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
       return cursor() === null && count > PART_SIZE ? count : null;
     }),
-    loadMore,
-    tryAgain: () => {
-      moreFailed.set(false);
-      loadMore();
-    },
-    showNew: () => {
-      const fresh = first.value();
+    // Untracked: an effect that calls these must not depend on what they read.
+    loadMore: () => untracked(loadMore),
+    tryAgain: () =>
+      untracked(() => {
+        stopPart();
+        loadMore();
+      }),
+    showNew: () =>
+      untracked(() => {
+        const fresh = first.value();
 
-      if (fresh) {
-        stopPending();
-        items.set(fresh.items);
-        cursor.set(fresh.next_cursor ?? null);
-      }
-    },
-    restart: () => {
-      stopPending();
-      comingBackTo = null;
-      first.restart();
-    },
+        if (fresh) {
+          stopPart();
+          morePhase.set('waiting');
+          fresh.items.forEach((item) => everShown.add(idOf(item)));
+          items.set(fresh.items);
+          cursor.set(fresh.next_cursor ?? null);
+        }
+      }),
+    remove: (ids) =>
+      untracked(() => {
+        const removed = new Set(ids);
+
+        items.set(items()?.filter((item) => !removed.has(idOf(item))));
+      }),
+    restart: () =>
+      untracked(() => {
+        stopPart();
+        morePhase.set('waiting');
+        clearTimeout(scrollTimer);
+        comingBackTo = readHeight();
+
+        // Set here: nobody may read the list between now and the next answer.
+        everShown.clear();
+        items.set(undefined);
+        cursor.set(undefined);
+        first.restart();
+      }),
   };
+}
+
+/**
+ * Which shown items a new first part proves to be gone. An item that only new ones pushed past its
+ * end stays.
+ */
+function goneIds(
+  shownIds: string[],
+  freshIds: string[],
+  wholeList: boolean,
+  moreToLoad: boolean,
+): Set<string> {
+  const fresh = new Set(freshIds);
+  const missing = (ids: string[]) => ids.filter((id) => !fresh.has(id));
+
+  if (wholeList) {
+    return new Set(missing(shownIds));
+  }
+
+  const lastShared = lastIndexIn(shownIds, fresh);
+
+  if (lastShared < 0) {
+    return new Set();
+  }
+
+  // What the first part holds after the last item on screen moved up from the next part, into the
+  // room of as many items that are gone.
+  const movedUp = freshIds.length - 1 - lastIndexIn(freshIds, new Set(shownIds));
+  const after = shownIds.slice(lastShared + 1);
+  const goneAfter = moreToLoad && after.length <= movedUp ? after : [];
+
+  return new Set([...missing(shownIds.slice(0, lastShared)), ...goneAfter]);
+}
+
+function lastIndexIn(ids: string[], others: ReadonlySet<string>): number {
+  for (let index = ids.length - 1; index >= 0; index--) {
+    if (others.has(ids[index])) {
+      return index;
+    }
+  }
+
+  return -1;
 }
