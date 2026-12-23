@@ -1,6 +1,7 @@
 """Recordings that are damaged, hold a still picture, or come from a share with trouble."""
 
 import io
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -10,15 +11,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from runback.activity.service import APP
 from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
+from runback.jobs.service import enqueue
 from runback.media import service
 from runback.media.contracts import MediaToolError, PreviewPlan
 from runback.media.ffmpeg import FFmpegTools
+from runback.media.jobs import RETRY_JOB, RetryPayload
 from runback.media.ranges import Span
 from runback.sources.local import LocalFileSource
-from runback.sources.models import Content, Entry
-from runback.sources.service import announce_content_ready
 from tests.media.conftest import RUN_2, make_recording, overwrite
 
 
@@ -74,7 +76,87 @@ def test_a_picture_from_after_unverified_damage_is_not_used(
     assert failure.value.code == "no_frame"
 
 
+# The length of an MP4 is that of its picture, which ends here before the sound does.
+@pytest.mark.parametrize(("name", "fewest_places"), [("still.mp4", 16), ("still.mkv", 20)])
+def test_a_still_is_no_damage_in_a_seek_sheet(
+    db: Session, add_video, run_jobs, tmp_path: Path, name: str, fewest_places: int
+):
+    """One place per second. The picture stands still from 5 s to 12 s, and from 15 s to the end."""
+    held = "between(t,5.01,12)+gte(t,15.01)"
+    content_id = add_video(make_recording(tmp_path, name, 20, held=held))
+    run_jobs()
+
+    [sheet] = service.get_assets(db, content_id, "seek_sheet")
+    frames = (sheet.detail or {})["frames"]
+
+    assert len(frames) >= fewest_places
+    assert None not in frames
+    assert frames[6:11] == pytest.approx([5000] * 5, abs=100)
+    assert frames[16:] == pytest.approx([15_000] * len(frames[16:]), abs=100)
+
+
+def test_a_seek_sheet_hides_a_held_picture_where_damage_is_found_later(
+    db: Session, signed_in_client: TestClient, add_video, run_jobs, tmp_path: Path
+):
+    content_id = add_video(make_recording(tmp_path, "still.mkv", 20, held="between(t,5.01,12)"))
+    run_jobs()
+    ranges = [
+        Span(0, 8000, "readable", "x"),
+        Span(8000, 9000, "failed", "x"),
+        Span(9000, 20_000, "readable", "x"),
+    ]
+    service.replace_spans(db, content_id, ranges)
+    db.commit()
+
+    [sheet] = signed_in_client.get(f"/api/media/{content_id}/seek-sheets").json()["sheets"]
+
+    assert [index for index, at_ms in enumerate(sheet["frames"]) if at_ms is None] == [8]
+
+
 # ---------------------------------------------------------------- a share with trouble
+
+
+@pytest.fixture
+def clip_with_failing_reads(add_video, run_jobs, tmp_path: Path, monkeypatch):
+    """A clip of 40 s of which the next decodes end at these moments, without a word."""
+
+    def make(*endings_ms: int) -> UUID:
+        content_id: UUID = add_video(make_recording(tmp_path, "clip.mkv", 40))
+        run_jobs()
+        decode = FFmpegTools.decode
+        endings = list(endings_ms)
+
+        def stop_early(tools: FFmpegTools, video, start_ms: int, end_ms: int):
+            return decode(tools, video, start_ms, endings.pop(0) if endings else end_ms)
+
+        monkeypatch.setattr(FFmpegTools, "decode", stop_early)
+
+        return content_id
+
+    return make
+
+
+@pytest.mark.parametrize("ending_ms", [29_000, 28_500])
+def test_a_failed_read_does_not_give_an_older_picture(
+    db: Session, clip_with_failing_reads, stores: Path, tmp_path: Path, ending_ms: int
+):
+    video = service.open_video(db, clip_with_failing_reads(ending_ms))
+
+    frame = service.extract_frame(video, 30_000, tmp_path / "frame.png", scratch_dir=stores / "scratch")
+
+    assert frame.at_ms == pytest.approx(30_000, abs=2)
+
+
+def test_a_picture_is_not_saved_while_reads_keep_failing(
+    db: Session, signed_in_client: TestClient, clip_with_failing_reads, run_jobs
+):
+    content_id = clip_with_failing_reads(29_000, 29_500)
+    frame = signed_in_client.post(f"/api/media/{content_id}/frames", json={"at_ms": 30_000}).json()
+    run_jobs()
+
+    job = job_of(db, content_id, service.SAVE_FRAME_JOB)
+    assert (job.state, job.error_code) == ("queued", "source_unreadable")
+    assert signed_in_client.get(f"/api/media/frames/{frame['id']}").json()["state"] == "waiting"
 
 
 def test_a_read_error_that_the_tools_keep_quiet_about_is_no_damage(
@@ -98,6 +180,40 @@ def test_a_read_error_that_the_tools_keep_quiet_about_is_no_damage(
     assert (job.state, job.error_code) == ("queued", "source_unreadable")
     assert service.get_probe(db, content_id).state == "pending"
     assert service.get_spans(db, content_id) == []
+
+
+def queue_retry(db: Session) -> None:
+    """What the app does by itself every few hours. A scan does not announce an unchanged file again."""
+    enqueue(db, RETRY_JOB, RetryPayload(), dedupe_key="checks", requested_by=APP)
+    db.commit()
+
+
+def test_a_check_that_gave_up_on_an_absent_source_starts_again_when_it_is_back(
+    db: Session, add_video, run_jobs, library_source
+):
+    source, _ = library_source
+    source.health = "offline"
+    content_id = add_video(RUN_2)
+
+    for _attempt in range(3):
+        job_of(db, content_id, service.CHECK_JOB).run_after = func.now()
+        db.commit()
+        run_jobs()
+
+    assert job_of(db, content_id, service.CHECK_JOB).state == "failed"
+
+    queue_retry(db)
+    run_jobs()
+    assert job_of(db, content_id, service.CHECK_JOB).state == "failed"
+
+    source.health = "healthy"
+    db.commit()
+    queue_retry(db)
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "ok"
+    assert service.list_stuck_checks(db) == []
 
 
 @pytest.fixture
@@ -129,10 +245,7 @@ def test_a_check_that_took_too_long_is_not_an_unreadable_file(
     refused = signed_in_client.post(f"/api/media/{slow_video}/frames", json={"at_ms": 0})
     assert refused.json()["code"] == "video_check_too_slow"
 
-    content = db.get_one(Content, slow_video)
-    entry = db.scalars(select(Entry).where(Entry.content_id == slow_video)).one()
-    announce_content_ready(db, content, entry)
-    db.commit()
+    queue_retry(db)
     run_jobs()
 
     db.expire_all()
@@ -230,3 +343,94 @@ def test_a_version_never_takes_the_last_free_space(
     job = job_of(db, content_id, service.PREVIEW_JOB)
     assert limits == [5_000_000]
     assert (job.state, job.error_code) == ("queued", "no_space")
+
+
+@pytest.fixture
+def outdated_version(
+    db: Session, signed_in_client: TestClient, add_video, run_jobs, edge_library: Path
+) -> tuple[UUID, dict[str, Any]]:
+    """Made while the middle was not checked. After that, a full check finds damage there."""
+    recording = edge_library / edge_cases.WITH_CHAPTERS_MATROSKA
+    content_id = add_video(recording)
+    run_jobs()
+    version = make_version(signed_in_client, content_id, run_jobs)
+    assert (version["state"], version["gaps"], version["is_outdated"]) == ("ready", [], False)
+
+    decode = FFmpegTools.decode
+
+    def with_damage(tools: FFmpegTools, video, start_ms: int, end_ms: int):
+        part = decode(tools, video, start_ms, end_ms)
+
+        if video.path.suffix != ".mkv":
+            return part
+
+        def is_good(frame) -> bool:
+            return not 5000 <= frame.start_ms < 6000
+
+        return replace(
+            part,
+            video=tuple(filter(is_good, part.video)),
+            audio=tuple(filter(is_good, part.audio)),
+            reported_errors=True,
+        )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(FFmpegTools, "decode", with_damage)
+        signed_in_client.post(f"/api/media/{content_id}/full-check")
+        run_jobs()
+
+    db.expire_all()
+    assert any(span.state == "failed" for span in service.get_spans(db, content_id))
+
+    return content_id, version
+
+
+def file_of(client: TestClient, version: dict[str, Any]) -> bytes:
+    answer = client.get(f"/api/media/previews/{version['preview_id']}/file")
+    assert answer.status_code == 200
+
+    return bytes(answer.content)
+
+
+def test_a_version_is_made_again_when_a_check_finds_damage_later(
+    signed_in_client: TestClient, run_jobs, outdated_version: tuple[UUID, dict[str, Any]]
+):
+    content_id, _ = outdated_version
+    before = default_version(signed_in_client, content_id)
+    assert (before["state"], before["is_outdated"]) == ("ready", True)
+    old_file = file_of(signed_in_client, before)
+
+    requested = signed_in_client.post(f"/api/media/{content_id}/previews", json={}).json()
+    again = signed_in_client.post(f"/api/media/{content_id}/previews", json={}).json()
+    assert requested == again
+    assert requested["job_id"] != before["job_id"]
+    assert (requested["state"], requested["is_outdated"]) == ("ready", True)
+    # The old one plays until the new one is there.
+    assert file_of(signed_in_client, requested) == old_file
+
+    run_jobs()
+
+    after = default_version(signed_in_client, content_id)
+    assert (after["state"], after["is_outdated"]) == ("ready", False)
+    assert after["gaps"][0]["start_ms"] == 5000
+    assert file_of(signed_in_client, after) != old_file
+
+
+def test_an_outdated_version_stays_when_making_it_again_fails(
+    db: Session,
+    signed_in_client: TestClient,
+    run_jobs,
+    outdated_version: tuple[UUID, dict[str, Any]],
+    monkeypatch,
+):
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise MediaToolError("tool_failed", "Broken.")
+
+    content_id, _ = outdated_version
+    monkeypatch.setattr(FFmpegTools, "make_preview", fail)
+
+    version = make_version(signed_in_client, content_id, run_jobs)
+
+    assert (version["state"], version["is_outdated"]) == ("ready", True)
+    assert file_of(signed_in_client, version)
+    assert db.get_one(Job, UUID(version["job_id"])).state == "failed"

@@ -365,6 +365,8 @@ export interface components {
       gaps: components['schemas']['PreviewGap'][];
       /** Height */
       height: number | null;
+      /** Is Outdated */
+      is_outdated: boolean;
       /** Job Id */
       job_id: string | null;
       /**

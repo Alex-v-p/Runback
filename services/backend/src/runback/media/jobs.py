@@ -11,7 +11,12 @@ class CleanPayload(BaseModel):
     pass
 
 
+class RetryPayload(BaseModel):
+    pass
+
+
 CLEAN_JOB = "media.clean_cache"
+RETRY_JOB = "media.retry_checks"
 
 HANDLERS: list[JobHandler] = [
     JobHandler(service.CHECK_JOB, ContentPayload, "media", processing.check_video),
@@ -21,6 +26,7 @@ HANDLERS: list[JobHandler] = [
     # Its own resource class, so the owner does not wait behind long checks.
     JobHandler(service.SAVE_FRAME_JOB, FramePayload, "cpu", processing.save_frame),
     JobHandler(CLEAN_JOB, CleanPayload, "cpu", processing.clean_cache),
+    JobHandler(RETRY_JOB, RetryPayload, "cpu", processing.retry_stuck_checks),
 ]
 
 PERIODIC: list[PeriodicJob] = [
@@ -28,5 +34,11 @@ PERIODIC: list[PeriodicJob] = [
         kind=CLEAN_JOB,
         interval=lambda _db: timedelta(hours=1),
         payloads=lambda _db: {"cache": CleanPayload()},
+    ),
+    PeriodicJob(
+        kind=RETRY_JOB,
+        # Rarely: a file that really keeps the tools busy takes a few minutes every time.
+        interval=lambda _db: timedelta(hours=6),
+        payloads=lambda _db: {"checks": RetryPayload()},
     ),
 ]

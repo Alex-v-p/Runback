@@ -297,6 +297,10 @@
             ],
             "title": "Height"
           },
+          "is_outdated": {
+            "title": "Is Outdated",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -380,6 +384,7 @@
           "job_id",
           "size_bytes",
           "estimated_bytes",
+          "is_outdated",
           "covers_until_ms",
           "gaps"
         ],

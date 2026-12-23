@@ -9,15 +9,42 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import groupby
 
-from runback.media.contracts import DecodedPart, MediaToolError, MediaTools, VideoFile
+from runback.media.contracts import DecodedPart, MediaToolError, MediaTools, StopCheck, VideoFile
 from runback.media.ranges import STEP_MS, Step, judge_part, looks_incomplete
+from runback.sources.contracts import ContentHandle, FileSourceError
 
 # Reads bytes `start` to `end` of the file and raises `MediaToolError("source_unreadable")` when that fails.
-ReadBytes = Callable[[int, int], None]
+ReadBytes = Callable[[int, int], object]
 
 # A part can hold more than the average, and what is missing may lie behind what was found.
 BYTES_MARGIN = 2
 MAX_DIRECT_READ_BYTES = 1024**3
+DIRECT_READ_CHUNK_BYTES = 1024**2
+
+
+def read_directly(handle: ContentHandle, start: int, end: int, check_stop: StopCheck) -> int:
+    """Only to hear about an error of the file system, which the tools can keep to themselves.
+
+    Returns how many bytes it read.
+    """
+    position = start
+
+    try:
+        with handle.open() as file:
+            file.seek(start)
+
+            while position < end:
+                check_stop()
+                chunk = file.read(min(DIRECT_READ_CHUNK_BYTES, end - position))
+
+                if not chunk:
+                    raise OSError("The file ended before its known size")
+
+                position += len(chunk)
+    except (OSError, FileSourceError) as problem:
+        raise _source_unreadable() from problem
+
+    return position - start
 
 
 @dataclass(frozen=True)
@@ -36,7 +63,7 @@ class PartChecker:
 
     def check(self, start_ms: int, end_ms: int) -> CheckedPart:
         """No step of the result is `unclear`."""
-        part = self._decode(start_ms, end_ms, read_directly=True)
+        part = self.decode(start_ms, end_ms, lambda part: looks_incomplete(part, end_ms))
 
         return CheckedPart(self._settle(part, start_ms, end_ms), _is_empty(part))
 
@@ -71,24 +98,39 @@ class PartChecker:
         return self._decode_and_settle(start_ms, middle_ms) + self._decode_and_settle(middle_ms, end_ms)
 
     def _decode_and_settle(self, start_ms: int, end_ms: int) -> list[Step]:
-        return self._settle(self._decode(start_ms, end_ms, read_directly=False), start_ms, end_ms)
+        # The bytes of these pieces were read directly before, as part of the larger one.
+        part = self.decode(
+            start_ms, end_ms, lambda part: looks_incomplete(part, end_ms), reads_directly=False
+        )
 
-    def _decode(self, start_ms: int, end_ms: int, *, read_directly: bool) -> DecodedPart:
-        """Real damage gives the same result twice, as decoding runs on one thread."""
+        return self._settle(part, start_ms, end_ms)
+
+    def decode(
+        self,
+        start_ms: int,
+        end_ms: int,
+        is_doubtful: Callable[[DecodedPart], bool],
+        *,
+        reads_directly: bool = True,
+    ) -> DecodedPart:
+        """Decodes again when the result may come from a failed read.
+
+        Real damage gives the same result twice, as decoding runs on one thread.
+        """
         first = self.tools.decode(self.video, start_ms, end_ms)
 
-        if not looks_incomplete(first, end_ms):
+        if not is_doubtful(first):
             return first
 
-        if read_directly:
+        if reads_directly:
             self.read_bytes(*self._bytes_of(first, start_ms, end_ms))
 
         second = self.tools.decode(self.video, start_ms, end_ms)
 
-        if second == first or not looks_incomplete(second, end_ms):
+        if second == first or not is_doubtful(second):
             return second
 
-        raise MediaToolError("source_unreadable", "The file could not be read. Its source may be offline.")
+        raise _source_unreadable()
 
     def _bytes_of(self, part: DecodedPart, start_ms: int, end_ms: int) -> tuple[int, int]:
         """Roughly where the part lies in the file, with what should have come after it."""
@@ -111,6 +153,10 @@ class PartChecker:
             until = last_byte + round(BYTES_MARGIN * (end_ms - start_ms) * bytes_per_ms)
 
         return first_byte, min(until, self.size_bytes, first_byte + MAX_DIRECT_READ_BYTES)
+
+
+def _source_unreadable() -> MediaToolError:
+    return MediaToolError("source_unreadable", "The file could not be read. Its source may be offline.")
 
 
 def _is_empty(part: DecodedPart) -> bool:

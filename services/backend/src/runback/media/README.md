@@ -12,6 +12,7 @@ What the app knows about a video, the files it makes from it, and how a browser 
 | `media.preview` | on request | everything that is repackaged or converted |
 | `media.save_frame` | on request | around one moment |
 | `media.clean_cache` | every hour | nothing |
+| `media.retry_checks` | every 6 hours | nothing; it queues `media.check` again for videos that no attempt could check |
 
 The result of each job lists its stages with seconds and bytes read from the recording.
 
@@ -20,8 +21,8 @@ The result of each job lists its stages with seconds and bytes read from the rec
 - A strict decoder on one thread reads the part, because the result of decoding damage with several threads differs from run to run. A damaged frame is absent, never repaired. A gap counts as damage only when the decoder complained; otherwise it is a still screen.
 - A complaint does not say which moment it is about. A gap is damage when the container holds a picture there that could not be decoded. When that is not certain, the piece is decoded alone, in ever smaller steps down to a second.
 - `readable`, `failed` and `unverified` together cover the whole declared length. The last second before damage is `unverified`: players read ahead.
-- An error of the file system is never stored as damage. FFprobe can end without a word after one, so a part that looks damaged or ends early is read directly through its source and decoded a second time. Only the same result twice counts; otherwise the job tries again later.
-- A probe that takes too long is tried three times. After that the video is listed as `not_checked`, not as unreadable, and the next scan or a request for a full check tries again.
+- An error of the file system is never stored as damage. FFprobe can end without a word after one, so a part that looks damaged or ends early, or a single picture that seems to be missing, is read directly through its source and decoded a second time. Only the same result twice counts; otherwise the job tries again later.
+- A probe that takes too long is tried three times. After that the video is listed as `not_checked`, not as unreadable. `media.retry_checks` tries it again when its source is there, as a scan does not announce an unchanged file a second time. A request for a full check tries it at once, so the check-up list can offer that.
 - Positions count from the start of the file's own timeline, in milliseconds.
 
 ## Limits on FFmpeg
@@ -33,6 +34,8 @@ The result of each job lists its stages with seconds and bytes read from the rec
 `playback.py` picks the least invasive one per sound track: the original, a repackaged copy with the same picture, or a converted picture of at most 720 lines. The API says which, and the original stays available. A version is checked at both ends before it is offered, and its size is limited to twice the estimate.
 
 Known damage is left out of a version, and all other footage keeps its time. `gaps` says where it has no picture of its own; with an unchanged picture that lasts until the next key picture. `covers_until_ms` says where it stops when nothing after that can be read.
+
+A version remembers the damage it was made with. When a later check finds other damage, `is_outdated` is true. Asking for the version again makes a new one, and the old file stays until that is ready.
 
 ## Chapters
 
@@ -46,5 +49,7 @@ Read by FFprobe and stored as facts of the file, apart from the owner's bookmark
 Not known: whether any of the owner's own recordings hold chapters, and whether their recorder writes marks in another form that FFprobe does not list as chapters. Versions made for the browser leave chapters out; the player takes them from the API.
 
 ## Pictures
+
+A place in a seek sheet shows the picture that was on screen then, also when that one appeared long before. Only a damaged place stays empty.
 
 Thumbnails, seek sheets and versions are in the `derived` store and are made again when their files are gone. A kept frame is in `saved`, which nothing clears. A frame that was only downloaded is in `cache` for a day.

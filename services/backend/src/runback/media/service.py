@@ -5,14 +5,14 @@ For other features: `get_facts` (lengths and damage), `list_problems` (for the c
 """
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import Text, and_, cast, delete, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,16 @@ from runback.core.ids import new_id
 from runback.jobs import service as jobs
 from runback.jobs.models import Job
 from runback.media import pictures, playback, store
-from runback.media.contracts import FrameImage, MediaToolError, MediaTools, StopCheck, VideoFile
+from runback.media.checking import PartChecker, ReadBytes, read_directly
+from runback.media.contracts import (
+    DecodedFrame,
+    DecodedPart,
+    FrameImage,
+    MediaToolError,
+    MediaTools,
+    StopCheck,
+    VideoFile,
+)
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.models import (
     AssetKind,
@@ -36,7 +45,13 @@ from runback.media.models import (
     SavedFrame,
 )
 from runback.media.playback import Stream, Version
-from runback.media.ranges import Span, first_failure_ms, is_failed_at, typical_frame_ms
+from runback.media.ranges import (
+    Span,
+    failures_to_leave_out,
+    first_failure_ms,
+    is_failed_at,
+    typical_frame_ms,
+)
 from runback.sources.contracts import ContentHandle, ContentUnavailable, UnavailableReason
 from runback.sources.models import Content, Entry
 from runback.sources.service import open_content
@@ -63,6 +78,9 @@ LOOK_BACK_MS = 1500
 LOOK_BACK_GROWTH = 4
 # A player's clock and a frame's time are rounded differently.
 ROUNDING_MS = 1
+
+# The error of a check that took too long in every attempt.
+SLOW_CHECK = "tool_timeout"
 
 WorkState = Literal["not_made", "waiting", "running", "ready", "failed", "cancelled"]
 
@@ -133,6 +151,46 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
         refresh_pictures(db, probe, entry.source_id, try_failed_again=True)
 
 
+def list_stuck_checks(db: Session) -> list[UUID]:
+    """Videos about which nothing is known, because their share was slow or away in every attempt.
+
+    A check that the owner cancelled is left alone.
+    """
+    waits_for_failed_check = exists().where(
+        Job.kind == CHECK_JOB, Job.dedupe_key == cast(MediaProbe.content_id, Text), Job.state == "failed"
+    )
+    has_other_check = exists().where(
+        Job.kind == CHECK_JOB, Job.dedupe_key == cast(MediaProbe.content_id, Text), Job.state != "failed"
+    )
+    took_too_long_before = and_(MediaProbe.state == "failed", MediaProbe.error_code == SLOW_CHECK)
+    never_finished = and_(MediaProbe.state == "pending", waits_for_failed_check, ~has_other_check)
+
+    return list(
+        db.scalars(
+            select(MediaProbe.content_id)
+            .where(or_(took_too_long_before, never_finished))
+            .order_by(MediaProbe.content_id)
+        )
+    )
+
+
+def retry_stuck_check(db: Session, content_id: UUID) -> bool:
+    """Whether it was queued. Not while the file is away."""
+    try:
+        source_id = open_content(db, content_id).entry.source_id
+    except ContentUnavailable:
+        return False
+
+    probe = db.get_one(MediaProbe, content_id, with_for_update=True, populate_existing=True)
+
+    if probe.state != "pending" and not took_too_long(probe):
+        return False
+
+    _check_again(db, probe, source_id)
+
+    return True
+
+
 def get_facts(db: Session, content_ids: Collection[UUID]) -> dict[UUID, VideoFacts]:
     """Only for contents that are known as videos. A video that was not checked yet is `pending`."""
     if not content_ids:
@@ -198,22 +256,35 @@ def extract_frame(
     max_width: int | None = None,
     check_stop: StopCheck | None = None,
     tools: MediaTools | None = None,
+    read_bytes: ReadBytes | None = None,
 ) -> FrameImage:
     """Saves the picture that is on screen at `at_ms` as a PNG, at full size unless `max_width` is set.
 
-    Slow: call it outside a database transaction. Raises `MediaToolError("no_frame")` for a damaged part.
+    Slow: call it outside a database transaction. Raises `MediaToolError`: `no_frame` for a damaged part,
+    `source_unreadable` when the file could not be read reliably.
     """
     tools = tools or FFmpegTools(scratch_dir, check_stop)
 
     if is_failed_at(video.spans, at_ms):
         raise _no_frame()
 
+    checker = PartChecker(
+        tools,
+        video.file,
+        video.handle.facts.size_bytes,
+        video.duration_ms,
+        read_bytes or (lambda start, end: read_directly(video.handle, start, end, check_stop or _go_on)),
+    )
     look_back_ms = LOOK_BACK_MS
 
     while True:
-        part = tools.decode(video.file, max(at_ms - look_back_ms, 0), at_ms + ROUNDING_MS + 1)
-        frames = [frame for frame in part.video if frame.start_ms <= at_ms + ROUNDING_MS]
-        shown = frames[-1] if frames else part.held
+        part = checker.decode(
+            max(at_ms - look_back_ms, 0),
+            at_ms + ROUNDING_MS + 1,
+            # The tools can stop early without a word, and then an older picture seems to be the last one.
+            lambda part: part.reported_errors or not _lasts_until(_picture_at(part, at_ms), at_ms),
+        )
+        shown = _picture_at(part, at_ms)
 
         if shown is not None or part.reported_errors or look_back_ms >= at_ms:
             break
@@ -234,10 +305,8 @@ def extract_frame(
 
         return first
 
-    shown_for = shown.duration_ms or typical_frame_ms(frames) or 0
-
     # The same: an earlier picture must not take its place.
-    if part.reported_errors and shown.start_ms + 1.5 * shown_for < at_ms:
+    if part.reported_errors and not _lasts_until(shown, at_ms):
         raise _no_frame()
 
     image = tools.extract_frame(video.file, shown.start_ms - 0.5, output, max_width=max_width)
@@ -246,6 +315,25 @@ def extract_frame(
         raise _no_frame()
 
     return image
+
+
+def _picture_at(part: DecodedPart, at_ms: int) -> DecodedFrame | None:
+    """The last picture that starts before or at this time, with how long it is shown."""
+    frames = [frame for frame in part.video if frame.start_ms <= at_ms + ROUNDING_MS]
+    shown = frames[-1] if frames else part.held
+
+    if shown is None:
+        return None
+
+    return replace(shown, duration_ms=shown.duration_ms or typical_frame_ms(frames))
+
+
+def _lasts_until(shown: DecodedFrame | None, at_ms: int) -> bool:
+    return shown is not None and shown.start_ms + 1.5 * (shown.duration_ms or 0) >= at_ms
+
+
+def _go_on() -> None:
+    pass
 
 
 # ---------------------------------------------------------------- reading
@@ -328,6 +416,17 @@ def asset_file(asset: DerivedAsset) -> Path | None:
         return None
 
     return store.find_file(store.store_root(asset.store), asset.relative_path)
+
+
+def is_preview_outdated(db: Session, probe: MediaProbe, asset: DerivedAsset) -> bool:
+    """Whether a later check found other damage than this version was made with."""
+    made_with = asset.detail or {}
+    end_ms, left_out = failures_to_leave_out(get_spans(db, probe.content_id), probe.duration_ms)
+
+    return (made_with.get("covers_until_ms"), made_with.get("left_out")) != (
+        end_ms,
+        [list(damage) for damage in left_out],
+    )
 
 
 def asset_job_id(asset: DerivedAsset) -> UUID | None:
@@ -457,7 +556,10 @@ def choose_version(
 def request_preview(
     db: Session, content_id: UUID, audio_track: int | None, *, convert_picture: bool
 ) -> DerivedAsset:
-    """Queues a version for the browser, or returns the one that is there or on its way."""
+    """Queues a version for the browser, or returns the one that is there or on its way.
+
+    An outdated version is made again, and stays available until the new one is ready.
+    """
     probe = _require_checked(db, content_id)
     version = choose_version(probe, audio_track, convert_picture=convert_picture)
 
@@ -466,10 +568,12 @@ def request_preview(
 
     asset = lock_asset(db, content_id, "preview", version.config_key)
 
-    if asset_file(asset) is not None:
+    is_there = asset_file(asset) is not None
+
+    if is_there and not is_preview_outdated(db, probe, asset):
         return asset
 
-    if asset.state == "pending" and _is_active(db, asset_job_id(asset)):
+    if (is_there or asset.state == "pending") and _is_active(db, asset_job_id(asset)):
         return asset
 
     handle = open_for_api(db, content_id)
@@ -497,12 +601,16 @@ def request_preview(
         source=ACTIVITY_SOURCE,
     )
 
-    asset.state = "pending"
+    if not is_there:
+        asset.state = "pending"
+        asset.detail = None
+
     asset.error_code = None
     db.flush()
 
     job = _enqueue(db, PREVIEW_JOB, AssetPayload(asset_id=asset.id), handle.entry.source_id, content_id)
     asset.detail = {
+        **(asset.detail or {}),
         "audio_track": version.audio_track,
         "convert_picture": convert_picture,
         "job_id": str(job.id),
@@ -699,7 +807,7 @@ def _require_checked(db: Session, content_id: UUID) -> MediaProbe:
 
 def took_too_long(probe: MediaProbe) -> bool:
     """Nothing is known about the file then, so it is worth another try."""
-    return probe.state == "failed" and probe.error_code == "tool_timeout"
+    return probe.state == "failed" and probe.error_code == SLOW_CHECK
 
 
 def _check_again(db: Session, probe: MediaProbe, source_id: UUID, *, by_owner: bool = False) -> UUID:

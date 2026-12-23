@@ -14,6 +14,7 @@ from runback.media.contracts import MediaToolError, PreviewPlan, ProbeResult, Vi
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.playback import Stream, audio_streams, default_audio_track
 from runback.media.process import run_tool
+from runback.media.ranges import MAX_LEFT_OUT
 from tests.media.conftest import RECOVERED_MKV, RUN_2, RUN_4_DAMAGED, SIGNAL_RIDGE
 
 LIMITS: dict[str, Any] = {"timeout": 60, "max_output_bytes": 10**9}
@@ -314,3 +315,50 @@ def test_damage_is_left_out_and_the_rest_keeps_its_time(
     theirs = tools.extract_frame(source, 10_000, tmp_path / "theirs.png", max_width=None)
     assert ours.at_ms == pytest.approx(theirs.at_ms, abs=2)
     assert difference(ours.path, theirs.path) < 5
+
+
+@pytest.mark.parametrize("convert", [False, True])
+def test_hundreds_of_damaged_spots_can_be_left_out(
+    tools: FFmpegTools, edge_library: Path, tmp_path: Path, convert: bool
+):
+    path = edge_library / edge_cases.WITH_CHAPTERS
+    source = video_file(path, tools.probe(path))
+    output = tmp_path / "out.mp4"
+    # 10 of every 20 ms, from 4 s to 10 s.
+    damage = tuple((start_ms, start_ms + 10) for start_ms in range(4005, 10_005, 20))
+    plan = PreviewPlan(720 if convert else None, 1, convert, None, left_out=damage)
+    assert len(damage) == 300
+
+    tools.make_preview(source, output, plan, **LIMITS)
+
+    originals = tools.decode(source, 0, 12_000).video
+    kept = [
+        frame.start_ms
+        for frame in originals
+        if not any(start_ms <= frame.start_ms < end_ms for start_ms, end_ms in damage)
+    ]
+    part = tools.decode(video_file(output, tools.probe(output)), 0, 12_000)
+    shown = [frame.start_ms for frame in part.video]
+    assert not part.reported_errors
+    assert len(kept) < len(originals)
+
+    if convert:
+        assert shown == pytest.approx(kept, abs=2)
+    else:
+        # An unchanged picture waits for the next key picture, so more is missing.
+        assert set(map(round, shown)) <= set(map(round, kept))
+        assert shown[-1] == pytest.approx(kept[-1], abs=2)
+
+
+@pytest.mark.parametrize("convert", [False, True])
+def test_the_longest_list_of_damage_fits_in_one_command(
+    tools: FFmpegTools, edge_library: Path, tmp_path: Path, convert: bool
+):
+    path = edge_library / edge_cases.WITH_CHAPTERS
+    late_ms = 100 * 3600 * 1000
+    damage = tuple((late_ms + 2000 * index, late_ms + 2000 * index + 1000) for index in range(MAX_LEFT_OUT))
+    plan = PreviewPlan(720 if convert else None, 1, convert, None, left_out=damage)
+
+    tools.make_preview(video_file(path, tools.probe(path)), tmp_path / "out.mp4", plan, **LIMITS)
+
+    assert tools.probe(tmp_path / "out.mp4").duration_ms == pytest.approx(12_000, abs=200)

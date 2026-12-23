@@ -22,8 +22,9 @@ from runback.core.db import Json
 from runback.jobs.contracts import JobContext, PermanentJobError, RetryableJobError
 from runback.jobs.models import Job
 from runback.media import pictures, playback, service, store
-from runback.media.checking import PartChecker
+from runback.media.checking import PartChecker, read_directly
 from runback.media.contracts import (
+    FrameImage,
     MediaToolError,
     MediaTools,
     PreviewPlan,
@@ -51,6 +52,8 @@ from runback.sources.service import open_content
 
 SHORT_CHECK_MS = 3000
 FULL_CHECK_PART_MS = 60_000
+# The picture mostly comes back soon, and there can be hundreds of gaps.
+FIRST_GAP_PART_MS = 2000
 
 RETRY_WHEN_AWAY = timedelta(minutes=10)
 RETRY_WHEN_FULL = timedelta(hours=1)
@@ -61,8 +64,6 @@ LENGTH_TOLERANCE_MS = 1000
 # An estimated size can be this far off before making the version is stopped.
 SIZE_MARGIN = 2
 SIZE_MARGIN_BYTES = 64 * 1024**2
-
-DIRECT_READ_CHUNK_BYTES = 1024**2
 
 # So many frames in a row that take too long mean that the file or its share is stuck.
 MAX_TIMEOUTS_IN_A_ROW = 3
@@ -97,24 +98,7 @@ class Work:
         return PartChecker(self.tools, video, self.handle.facts.size_bytes, duration_ms, self.read_bytes)
 
     def read_bytes(self, start: int, end: int) -> None:
-        """Only to hear about an error of the file system, which the tools can keep to themselves."""
-        try:
-            with self.handle.open() as file:
-                file.seek(start)
-
-                while start < end:
-                    self.check_stop()
-                    chunk = file.read(min(DIRECT_READ_CHUNK_BYTES, end - start))
-
-                    if not chunk:
-                        raise OSError("The file ended before its known size")
-
-                    start += len(chunk)
-                    self._read_directly += len(chunk)
-        except OSError as problem:
-            raise MediaToolError(
-                "source_unreadable", "The file could not be read. Its source may be offline."
-            ) from problem
+        self._read_directly += read_directly(self.handle, start, end, self.check_stop)
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:
@@ -394,19 +378,31 @@ def make_pictures(context: JobContext, payload: ContentPayload) -> Json:
         return work.result(frames=len(plan.positions_ms))
 
 
+@dataclass(frozen=True)
+class HeldPicture:
+    """A picture that is on screen for longer than one place of a sheet."""
+
+    path: Path
+    at_ms: int
+    until_ms: int
+
+
 class PictureMaker:
     def __init__(self, context: JobContext, work: Work, video: OpenVideo) -> None:
         self._context = context
         self._work = work
         self._video = video
         self._timeouts = 0
+        self._held: HeldPicture | None = None
 
     def make_thumbnail(self, content_id: UUID) -> None:
         readable_ms = first_failure_ms(self._video.spans) or self._video.duration_ms or 0
         frames: list[Path] = []
 
         for share in pictures.THUMBNAIL_MOMENTS:
-            found = self._frame(round(readable_ms * share), width=pictures.THUMBNAIL_WIDTH)
+            at_ms = round(readable_ms * share)
+            width = pictures.THUMBNAIL_WIDTH
+            found = self._frame(at_ms, width=width) or self._picture_on_screen(at_ms, width=width)
 
             if found is not None:
                 frames.append(found[0])
@@ -424,6 +420,8 @@ class PictureMaker:
         self._remove(frames)
 
     def make_sheet(self, content_id: UUID, plan: pictures.SheetPlan, index: int) -> None:
+        # Its file was removed with those of the previous sheet.
+        self._held = None
         frames = [self._sheet_frame(position_ms, plan.interval_ms) for position_ms in plan.sheet(index)]
         output = self._context.scratch_dir / "sheet.jpg"
         frame_size = pictures.compose_sheet([frame and frame[0] for frame in frames], output)
@@ -449,6 +447,12 @@ class PictureMaker:
 
     def _sheet_frame(self, at_ms: int, interval_ms: int) -> tuple[Path, int] | None:
         """In a long video a frame that is cheap to read will do, unless it is from another moment."""
+        if is_failed_at(self._video.spans, at_ms):
+            return None
+
+        if self._held is not None and self._held.at_ms <= at_ms < self._held.until_ms:
+            return self._held.path, self._held.at_ms
+
         if (self._video.duration_ms or 0) > pictures.EXACT_FRAMES_UP_TO_MS:
             found = self._frame(at_ms, width=pictures.FRAME_WIDTH, keyframe=True)
 
@@ -457,22 +461,66 @@ class PictureMaker:
 
         found = self._frame(at_ms, width=pictures.FRAME_WIDTH)
 
-        # After damage the decoder only goes on at a later picture, which does not belong here.
-        return None if found is None or abs(found[1] - at_ms) > interval_ms else found
+        if found is not None and abs(found[1] - at_ms) <= interval_ms:
+            return found
+
+        # The next picture is too far away: this one is held on screen, or the video is damaged here.
+        return self._held_picture(at_ms, next_ms=None if found is None else found[1])
+
+    def _held_picture(self, at_ms: int, *, next_ms: int | None) -> tuple[Path, int] | None:
+        """`next_ms`: when the next picture appears, None when there is none."""
+        until_ms = self._video.duration_ms if next_ms is None else next_ms
+        damage_ms = first_failure_ms(span for span in self._video.spans if span.start_ms > at_ms)
+        until_ms = min(end for end in (until_ms, damage_ms) if end is not None)
+
+        # When nothing changes until just before that, all places in between show this picture.
+        last_moment_ms = until_ms - 1 - service.ROUNDING_MS
+
+        if last_moment_ms > at_ms:
+            found = self._picture_on_screen(last_moment_ms, width=pictures.FRAME_WIDTH)
+
+            if found is not None and found[1] <= at_ms:
+                self._held = HeldPicture(*found, until_ms=until_ms)
+                return found
+
+        return self._picture_on_screen(at_ms, width=pictures.FRAME_WIDTH)
 
     def _frame(self, at_ms: int, *, width: int, keyframe: bool = False) -> tuple[Path, int] | None:
-        """The picture and its real time. None when this moment is damaged, never a guess."""
-        self._context.check_stop()
-
+        """The first picture from this moment on, and its real time."""
         if is_failed_at(self._video.spans, at_ms):
             return None
 
         output = self._context.scratch_dir / f"frame-{at_ms}.png"
 
-        try:
-            frame = self._work.tools.extract_frame(
+        return self._try(
+            lambda: self._work.tools.extract_frame(
                 self._video.file, at_ms, output, max_width=width, keyframe=keyframe
             )
+        )
+
+    def _picture_on_screen(self, at_ms: int, *, width: int) -> tuple[Path, int] | None:
+        """Slower than `_frame`, but finds a picture that appeared long before."""
+        output = self._context.scratch_dir / f"held-{at_ms}.png"
+
+        return self._try(
+            lambda: service.extract_frame(
+                self._video,
+                at_ms,
+                output,
+                scratch_dir=self._context.scratch_dir,
+                max_width=width,
+                check_stop=self._context.check_stop,
+                tools=self._work.tools,
+                read_bytes=self._work.read_bytes,
+            )
+        )
+
+    def _try(self, extract: Callable[[], FrameImage]) -> tuple[Path, int] | None:
+        """None when there is no picture because of damage, never a guess."""
+        self._context.check_stop()
+
+        try:
+            frame = extract()
         except MediaToolError as problem:
             if problem.code == "tool_timeout":
                 self._timeouts += 1
@@ -522,12 +570,14 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
         probe = service.get_probe(db, asset.content_id)
         spans = service.get_spans(db, asset.content_id)
 
-    if service.asset_file(asset) is not None:
-        return {"already_done": True}
+        is_made = service.asset_file(asset) is not None
 
-    request = asset.detail or {}
+        if is_made and not service.is_preview_outdated(db, probe, asset):
+            return {"already_done": True}
+
+    request = {key: (asset.detail or {}).get(key) for key in ("audio_track", "convert_picture", "job_id")}
     version = service.choose_version(
-        probe, request.get("audio_track"), convert_picture=request.get("convert_picture", False)
+        probe, request["audio_track"], convert_picture=bool(request["convert_picture"])
     )
 
     # Damage is left out rather than filled with guesses. All other footage keeps its time.
@@ -568,7 +618,8 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
             _ensure_complete(work.checker(video, probe.duration_ms), probe, made, expected_ms, gaps)
             _ensure_unchanged(work)
         except MediaToolError as problem:
-            if problem.code not in ("source_unreadable", "no_space"):
+            # An outdated version is better than none.
+            if problem.code not in ("source_unreadable", "no_space") and not is_made:
                 _fail_asset(context, asset.content_id, "preview", asset.config_key, problem.code, request)
 
             raise
@@ -581,7 +632,13 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
             output,
             mime_type="video/mp4",
             size=(made.width or 0, made.height or 0),
-            detail={**request, "duration_ms": made.duration_ms, "covers_until_ms": end_ms, "gaps": gaps},
+            detail={
+                **request,
+                "duration_ms": made.duration_ms,
+                "covers_until_ms": end_ms,
+                "left_out": [list(damage) for damage in left_out],
+                "gaps": gaps,
+            },
         )
 
         return work.result(size_bytes=output.stat().st_size)
@@ -639,12 +696,14 @@ def _find_gaps(
             start_ms = gaps.pop()["start_ms"]
 
         position_ms = damaged_until_ms
+        part_ms = FIRST_GAP_PART_MS
         back_at_ms: float | None = None
 
         while back_at_ms is None and position_ms < made_ms:
-            part = tools.decode(made, position_ms, position_ms + FULL_CHECK_PART_MS)
+            part = tools.decode(made, position_ms, position_ms + part_ms)
             back_at_ms = part.video[0].start_ms if part.video else None
-            position_ms += FULL_CHECK_PART_MS
+            position_ms += part_ms
+            part_ms = FULL_CHECK_PART_MS
 
         if back_at_ms is None:
             back_at_ms = max(expected_ms or made_ms, damaged_until_ms)
@@ -718,7 +777,13 @@ def save_frame(context: JobContext, payload: FramePayload) -> Json:
 
             with work.stage("frame"):
                 image = service.extract_frame(
-                    video, frame.at_ms, output, scratch_dir=context.scratch_dir, tools=work.tools
+                    video,
+                    frame.at_ms,
+                    output,
+                    scratch_dir=context.scratch_dir,
+                    check_stop=context.check_stop,
+                    tools=work.tools,
+                    read_bytes=work.read_bytes,
                 )
 
             _ensure_unchanged(work)
@@ -762,6 +827,22 @@ def _fail_frame(context: JobContext, frame_id: UUID, problem: MediaToolError) ->
         row = db.get_one(SavedFrame, frame_id)
         row.state = "failed"
         row.error_code = problem.code
+
+
+def retry_stuck_checks(context: JobContext, _payload: object) -> Json:
+    """A scan announces a file only once, so a check that a slow or absent share stopped is tried here."""
+    with context.db() as db:
+        content_ids = service.list_stuck_checks(db)
+
+    retried = 0
+
+    for content_id in content_ids:
+        context.check_stop()
+
+        with context.db() as db:
+            retried += service.retry_stuck_check(db, content_id)
+
+    return {"retried": retried}
 
 
 def clean_cache(context: JobContext, _payload: object) -> Json:

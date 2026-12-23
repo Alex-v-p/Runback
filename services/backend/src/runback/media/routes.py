@@ -103,6 +103,9 @@ class PlaybackVersion(BaseModel):
     job_id: UUID | None
     size_bytes: int | None
     estimated_bytes: int | None
+    # A later check found other damage than this preview was made with. It still plays; asking for it again
+    # makes a new one, and `job_id` is that work.
+    is_outdated: bool
     # Where a preview stops because nothing after it can be read.
     covers_until_ms: int | None
     # Where a preview has no picture of its own, because of damage. All other times are those of the
@@ -348,7 +351,7 @@ def list_seek_sheets(content_id: UUID, db: DbSession) -> SeekSheets:
     return SeekSheets(
         interval_ms=plan.interval_ms,
         sheets=[
-            _seek_sheet(db, keys[asset.config_key], asset, spans)
+            _seek_sheet(db, plan, keys[asset.config_key], asset, spans)
             for asset in assets
             if asset.config_key in keys
         ],
@@ -459,6 +462,7 @@ def _playback_version(
         estimated_bytes=playback.estimate_size(
             version, original_bytes=original_bytes, duration_ms=probe.duration_ms
         ),
+        is_outdated=asset is not None and state == "ready" and service.is_preview_outdated(db, probe, asset),
         covers_until_ms=(asset.detail or {}).get("covers_until_ms") if asset else None,
         gaps=[
             PreviewGap.model_validate(gap) for gap in ((asset.detail or {}).get("gaps", []) if asset else [])
@@ -474,7 +478,9 @@ def _thumbnail_state(db: Session, content_id: UUID) -> WorkState:
     return "not_made"
 
 
-def _seek_sheet(db: Session, index: int, asset: DerivedAsset, spans: list[Span]) -> SeekSheet:
+def _seek_sheet(
+    db: Session, plan: pictures.SheetPlan, index: int, asset: DerivedAsset, spans: list[Span]
+) -> SeekSheet:
     detail = asset.detail or {}
 
     return SeekSheet(
@@ -483,10 +489,11 @@ def _seek_sheet(db: Session, index: int, asset: DerivedAsset, spans: list[Span])
         columns=pictures.SHEET_COLUMNS,
         frame_width=detail.get("frame_width"),
         frame_height=detail.get("frame_height"),
-        # A later check can find damage that was not known when the sheet was made.
+        # A later check can find damage that was not known when the sheet was made. A picture that is held
+        # for long appears before the place it is shown for, so both count.
         frames=[
-            None if at_ms is None or is_failed_at(spans, at_ms) else at_ms
-            for at_ms in detail.get("frames", [])
+            None if at_ms is None or is_failed_at(spans, at_ms) or is_failed_at(spans, position_ms) else at_ms
+            for position_ms, at_ms in zip(plan.sheet(index), detail.get("frames", []), strict=False)
         ],
     )
 

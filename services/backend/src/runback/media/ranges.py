@@ -19,6 +19,9 @@ ENDING_TOLERANCE_MS = 500
 # Times of the same picture can be rounded differently.
 SAME_TIME_MS = 1
 
+# The list of ranges goes to FFmpeg as one argument, which Linux limits to 128 KiB.
+MAX_LEFT_OUT = 1500
+
 START_CHECK = "start_check"
 END_CHECK = "end_check"
 FULL_CHECK = "full_check"
@@ -162,7 +165,29 @@ def failures_to_leave_out(
         while remaining and remaining[-1].state == "failed":
             end_ms = remaining.pop().start_ms
 
-    return end_ms, tuple((span.start_ms, span.end_ms) for span in remaining if span.state == "failed")
+    failures = [(span.start_ms, span.end_ms) for span in remaining if span.state == "failed"]
+
+    return end_ms, tuple(_join_closest(failures, MAX_LEFT_OUT))
+
+
+def _join_closest(ranges: list[tuple[int, int]], most: int) -> list[tuple[int, int]]:
+    """At most this many ranges, by also leaving out the shortest pieces in between."""
+    surplus = len(ranges) - most
+
+    if surplus <= 0:
+        return ranges
+
+    by_distance = sorted(range(1, len(ranges)), key=lambda index: ranges[index][0] - ranges[index - 1][1])
+    joined_to_previous = set(by_distance[:surplus])
+    result: list[tuple[int, int]] = []
+
+    for index, (start_ms, end_ms) in enumerate(ranges):
+        if index in joined_to_previous:
+            start_ms = result.pop()[0]
+
+        result.append((start_ms, end_ms))
+
+    return result
 
 
 def first_failure_ms(spans: Iterable[Span]) -> int | None:

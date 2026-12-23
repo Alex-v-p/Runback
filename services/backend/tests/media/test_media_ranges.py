@@ -1,3 +1,4 @@
+from runback.media import ranges
 from runback.media.contracts import DecodedFrame, DecodedPart
 from runback.media.ranges import (
     Span,
@@ -134,3 +135,17 @@ def test_everything_that_was_not_checked_is_unverified():
         (29_000, 32_000, "readable"),
     ]
     assert states(fill_gaps([], 5000)) == [(0, 5000, "unverified")]
+
+
+def test_a_list_of_damage_that_is_too_long_loses_the_shortest_pieces_in_between(monkeypatch):
+    monkeypatch.setattr(ranges, "MAX_LEFT_OUT", 2)
+    spans = [
+        Span(0, 1000, "failed", "full_check"),
+        Span(1000, 3000, "readable", "full_check"),
+        Span(3000, 4000, "failed", "full_check"),
+        Span(4000, 5000, "readable", "full_check"),
+        Span(5000, 6000, "failed", "full_check"),
+        Span(6000, 9000, "readable", "full_check"),
+    ]
+
+    assert failures_to_leave_out(spans, 9000) == (None, ((0, 1000), (3000, 6000)))

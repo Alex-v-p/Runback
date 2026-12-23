@@ -495,11 +495,23 @@ def _sound_options(plan: PreviewPlan) -> tuple[str, ...]:
 
 
 def _is_left_out(plan: PreviewPlan, time: str) -> str:
-    """An FFmpeg expression that is 1 inside the damaged ranges. `time` gives the time in seconds."""
-    return "+".join(
-        f"gte({time},{_seconds(start_ms)})*lt({time},{_seconds(end_ms)})"
-        for start_ms, end_ms in plan.left_out
-    )
+    """An FFmpeg expression that is 1 inside the damaged ranges. `time` gives the time in seconds.
+
+    It halves the list of borders at every step: FFmpeg refuses a sum of about a hundred ranges, because
+    each term is nested in the next one.
+    """
+    borders = [f"{border_ms / 1000:.3f}" for damage in plan.left_out for border_ms in damage]
+
+    def search(fewest: int, most: int) -> str:
+        """`fewest` and `most`: how many borders can lie before this time. Inside damage it is odd."""
+        if fewest == most:
+            return str(fewest % 2)
+
+        middle = (fewest + most) // 2
+
+        return f"if(lt({time},{borders[middle]}),{search(fewest, middle)},{search(middle + 1, most)})"
+
+    return search(0, len(borders))
 
 
 def _drop_damaged_pictures(plan: PreviewPlan) -> str:
