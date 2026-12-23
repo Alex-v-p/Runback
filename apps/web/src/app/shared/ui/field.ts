@@ -1,0 +1,156 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  input,
+  model,
+  signal,
+  viewChild,
+} from '@angular/core';
+
+import { ERROR_TEXT } from '../../core/format/errors';
+import { formatCount } from '../../core/format/numbers';
+import { Icon } from './icon';
+import { nextId } from './ids';
+
+/** `name` and `note` have a longest length; more gives S-13 and nothing typed is cut off. */
+export type FieldLimit = 'name' | 'note' | 'none';
+
+const LIMITS: Readonly<Record<'name' | 'note', number>> = {
+  name: 200,
+  note: 10_000,
+};
+
+/**
+ * A text field of one or several lines with its label, help and error. The form sets `error` after
+ * its main button and calls `focus()` on the first wrong field (rule 169).
+ */
+@Component({
+  selector: 'app-field',
+  imports: [Icon],
+  template: `
+    <label class="text-body font-semibold" [for]="id">{{ label() }}</label>
+
+    <span class="relative block">
+      @if (lines() > 1) {
+        <textarea
+          #control
+          [id]="id"
+          [class]="controlClasses()"
+          [rows]="lines()"
+          [value]="value()"
+          [placeholder]="placeholder()"
+          [attr.aria-invalid]="shownError() ? 'true' : null"
+          [attr.aria-describedby]="describedBy()"
+          (input)="typed($event)"
+        ></textarea>
+      } @else {
+        <input
+          #control
+          [id]="id"
+          [class]="controlClasses()"
+          [type]="inputType()"
+          [value]="value()"
+          [placeholder]="placeholder()"
+          [attr.autocomplete]="autocomplete() || null"
+          [attr.aria-invalid]="shownError() ? 'true' : null"
+          [attr.aria-describedby]="describedBy()"
+          (input)="typed($event)"
+        />
+      }
+
+      @if (type() === 'password') {
+        <button
+          type="button"
+          class="absolute right-0 top-0 inline-flex size-11 cursor-pointer items-center
+            justify-center rounded-control border-0 bg-transparent text-muted"
+          aria-label="Show the password"
+          [attr.aria-pressed]="revealed()"
+          (click)="revealed.set(!revealed())"
+        >
+          <app-icon class="mx-auto" name="eye" />
+        </button>
+      }
+    </span>
+
+    @if (shownError()) {
+      <span
+        class="flex items-start gap-1.5 text-small text-danger"
+        role="alert"
+        [id]="id + '-text'"
+      >
+        <app-icon name="alert" [size]="15" />
+
+        <span>{{ shownError() }}</span>
+      </span>
+    } @else if (help()) {
+      <span class="text-small text-muted" [id]="id + '-text'">{{ help() }}</span>
+    }
+  `,
+  host: { class: 'flex w-full flex-col gap-1.5' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class Field {
+  readonly label = input.required<string>();
+
+  readonly value = model('');
+
+  readonly help = input('');
+
+  readonly error = input('');
+
+  readonly placeholder = input('');
+
+  readonly type = input<'text' | 'password'>('text');
+
+  readonly autocomplete = input('');
+
+  readonly lines = input(1);
+
+  readonly limit = input<FieldLimit>('none');
+
+  private readonly control = viewChild.required<ElementRef<HTMLElement>>('control');
+
+  protected readonly id = nextId('field');
+
+  protected readonly revealed = signal(false);
+
+  protected readonly inputType = computed(() => (this.revealed() ? 'text' : this.type()));
+
+  /** S-13 while the text is too long, else what the form says. */
+  readonly shownError = computed(() => {
+    const limit = this.limit();
+
+    if (limit !== 'none') {
+      const length = Array.from(this.value()).length;
+
+      if (length > LIMITS[limit]) {
+        const words = limit === 'name' ? ERROR_TEXT.nameTooLong : ERROR_TEXT.noteTooLong;
+
+        return words(formatCount(length));
+      }
+    }
+
+    return this.error();
+  });
+
+  protected readonly describedBy = computed(() =>
+    this.shownError() || this.help() ? `${this.id}-text` : null,
+  );
+
+  protected readonly controlClasses = computed(() => {
+    const border = this.shownError() ? 'border-danger' : 'border-edge';
+    const room = this.type() === 'password' ? 'pr-12' : 'pr-3';
+
+    return `block min-h-11 w-full rounded-control border bg-surface py-2.5 pl-3 ${room} text-body text-text ${border}`;
+  });
+
+  focus(): void {
+    this.control().nativeElement.focus();
+  }
+
+  protected typed(event: Event): void {
+    this.value.set((event.target as HTMLInputElement | HTMLTextAreaElement).value);
+  }
+}
