@@ -4,9 +4,10 @@ from collections.abc import Mapping
 from datetime import timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
+from runback.core import clock
 from runback.core.db import Json
 from runback.jobs.contracts import JobContext, JobHandler, PeriodicJob
 from runback.sources.comparison import COMPARE_KIND, CompareRequest, run_comparison
@@ -58,9 +59,22 @@ def _reachability_interval(db: Session) -> timedelta | None:
     return None if interval is None else min(interval, REACHABILITY_INTERVAL)
 
 
-def _whole_library(_db: Session) -> Mapping[str, BaseModel]:
-    # One scan for all sources: a file that moved between two of them is only recognised together.
-    return {"library": ScanRequest(trigger="schedule")}
+def _whole_library(db: Session) -> Mapping[str, BaseModel]:
+    """One scan for all sources: a file that moved between two of them is only recognised together.
+
+    Adding a source starts a scan of its own. Until one source is older than the interval, a regular
+    scan would only read a new library for the second time.
+    """
+    interval = rescan_interval(db)
+
+    if interval is None:
+        return {}
+
+    is_due = exists().where(
+        Source.removed_at.is_(None), Source.enabled, Source.created_at <= clock.now() - interval
+    )
+
+    return {"library": ScanRequest(trigger="schedule")} if db.scalar(select(is_due)) else {}
 
 
 def _all_folders(_db: Session) -> Mapping[str, BaseModel]:
@@ -73,7 +87,8 @@ HANDLERS: list[JobHandler] = [
         payload=ScanRequest,
         resource="scan",
         run=run_scan,
-        # One scan at a time, whatever it was asked about. A later one waits in the queue, not in a worker.
+        # One scan at a time, whatever it was asked about: a key per dataset could not cover a scan of
+        # several, and files move between datasets. A later one waits in the queue, not in a worker.
         exclusive=lambda _request: SCAN_KIND,
     ),
     JobHandler(kind=COMPARE_KIND, payload=CompareRequest, resource="media", run=run_comparison),
