@@ -1,0 +1,54 @@
+/*
+ * Theme tokens: the one place for colour, spacing and type.
+ * The approved design replaces these values; components only use the Tailwind names below.
+ */
+
+/* ---- Colour: dark (default) ---- */
+
+:root {
+  color-scheme: dark;
+
+  --surface: #111317;
+  --surface-raised: #1a1d23;
+  --border: #2e333d;
+  --text: #e8eaee;
+  --text-muted: #a4abb8;
+  --accent: #8ab4f8;
+  --danger: #f2a19b;
+}
+
+/* ---- Colour: light ---- */
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --surface: #ffffff;
+  --surface-raised: #f3f4f6;
+  --border: #d5d8de;
+  --text: #1a1d23;
+  --text-muted: #555c69;
+  --accent: #1d5bbf;
+  --danger: #a8261b;
+}
+
+/* ---- Tailwind names, spacing and type ---- */
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+}
+
+@theme {
+  --spacing: 0.25rem;
+
+  --font-sans: system-ui, sans-serif;
+
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-xl: 1.25rem;
+}
