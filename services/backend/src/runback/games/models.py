@@ -31,6 +31,8 @@ class Game(Base):
     merged_into_id: Mapped[UUID | None] = mapped_column(ForeignKey("game.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+    # Set when the creation of this game was undone. The row stays: corrections may refer to it.
+    removed_at: Mapped[datetime | None]
 
     __table_args__ = (
         one_of("origin", Origin),
@@ -67,6 +69,10 @@ class Playthrough(Base):
     origin: Mapped[Origin] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
+    # The folder it was suggested from. New recordings in that folder are suggested for it.
+    folder_entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
+    # Taken apart by the owner. The row stays, so the folder does not suggest it again.
+    removed_at: Mapped[datetime | None]
 
     __table_args__ = (one_of("origin", Origin),)
 
@@ -79,6 +85,8 @@ class Recording(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     game_id: Mapped[UUID | None] = mapped_column(ForeignKey("game.id"), index=True)
     game_origin: Mapped[Origin | None] = mapped_column(Text)
+    # Why it has this game, or none: `RecordingEvidence` in games/refresh.py.
+    game_evidence: Mapped[Json | None]
     playthrough_id: Mapped[UUID | None] = mapped_column(ForeignKey("playthrough.id"), index=True)
     # "owner" also with a NULL playthrough_id: taken out of one, so grouping must not put it back.
     playthrough_origin: Mapped[Origin | None] = mapped_column(Text)
@@ -91,6 +99,8 @@ class Recording(Base):
     date_evidence: Mapped[Json | None]
     origin: Mapped[Origin] = mapped_column(Text)
     merged_into_id: Mapped[UUID | None] = mapped_column(ForeignKey("recording.id"), index=True)
+    # When the owner confirmed or dismissed it in the list of new recordings.
+    reviewed_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)
 
@@ -117,6 +127,8 @@ class GameRule(Base):
     pattern: Mapped[str | None] = mapped_column(Text)
     recording_id: Mapped[UUID | None] = mapped_column(ForeignKey("recording.id"), index=True)
     entry_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
+    # For the `entry` scope: the bytes the owner judged. Other bytes at this path are another video.
+    content_id: Mapped[UUID | None] = mapped_column(ForeignKey("content.id"), index=True)
     game_id: Mapped[UUID | None] = mapped_column(ForeignKey("game.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     revoked_at: Mapped[datetime | None]
@@ -142,13 +154,20 @@ class GameAssignment(Base):
 
 
 class Rendition(Base):
-    """A file content that shows (part of) a recording."""
+    """A file content that shows (part of) a recording.
+
+    A position in this content plus `offset_ms` is the position in the recording. The timeline of the
+    recording is that of its original, whose own offset is 0. Until `alignment` is `verified`, the
+    offset is unknown and no position may be shared with the other renditions.
+    """
 
     __tablename__ = "rendition"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     recording_id: Mapped[UUID] = mapped_column(ForeignKey("recording.id"), index=True)
     content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), unique=True)
+    # The recording made for this content, while an accepted copy shows it under another one.
+    home_recording_id: Mapped[UUID | None] = mapped_column(ForeignKey("recording.id"), index=True)
     role: Mapped[RenditionRole] = mapped_column(Text, default="unknown")
     part_index: Mapped[int] = mapped_column(default=0)
     offset_ms: Mapped[int | None] = mapped_column(BigInteger)
@@ -205,3 +224,15 @@ class CompanionLink(Base):
     evidence: Mapped[Json | None]
 
     __table_args__ = (one_of("origin", Origin), one_of("state", ReviewState))
+
+
+class DismissedSuggestion(Base):
+    """A question the owner does not want to see again: "not now", or "not this game".
+
+    The key names the kind of question and its subject; see games/checkup.py and games/refresh.py.
+    """
+
+    __tablename__ = "dismissed_suggestion"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    dismissed_at: Mapped[datetime] = mapped_column(default=clock.now)

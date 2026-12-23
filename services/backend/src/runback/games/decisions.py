@@ -1,0 +1,693 @@
+"""What the owner decides about games: corrections, titles, aliases, and reviewing new recordings."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from runback.activity.service import Actor
+from runback.core import clock
+from runback.core.errors import Conflict, InvalidRequest, NotFound
+from runback.core.names import name_key
+from runback.games.changes import ChangeSet, Part, save_event
+from runback.games.models import (
+    CompanionLink,
+    DismissedSuggestion,
+    Game,
+    GameAlias,
+    GameAssignment,
+    GameRule,
+    Playthrough,
+    Recording,
+    Rendition,
+    RuleScope,
+)
+from runback.games.refresh import (
+    RefreshResult,
+    lock_library,
+    matches_pattern,
+    refresh_library,
+    refused_game_key,
+)
+from runback.games.titlebook import TitleBook
+from runback.sources.models import Entry, EntryContent, Source
+
+MAX_BULK_ITEMS = 500
+MIN_PATTERN_LETTERS = 2
+SAMPLE_SIZE = 20
+
+
+@dataclass(frozen=True)
+class GameChoice:
+    """Exactly one: a game, the title of a new one, or neither for "not a game, or unknown"."""
+
+    game_id: UUID | None = None
+    new_title: str | None = None
+
+
+@dataclass(frozen=True)
+class CorrectionTarget:
+    """What a correction covers. `ids` are entries for `entry` and `folder`, recordings for `recording`."""
+
+    scope: RuleScope
+    ids: tuple[UUID, ...] = ()
+    pattern: str | None = None
+    source_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Saved:
+    event_id: UUID
+    game_id: UUID | None = None
+    rule_ids: list[UUID] = field(default_factory=list)
+    # Files that now have another game.
+    changed_files: int = 0
+    # Recordings whose files now fall under different games, so they have none until the owner decides.
+    conflicting_recordings: list[UUID] = field(default_factory=list)
+    # Recordings taken out of a playthrough of the game they had before.
+    left_playthroughs: list[UUID] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CorrectionPreview:
+    covered_files: int
+    changed_files: int
+    # Covered files that keep their game because a closer correction wins.
+    kept_files: int
+    # The games that covered files have now, with their number.
+    current_games: dict[UUID | None, int]
+    conflicting_recordings: int
+    left_playthroughs: int
+    sample: list[UUID]
+
+
+# ---------------------------------------------------------------- corrections
+
+
+def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, actor: Actor) -> Saved:
+    lock_library(db)
+    shared = ChangeSet(db)
+    game = _chosen_game(db, choice, shared)
+    title = game.title if game else None
+    parts: list[Part] = []
+
+    for rule, target_type, target_id, label in _new_rules(db, target, game):
+        changes = ChangeSet(db)
+        changes.add(rule)
+
+        if rule.recording_id is not None:
+            changes.set(_get(db, Recording, rule.recording_id), reviewed_at=clock.now())
+
+        summary = f"“{label}” is now {f'“{title}”' if title else 'without a game'}."
+        parts.append(Part(target_type, target_id, label, summary, changes))
+
+    result, left = _refresh_and_regroup(db, shared)
+    rule_ids = [UUID(change.row_id) for part in parts for change in part.changes.fields if _is_rule(change)]
+
+    event = save_event(
+        db,
+        actor=actor,
+        action="game.corrected",
+        target_type="game",
+        target_id=game.id if game else None,
+        target_label=title,
+        summary=f"Game corrected for {len(parts)} items: {title or 'no game'}."
+        if len(parts) > 1
+        else parts[0].summary,
+        changes=shared,
+        parts=parts,
+    )
+
+    return Saved(
+        event.id,
+        game_id=game.id if game else None,
+        rule_ids=rule_ids,
+        changed_files=_count_files(db, result),
+        conflicting_recordings=result.new_conflicts,
+        left_playthroughs=left,
+    )
+
+
+def preview_correction(db: Session, target: CorrectionTarget, choice: GameChoice) -> CorrectionPreview:
+    """What `correct_game` would change. Does it in a savepoint and takes it back."""
+    lock_library(db)
+    refresh_library(db)
+    games_now = dict(db.execute(select(GameAssignment.entry_id, GameAssignment.game_id)).all())
+
+    attempt = db.begin_nested()
+
+    try:
+        shared = ChangeSet(db)
+        game = _chosen_game(db, choice, shared)
+        rules = [rule for rule, *_ in _new_rules(db, target, game)]
+        db.add_all(rules)
+        result, left = _refresh_and_regroup(db, shared)
+        rule_ids = {rule.id for rule in rules}
+        assigned = dict(
+            db.execute(
+                select(GameAssignment.entry_id, GameAssignment.rule_id)
+                .join(Entry, Entry.id == GameAssignment.entry_id)
+                .where(Entry.kind == "file")
+            ).all()
+        )
+        covered = _covered_files(db, target)
+        changed = sorted(covered & {entry_id for entry_id in result.entries if entry_id in assigned})
+        kept = [entry_id for entry_id in covered if assigned.get(entry_id) not in rule_ids]
+        conflicts = len(result.new_conflicts)
+    finally:
+        attempt.rollback()
+        db.expire_all()
+
+    current: dict[UUID | None, int] = {}
+
+    for entry_id in covered:
+        game_id = games_now.get(entry_id)
+        current[game_id] = current.get(game_id, 0) + 1
+
+    return CorrectionPreview(
+        covered_files=len(covered),
+        changed_files=len(changed),
+        kept_files=len(kept),
+        current_games=current,
+        conflicting_recordings=conflicts,
+        left_playthroughs=len(left),
+        sample=changed[:SAMPLE_SIZE],
+    )
+
+
+def remove_correction(db: Session, rule_id: UUID, *, actor: Actor) -> Saved:
+    """The next closest correction applies again, or else the suggestion."""
+    lock_library(db)
+    rule = _get(db, GameRule, rule_id)
+
+    if rule.revoked_at is not None:
+        raise Conflict("This correction was removed already.", code="correction_removed")
+
+    changes = ChangeSet(db)
+    changes.deactivate(rule)
+    result, left = _refresh_and_regroup(db, changes)
+    label = rule_label(db, rule)
+    event = save_event(
+        db,
+        actor=actor,
+        action="game.correction_removed",
+        target_type="game_rule",
+        target_id=rule.id,
+        target_label=label,
+        summary=f"The correction for “{label}” was removed.",
+        changes=changes,
+    )
+
+    return Saved(
+        event.id,
+        changed_files=_count_files(db, result),
+        conflicting_recordings=result.new_conflicts,
+        left_playthroughs=left,
+    )
+
+
+def carry_correction_over(db: Session, rule_id: UUID, entry_id: UUID, *, actor: Actor) -> Saved:
+    """The owner says that a correction on an earlier version of a file also holds for the present one."""
+    rule = _get(db, GameRule, rule_id)
+    entry = _get(db, Entry, entry_id)
+    earlier = set(db.scalars(select(EntryContent.content_id).where(EntryContent.entry_id == entry_id)))
+    judged = {rule.content_id} if rule.scope == "entry" else _contents_of(db, rule.recording_id)
+
+    if rule.revoked_at is not None or not earlier & judged or entry.content_id in judged:
+        raise Conflict("This correction is not about an earlier version of this file.", code="not_earlier")
+
+    choice = GameChoice(game_id=TitleBook(db).final_id(rule.game_id))
+    recording_id = db.scalar(select(Rendition.recording_id).where(Rendition.content_id == entry.content_id))
+
+    if rule.scope == "entry" or recording_id is None:
+        return correct_game(db, CorrectionTarget("entry", (entry.id,)), choice, actor=actor)
+
+    return correct_game(db, CorrectionTarget("recording", (recording_id,)), choice, actor=actor)
+
+
+def refuse_candidate(
+    db: Session, recording_id: UUID, *, game_id: UUID | None, title: str, actor: Actor
+) -> Saved:
+    """ "This is not that game", for a game that was only a possibility. It is not suggested again."""
+    lock_library(db)
+    recording = resolve_recording(db, recording_id)
+    changes = ChangeSet(db)
+    key = refused_game_key(recording.id, game_id, title)
+
+    if db.get(DismissedSuggestion, key) is None:
+        changes.add(DismissedSuggestion(key=key))
+
+    refresh_library(db)
+    label = recording_label(db, recording)
+    event = save_event(
+        db,
+        actor=actor,
+        action="game.suggestion_rejected",
+        target_type="recording",
+        target_id=recording.id,
+        target_label=label,
+        summary=f"“{label}” is not “{title}”.",
+        changes=changes,
+    )
+
+    return Saved(event.id)
+
+
+# ---------------------------------------------------------------- new recordings
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    recording_id: UUID
+    # None confirms what is suggested now, or only takes the recording off the list of new ones.
+    choice: GameChoice | None = None
+
+
+def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor) -> Saved:
+    lock_library(db)
+    _check_bulk(items)
+    shared = ChangeSet(db)
+    made: dict[str, Game] = {}
+    parts: list[Part] = []
+    now = clock.now()
+
+    for item in items:
+        recording = resolve_recording(db, item.recording_id)
+        changes = ChangeSet(db)
+        label = recording_label(db, recording)
+        summary = f"“{label}” was reviewed."
+        confirms = item.choice is None and recording.game_origin == "suggested"
+
+        if item.choice is not None or confirms:
+            if item.choice is None:
+                game = _get(db, Game, recording.game_id) if recording.game_id else None
+            elif item.choice.new_title in made:
+                game = made[item.choice.new_title]
+            else:
+                game = _chosen_game(db, item.choice, shared)
+
+                if item.choice.new_title is not None and game is not None:
+                    made[item.choice.new_title] = game
+
+            changes.add(
+                GameRule(scope="recording", recording_id=recording.id, game_id=game.id if game else None)
+            )
+            title = f"“{game.title}”" if game else "without a game"
+            summary = f"“{label}” is {title}, {'confirmed' if confirms else 'corrected'}."
+
+        changes.set(recording, reviewed_at=now)
+        parts.append(Part("recording", recording.id, label, summary, changes))
+
+    result, left = _refresh_and_regroup(db, shared)
+    event = save_event(
+        db,
+        actor=actor,
+        action="recordings.reviewed",
+        target_type="library",
+        target_id=None,
+        target_label=None,
+        summary=f"{len(parts)} new recordings reviewed.",
+        changes=shared,
+        parts=parts,
+    )
+
+    return Saved(
+        event.id,
+        changed_files=_count_files(db, result),
+        conflicting_recordings=result.new_conflicts,
+        left_playthroughs=left,
+    )
+
+
+# ---------------------------------------------------------------- titles and aliases
+
+
+def rename_game(db: Session, game_id: UUID, title: str, *, actor: Actor) -> Saved:
+    lock_library(db)
+    game = live_game(db, game_id)
+    title = _clean_title(title)
+    old_title = game.title
+    _refuse_title_in_use(TitleBook(db), title, except_for=game)
+
+    changes = ChangeSet(db)
+
+    if changes.set(game, title=title):
+        changes.set(game, origin="owner")
+        # Folders keep their names, so the old title must still lead here.
+        _accept_alias(db, game, old_title, changes)
+
+    refresh_library(db)
+    event = save_event(
+        db,
+        actor=actor,
+        action="game.renamed",
+        target_type="game",
+        target_id=game.id,
+        target_label=title,
+        summary=f"“{old_title}” is now called “{title}”.",
+        changes=changes,
+    )
+
+    return Saved(event.id, game_id=game.id)
+
+
+def merge_games(db: Session, game_id: UUID, into_id: UUID, *, actor: Actor) -> Saved:
+    lock_library(db)
+    game = live_game(db, game_id)
+    target = live_game(db, into_id)
+
+    if game is target:
+        raise InvalidRequest("Choose two different games.", code="same_game")
+
+    changes = ChangeSet(db)
+    _merge(db, game, target, changes)
+    result = refresh_library(db)
+    event = save_event(
+        db,
+        actor=actor,
+        action="game.merged",
+        target_type="game",
+        target_id=game.id,
+        target_label=game.title,
+        summary=f"“{game.title}” is now part of “{target.title}”.",
+        changes=changes,
+    )
+
+    return Saved(event.id, game_id=target.id, changed_files=_count_files(db, result))
+
+
+def add_alias(db: Session, game_id: UUID, alias: str, *, actor: Actor) -> Saved:
+    lock_library(db)
+    game = live_game(db, game_id)
+    alias = _clean_title(alias)
+    found = TitleBook(db).find(alias)
+
+    if found is not None and found is not game:
+        raise Conflict(f"This name already leads to “{found.title}”.", code="alias_in_use")
+
+    changes = ChangeSet(db)
+    _accept_alias(db, game, alias, changes)
+
+    return _save_alias_change(
+        db, game, changes, "game.alias_added", f"“{alias}” now also means “{game.title}”.", actor
+    )
+
+
+def decide_alias(db: Session, alias_id: UUID, *, accept: bool, actor: Actor) -> Saved:
+    """Accepting brings both names together. Rejecting keeps them two games, and is remembered."""
+    lock_library(db)
+    alias = _get(db, GameAlias, alias_id)
+    game = TitleBook(db).final(alias.game_id)
+
+    if game is None:
+        raise NotFound("This game does not exist any more.", code="game_not_found")
+
+    changes = ChangeSet(db)
+    changes.set(alias, state="accepted" if accept else "rejected", origin="owner")
+
+    if accept:
+        other = next((item for item in TitleBook(db).live_games() if item.title == alias.alias), None)
+
+        if other is not None and other is not game:
+            _merge(db, other, game, changes)
+
+        summary = f"“{alias.alias}” is the same game as “{game.title}”."
+        return _save_alias_change(db, game, changes, "game.alias_accepted", summary, actor)
+
+    summary = f"“{alias.alias}” is another game than “{game.title}”."
+
+    return _save_alias_change(db, game, changes, "game.alias_rejected", summary, actor)
+
+
+def _save_alias_change(
+    db: Session, game: Game, changes: ChangeSet, action: str, summary: str, actor: Actor
+) -> Saved:
+    result, left = _refresh_and_regroup(db, changes)
+
+    # A refused spelling gets a game of its own. Undo has to take that one away again.
+    for new_game in result.new_games:
+        changes.note_added(new_game)
+
+    event = save_event(
+        db,
+        actor=actor,
+        action=action,
+        target_type="game",
+        target_id=game.id,
+        target_label=game.title,
+        summary=summary,
+        changes=changes,
+    )
+
+    return Saved(event.id, game_id=game.id, changed_files=_count_files(db, result), left_playthroughs=left)
+
+
+# ---------------------------------------------------------------- shared with the other owner actions
+
+
+def live_game(db: Session, game_id: UUID) -> Game:
+    """The game, or the one it was merged into."""
+    game = TitleBook(db).final(game_id)
+
+    if game is None:
+        raise NotFound("This game does not exist.", code="game_not_found")
+
+    return game
+
+
+def resolve_recording(db: Session, recording_id: UUID) -> Recording:
+    """The recording, or the one it became a copy of. Old links keep working."""
+    recording = db.get(Recording, recording_id)
+
+    while recording is not None and recording.merged_into_id is not None:
+        recording = db.get(Recording, recording.merged_into_id)
+
+    if recording is None:
+        raise NotFound("This recording does not exist.", code="recording_not_found")
+
+    return recording
+
+
+def recording_label(db: Session, recording: Recording) -> str:
+    """Its title, or the name of its original file."""
+    if recording.title:
+        return recording.title
+
+    name = db.scalar(
+        select(Entry.name)
+        .join(Rendition, Rendition.content_id == Entry.content_id)
+        .where(Rendition.recording_id == recording.id)
+        .order_by(Rendition.role != "original", Entry.presence != "present", Entry.id)
+        .limit(1)
+    )
+
+    return name or "Recording"
+
+
+def rule_label(db: Session, rule: GameRule) -> str:
+    if rule.pattern is not None:
+        return rule.pattern
+
+    if rule.recording_id is not None:
+        return recording_label(db, _get(db, Recording, rule.recording_id))
+
+    entry = db.get(Entry, rule.entry_id) if rule.entry_id else None
+
+    return entry.name if entry else "File"
+
+
+def _new_rules(
+    db: Session, target: CorrectionTarget, game: Game | None
+) -> list[tuple[GameRule, str, UUID | str, str]]:
+    """The rules with the type, id and name of what each is about."""
+    game_id = game.id if game else None
+
+    if target.scope == "pattern":
+        pattern = (target.pattern or "").strip()
+
+        if len([character for character in pattern if character.isalnum()]) < MIN_PATTERN_LETTERS:
+            raise InvalidRequest(
+                "Use at least two letters or digits in the pattern.", code="pattern_too_short"
+            )
+
+        if target.source_id is not None:
+            _get(db, Source, target.source_id)
+
+        rule = GameRule(scope="pattern", pattern=pattern, source_id=target.source_id, game_id=game_id)
+        return [(rule, "name_pattern", pattern, pattern)]
+
+    _check_bulk(target.ids)
+    rules: list[tuple[GameRule, str, UUID | str, str]] = []
+
+    for item_id in dict.fromkeys(target.ids):
+        if target.scope == "recording":
+            recording = resolve_recording(db, item_id)
+            rule = GameRule(scope="recording", recording_id=recording.id, game_id=game_id)
+            rules.append((rule, "recording", recording.id, recording_label(db, recording)))
+            continue
+
+        entry = _get(db, Entry, item_id)
+        wanted_kind = "directory" if target.scope == "folder" else "file"
+
+        if entry.kind != wanted_kind:
+            raise InvalidRequest(f"“{entry.name}” is not a {target.scope}.", code="wrong_scope")
+
+        rule = GameRule(
+            scope=target.scope,
+            source_id=entry.source_id,
+            entry_id=entry.id,
+            content_id=entry.content_id,
+            game_id=game_id,
+        )
+        rules.append((rule, "entry", entry.id, entry.name))
+
+    return rules
+
+
+def _covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
+    """The present files a correction is about, whether or not a closer one wins."""
+    present = select(Entry.id).where(Entry.kind == "file", Entry.presence == "present")
+
+    if target.scope == "entry":
+        return set(db.scalars(present.where(Entry.id.in_(target.ids))))
+
+    if target.scope == "recording":
+        recording_ids = [resolve_recording(db, item_id).id for item_id in target.ids]
+        contents = select(Rendition.content_id).where(Rendition.recording_id.in_(recording_ids))
+        return set(db.scalars(present.where(Entry.content_id.in_(contents))))
+
+    if target.scope == "folder":
+        covered: set[UUID] = set()
+
+        for folder in db.scalars(select(Entry).where(Entry.id.in_(target.ids))):
+            below = Entry.relative_path.startswith(f"{folder.relative_path}/", autoescape=True)
+            covered |= set(db.scalars(present.where(Entry.source_id == folder.source_id, below)))
+
+        return covered
+
+    names = db.execute(select(Entry.id, Entry.name, Entry.source_id).where(Entry.id.in_(present)))
+
+    return {
+        entry_id
+        for entry_id, name, source_id in names
+        if target.source_id in (None, source_id) and matches_pattern(name, target.pattern or "")
+    }
+
+
+def _chosen_game(db: Session, choice: GameChoice, changes: ChangeSet) -> Game | None:
+    if choice.game_id is not None:
+        return live_game(db, choice.game_id)
+
+    if choice.new_title is None:
+        return None
+
+    title = _clean_title(choice.new_title)
+    _refuse_title_in_use(TitleBook(db), title)
+    game = Game(title=title, title_key=name_key(title), origin="owner")
+    changes.add(game)
+
+    return game
+
+
+def _refuse_title_in_use(titles: TitleBook, title: str, except_for: Game | None = None) -> None:
+    found = titles.find(title)
+
+    if found is not None and found is not except_for:
+        raise Conflict(
+            f"There is already a game called “{found.title}”. Choose that one, or use another name.",
+            code="game_title_in_use",
+        )
+
+
+def _clean_title(title: str) -> str:
+    cleaned = " ".join(title.split())
+
+    if not cleaned:
+        raise InvalidRequest("Enter a name.", code="empty_title")
+
+    return cleaned
+
+
+def _accept_alias(db: Session, game: Game, text: str, changes: ChangeSet) -> None:
+    alias = db.scalars(
+        select(GameAlias).where(GameAlias.game_id == game.id, GameAlias.alias == text).limit(1)
+    ).one_or_none()
+
+    if alias is not None:
+        changes.set(alias, state="accepted", origin="owner")
+    elif text != game.title:
+        changes.add(
+            GameAlias(game_id=game.id, alias=text, alias_key=name_key(text), origin="owner", state="accepted")
+        )
+
+
+def _merge(db: Session, game: Game, target: Game, changes: ChangeSet) -> None:
+    """Titles, aliases and corrections of `game` lead to `target` from now on; its rows stay for undo."""
+    changes.set(game, merged_into_id=target.id)
+
+    for playthrough in db.scalars(select(Playthrough).where(Playthrough.game_id == game.id)):
+        changes.set(playthrough, game_id=target.id)
+
+    for link in db.scalars(select(CompanionLink).where(CompanionLink.game_id == game.id)):
+        changes.set(link, game_id=target.id)
+
+
+def _refresh_and_regroup(db: Session, changes: ChangeSet) -> tuple[RefreshResult, list[UUID]]:
+    """A recording that got another game leaves the playthrough the owner had put it in."""
+    result = refresh_library(db)
+    left: list[UUID] = []
+
+    for recording_id, (_, game_id) in result.recordings.items():
+        recording = _get(db, Recording, recording_id)
+
+        if game_id is None or recording.playthrough_id is None:
+            continue
+
+        playthrough = _get(db, Playthrough, recording.playthrough_id)
+
+        if playthrough.game_id != game_id:
+            changes.set(recording, playthrough_id=None, playthrough_origin=None)
+            left.append(recording_id)
+
+    if left:
+        # They may belong to a run folder of their new game.
+        refresh_library(db)
+
+    return result, left
+
+
+def _count_files(db: Session, result: RefreshResult) -> int:
+    if not result.entries:
+        return 0
+
+    files = set(db.scalars(select(Entry.id).where(Entry.kind == "file")))
+
+    return len(files & result.entries.keys())
+
+
+def _contents_of(db: Session, recording_id: UUID | None) -> set[UUID | None]:
+    return set(db.scalars(select(Rendition.content_id).where(Rendition.recording_id == recording_id)))
+
+
+def _check_bulk(items: Sequence[Any]) -> None:
+    if not items:
+        raise InvalidRequest("Choose at least one item.", code="nothing_chosen")
+
+    if len(items) > MAX_BULK_ITEMS:
+        raise InvalidRequest(f"Choose at most {MAX_BULK_ITEMS} items at a time.", code="too_many_items")
+
+
+def _is_rule(change: Any) -> bool:
+    return bool(change.row_type == "game_rule")
+
+
+def _get[Row](db: Session, model: type[Row], row_id: UUID | None) -> Row:
+    row = db.get(model, row_id) if row_id is not None else None
+
+    if row is None:
+        raise NotFound("This item does not exist.", code="not_found")
+
+    return row
