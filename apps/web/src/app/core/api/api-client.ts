@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
@@ -18,20 +18,21 @@ export class ApiClient {
     return this.http.get<Response>(this.url(path), { params: toHttpParams(query) });
   }
 
-  post<Response>(path: string, body: unknown = null): Observable<Response> {
-    return this.http.post<Response>(this.url(path), body);
+  /** `context` carries the request number of a change (see `createChange`). */
+  post<Response>(path: string, body: unknown = null, context?: HttpContext): Observable<Response> {
+    return this.http.post<Response>(this.url(path), body, { context });
   }
 
-  put<Response>(path: string, body: unknown): Observable<Response> {
-    return this.http.put<Response>(this.url(path), body);
+  put<Response>(path: string, body: unknown, context?: HttpContext): Observable<Response> {
+    return this.http.put<Response>(this.url(path), body, { context });
   }
 
-  patch<Response>(path: string, body: unknown): Observable<Response> {
-    return this.http.patch<Response>(this.url(path), body);
+  patch<Response>(path: string, body: unknown, context?: HttpContext): Observable<Response> {
+    return this.http.patch<Response>(this.url(path), body, { context });
   }
 
-  delete<Response>(path: string): Observable<Response> {
-    return this.http.delete<Response>(this.url(path));
+  delete<Response>(path: string, context?: HttpContext): Observable<Response> {
+    return this.http.delete<Response>(this.url(path), { context });
   }
 
   private url(path: string): string {

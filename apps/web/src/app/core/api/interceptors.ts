@@ -6,6 +6,7 @@ import { catchError, throwError } from 'rxjs';
 import { SessionState } from '../session/session-state';
 import { CSRF, isApiRequest } from './api-config';
 import { toApiError } from './api-error';
+import { changeInterceptor } from './change-interceptor';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -46,7 +47,7 @@ export const apiErrorInterceptor: HttpInterceptorFn = (request, next) => {
   );
 };
 
-export const apiInterceptors = [csrfInterceptor, apiErrorInterceptor];
+export const apiInterceptors = [changeInterceptor, csrfInterceptor, apiErrorInterceptor];
 
 function readCookie(cookies: string, name: string): string | null {
   const prefix = `${name}=`;

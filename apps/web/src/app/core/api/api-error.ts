@@ -9,6 +9,16 @@ interface ProblemDetails {
   correlation_id?: string;
 }
 
+/** The code of a change that got no answer: it may or may not be saved (S-19). */
+export const NO_ANSWER = 'no_answer';
+
+// No answer at all, or a proxy that says the server behind it did not answer.
+const NO_ANSWER_STATUSES = new Set([0, 502, 504]);
+
+export function isNoAnswerStatus(status: number): boolean {
+  return NO_ANSWER_STATUSES.has(status);
+}
+
 /** The only error type API callers see. */
 export class ApiError extends Error {
   constructor(
