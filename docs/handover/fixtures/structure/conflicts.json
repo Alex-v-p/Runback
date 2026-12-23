@@ -1,0 +1,63 @@
+[
+  {
+    "case": "Subseries share an episode number",
+    "observations": [
+      {"path": "GTA6/Run A/Session_7.mp4", "probe_duration_s": 1900},
+      {"path": "GTA6/Run B/Session_7.mp4", "probe_duration_s": 1900}
+    ],
+    "expected": "Treat GTA6 as a candidate title alias. Keep both runs and assets separate. Neither an equal duration nor a shared title and number establishes a copy."
+  },
+  {
+    "case": "A similarly named export is an edit",
+    "observations": [
+      {"path": "Vice/Vice_Session_48.mp4", "probe_duration_s": 3940},
+      {"path": "HandBrake/Example Valley/Vice - Session 48.mp4", "probe_duration_s": 75}
+    ],
+    "expected": "Do not attach as interchangeable renditions. Offer a possible excerpt link for review and leave the source game unresolved."
+  },
+  {
+    "case": "A title in a background video",
+    "observations": [
+      {"path": "Orchid Circuit/Capture 2.mp4", "probe_duration_s": 790, "primary_frames": "Repeated full-screen Orchid Circuit HUD", "secondary_window_and_audio": "A background video mentions a different game"}
+    ],
+    "expected": "Prefer agreement between the folder and persistent main visual evidence. Exclude unrelated audio from action tags and searchable playthrough claims."
+  },
+  {
+    "case": "Mixed folder with no reliable title",
+    "observations": [
+      {"path": "Vice/Vice_Session_49.mp4", "probe_duration_s": 9, "primary_frames": "Blank screen"}
+    ],
+    "expected": "Keep it visible as an unclassified short recording. Do not extrapolate a title from the previous numbered file or drop it."
+  },
+  {
+    "case": "An owner correction overrides a folder",
+    "observations": [
+      {"path": "GTA6/Session_2.mp4", "probe_duration_s": 80, "confirmed_game": "Paper Summit", "confirmed_run": "Second attempt"}
+    ],
+    "expected": "Preserve the correction and original physical path on every rescan. Do not apply a correction to every sibling."
+  },
+  {
+    "case": "Two plausible originals for one derivative",
+    "observations": [
+      {"path": "A/Session_12.mp4", "probe_duration_s": 140},
+      {"path": "B/Session_12.mp4", "probe_duration_s": 140},
+      {"path": "HandBrake/Example Valley/Session 12.mp4", "probe_duration_s": 140}
+    ],
+    "expected": "Leave both candidates separate until multi-point content alignment or owner confirmation identifies the source. Never silently choose the first match."
+  },
+  {
+    "case": "A changed camera clock or missing folder",
+    "observations": [
+      {"path": "HandBrake/GTA6/2001-06-08 09-30-10.mp4", "probe_duration_s": 410, "original_root_status": "offline"}
+    ],
+    "expected": "Expose the available copy as playable if its bytes can be read. An offline source does not prove deletion. Retain prior mapping if known, otherwise mark source link unresolved."
+  },
+  {
+    "case": "Promising rename despite a small duration drift",
+    "observations": [
+      {"path": "Moon Ink/take_009.mp4", "probe_duration_s": 3120.1},
+      {"path": "HandBrake/Moon Ink/Take 9.mp4", "probe_duration_s": 3120.2, "aligned_samples": "match at three separated positions with a consistent 0.1 s offset"}
+    ],
+    "expected": "Propose one session with aligned variants, preserve both paths and verify seek offsets. A small transcode difference is acceptable if independently substantiated."
+  }
+]

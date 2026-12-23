@@ -1,0 +1,2 @@
+# Checksums in the fixture manifests need these bytes untouched.
+docs/handover/fixtures/** -text
