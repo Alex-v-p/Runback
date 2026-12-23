@@ -35,7 +35,7 @@ export function formHeading({ target, positionMs, page, kind }: BookmarkSubject)
   }
 
   if (kind === 'video') {
-    return 'Bookmark on this recording';
+    return 'Bookmark on the whole recording';
   }
 
   return kind === 'image' ? 'Bookmark on this picture' : 'Bookmark on the whole file';
