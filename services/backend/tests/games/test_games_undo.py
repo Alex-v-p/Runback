@@ -244,6 +244,116 @@ def test_a_renamed_folder_keeps_its_playthrough_through_other_decisions(library:
     assert db.scalars(left).all() == []
 
 
+@pytest.mark.parametrize("later", ["new order", "new order undone", "removal undone"])
+def test_what_the_owner_did_with_a_playthrough_since_a_merge_does_not_empty_it(library: Library, later: str):
+    """The recordings were in it before the merge, so taking the merge back leaves them there."""
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60 * number) for number in (1, 2, 3)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = [library.recording(entry).id for entry in takes]
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+    library.refresh()
+    renamed, original = library.game("Moon Ink Remastered"), library.game("Moon Ink")
+    merged = merge_games(db, renamed.id, original.id, actor=OWNER)
+
+    if later == "new order":
+        order = [order[1], order[0], order[2]]
+        organise(library, mine, tuple(order))
+    elif later == "new order undone":
+        undo(db, organise(library, mine, tuple(reversed(order))))
+    else:
+        undo(db, organise(library, mine, tuple(order[:2]), ungrouped=(order[2],)))
+
+    undo(db, merged.event_id)
+
+    assert library.recording_title(takes[0]) == "Moon Ink Remastered"
+    assert playthrough_order(db, mine.id) == order
+
+
+def test_a_correction_undone_after_a_rename_brings_the_playthrough_back(library: Library):
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = playthrough_order(db, mine.id)
+    target = CorrectionTarget("folder", (library.folder("2024/Moon Ink").id,))
+    saved = correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+    assert len(saved.left_playthroughs) == 2
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+
+    undo(db, saved.event_id)
+
+    assert library.recording_title(takes[0]) == "Moon Ink Remastered"
+    assert playthrough_order(db, mine.id) == order
+
+
+def test_a_playthrough_taken_apart_before_a_rename_comes_back_whole(library: Library):
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = playthrough_order(db, mine.id)
+    removed = save_organisation(
+        db,
+        mine.game_id,
+        revision=organisation_revision(db, mine.game_id),
+        playthroughs=(),
+        removed_ids=(mine.id,),
+        ungrouped_ids=(),
+        actor=OWNER,
+    )
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *takes)
+
+    undo(db, removed.event_id)
+
+    assert playthrough_order(db, mine.id) == order
+
+
+def test_a_place_that_undo_brings_back_is_left_when_the_games_were_split_since(library: Library):
+    """The game is only suggested by the folder, but it differs because of what the owner decided."""
+    db = library.db
+    first = library.file("2024/Moon Ink/take 1.mp4", seconds=60)
+    second = library.file("2024/Paper Summit/take 2.mp4", seconds=60)
+    library.refresh()
+    merged = merge_games(db, library.game("Paper Summit").id, library.game("Moon Ink").id, actor=OWNER)
+    both, _ = group(library, "Both", "Moon Ink", first, second)
+    kept, other = library.recording(first), library.recording(second)
+    taken_out = organise(library, both, (kept.id,), ungrouped=(other.id,))
+    undo(db, merged.event_id)
+
+    undo(db, taken_out)
+
+    assert other.game_origin == "suggested"
+    assert playthrough_order(db, both.id) == [kept.id]
+
+
+def test_one_recording_cannot_go_back_while_its_correction_stands(library: Library):
+    db = library.db
+    takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2, 3)]
+    library.refresh()
+    mine, _ = group(library, "Mine", "Moon Ink", *takes)
+    order = playthrough_order(db, mine.id)
+    target = CorrectionTarget("folder", (library.folder("2024/Moon Ink").id,))
+    saved = correct_game(db, target, GameChoice(new_title="Orchid Circuit"), actor=OWNER)
+    part = db.scalars(
+        select(ActivityEvent).where(
+            ActivityEvent.parent_event_id == saved.event_id, ActivityEvent.target_id == str(order[0])
+        )
+    ).one()
+    # The refused undo is rolled back, and nothing before it.
+    db.commit()
+
+    with pytest.raises(CannotUndo):
+        undo(db, part.id)
+
+    db.rollback()
+    assert playthrough_order(db, mine.id) == []
+
+    undo(db, saved.event_id)
+    assert playthrough_order(db, mine.id) == order
+
+
 def test_undoing_a_new_order_after_a_rename_keeps_the_playthrough(library: Library):
     db = library.db
     takes = [library.file(f"2024/Moon Ink/take {number}.mp4", seconds=60) for number in (1, 2)]
@@ -376,6 +486,26 @@ def test_copies_in_a_renamed_folder_keep_their_playthrough(library: Library, cha
     accept(library, far, middle)
     separate(db, middle.content_id)
     assert playthrough_order(db, mine.id) == [copy_id]
+
+
+def test_the_place_an_original_got_from_its_copy_is_as_old_as_that_of_the_copy(
+    library: Library, chain: dict[str, Entry]
+):
+    db = library.db
+    far, middle = chain["far"], chain["middle"]
+    mine, _ = group(library, "Mine", "Moon Ink", middle)
+    inside = [library.folder("2024/Moon Ink/Small"), library.folder("2024/Moon Ink/Small/Tiny")]
+    rename_folder(library, "2024/Moon Ink", "Moon Ink Remastered", *inside, *chain.values())
+    library.refresh()
+    renamed, original = library.game("Moon Ink Remastered"), library.game("Moon Ink")
+    merged = merge_games(db, renamed.id, original.id, actor=OWNER)
+    accept(library, far, middle)
+    assert playthrough_order(db, mine.id) == [library.recording(far).id]
+
+    undo(db, merged.event_id)
+
+    assert library.recording_title(far) == "Moon Ink Remastered"
+    assert playthrough_order(db, mine.id) == [library.recording(far).id]
 
 
 def test_separating_a_copy_after_a_rename_keeps_its_place(library: Library, chain: dict[str, Entry]):

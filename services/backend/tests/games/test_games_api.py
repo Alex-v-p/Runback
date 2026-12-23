@@ -122,6 +122,28 @@ def test_a_correction_is_undone_from_the_history(
     assert library.title(video) == "Moon Ink"
 
 
+def test_undoing_only_the_place_of_a_corrected_recording_is_refused(
+    signed_in_client: TestClient, library: Library, files: dict[str, Entry]
+):
+    recording = library.recording(files["2024/Moon Ink/take 2.mp4"])
+    path = f"/games/{library.game('Moon Ink').id}/organisation"
+    plan = {
+        "revision": get(signed_in_client, path)["revision"],
+        "playthroughs": [{"title": "Mine", "recording_ids": [str(recording.id)]}],
+    }
+    send(signed_in_client, "PUT", path, plan)
+    folder = library.folder("2024/Moon Ink")
+    request = {"scope": "folder", "ids": [str(folder.id)], "game": {"new_title": "Paper Summit"}}
+    saved = send(signed_in_client, "POST", "/game-corrections", request)
+    parts = get(signed_in_client, f"/activity/{saved['event_id']}")["parts"]
+    place = next(part for part in parts if part["target_id"] == str(recording.id))
+
+    refused = signed_in_client.post(f"/api/activity/{place['id']}/undo")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, "undo_place_does_not_fit")
+    assert get(signed_in_client, f"/activity/{place['id']}")["corrections"] == []
+
+
 def test_a_preview_counts_and_changes_nothing(
     signed_in_client: TestClient, library: Library, files: dict[str, Entry]
 ):

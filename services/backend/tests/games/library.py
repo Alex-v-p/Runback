@@ -7,11 +7,13 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from runback.activity.models import ActivityEvent
+from runback.activity import undo as activity_undo
+from runback.activity.service import OWNER
 from runback.core import clock
 from runback.core.enums import MediaKind
+from runback.core.errors import Conflict
 from runback.core.names import name_key, natural_sort_key
-from runback.games import undo as games_undo
+from runback.games import service as _service  # noqa: F401  registers the undo handlers
 from runback.games.models import CopyCandidate, Game, GameAssignment, Recording, Rendition
 from runback.games.refresh import RefreshResult, refresh_library
 from runback.media.models import MediaProbe
@@ -211,33 +213,10 @@ class CannotUndo(Exception):
 
 
 def undo(db: Session, event_id: UUID) -> None:
-    """Reverses a decision the way the history does: its parts newest first, only if nothing changed."""
-    event = db.get_one(ActivityEvent, event_id)
-    parts = db.scalars(
-        select(ActivityEvent)
-        .where(ActivityEvent.parent_event_id == event_id)
-        .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
-    ).all()
-    items = [item for item in reversed([event, *parts]) if item.changes]
-    assert items, "nothing was recorded to undo"
-
-    for item in items:
-        present = games_undo.current_values(db, item)
-        assert present is not None
-        expected = {name: change["after"] for name, change in (item.changes or {}).items()}
-
-        if {name: _json(value) for name, value in present.items()} != expected:
-            raise CannotUndo
-
-    for item in items:
-        before = {name: change["before"] for name, change in (item.changes or {}).items()}
-        games_undo.restore_values(db, item, before)
-
-    # Works out what follows, as the commit of a request does.
-    db.commit()
-
-
-def _json(value: object) -> object:
-    from pydantic_core import to_jsonable_python
-
-    return to_jsonable_python(value)
+    """Reverses a decision through the history, as the owner does."""
+    try:
+        activity_undo.undo(db, event_id, actor=OWNER, source="test")
+        # Works out what follows, as the commit of a request does.
+        db.commit()
+    except Conflict as error:
+        raise CannotUndo(error.code) from error

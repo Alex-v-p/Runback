@@ -16,8 +16,11 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
-from runback.activity.service import APP
+from runback.activity.service import APP, find_by_idempotency_key
+from runback.activity.undo import UNDO_KEY_PREFIX
 from runback.core.db import Base
+from runback.core.errors import Conflict
+from runback.core.names import name_key
 from runback.games.changes import (
     ACTIVE,
     EARLIER_CHECK,
@@ -32,6 +35,7 @@ from runback.games.changes import (
 from runback.games.decisions import (
     Mismatch,
     leave_playthroughs,
+    recording_label,
     refresh_before_decision,
     wrongly_placed,
 )
@@ -47,6 +51,8 @@ from runback.games.models import (
 )
 from runback.games.pairs import check_alignment
 from runback.games.refresh import lock_library, refresh_library
+from runback.games.titlebook import TitleBook
+from runback.sources.models import Entry
 
 # Keys of `Session.info`, for the work that waits for the commit.
 IS_LISTENING = "games_undo_listening"
@@ -57,7 +63,7 @@ RESTORED = "games_undo_restored"
 class Restored:
     """What was undone in this transaction, as far as something else follows from it."""
 
-    # When the oldest undone event happened.
+    # When the oldest undone decision was made: for a part, the time of the whole decision.
     decided_at: datetime
     # Places that did not fit before the undo either, for example after a folder was renamed.
     known: Collection[Mismatch]
@@ -65,6 +71,8 @@ class Restored:
     contents: set[UUID] = field(default_factory=set)
     # Recordings whose place was put back, with the playthrough they were in before the undo.
     placed: dict[UUID, UUID | None] = field(default_factory=dict)
+    # Of those: where the undone event is a part that holds nothing but the place, with its whole decision.
+    place_only: dict[UUID, UUID] = field(default_factory=dict)
     # Playthroughs that got another game, or are in use or out of use again.
     playthroughs: set[UUID] = field(default_factory=set)
 
@@ -108,12 +116,14 @@ def current_values(db: Session, event: ActivityEvent, *, lock: bool = True) -> M
 def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any]) -> None:
     """Puts the values back."""
     restored: Restored | None = db.info.get(RESTORED)
+    whole = db.get_one(ActivityEvent, event.parent_event_id) if event.parent_event_id else event
+    is_place_only = {_parse(event, name)[2] for name in values} == {OWN_PLACE}
 
     if restored is None:
         known = refresh_before_decision(db)
-        restored = db.info[RESTORED] = Restored(event.occurred_at, known)
+        restored = db.info[RESTORED] = Restored(whole.occurred_at, known)
 
-    restored.decided_at = min(restored.decided_at, event.occurred_at)
+    restored.decided_at = min(restored.decided_at, whole.occurred_at)
 
     # The result of a check goes last: moving a copy to another recording clears it.
     for name, value in sorted(values.items(), key=lambda item: item[0].endswith(EARLIER_CHECK)):
@@ -128,6 +138,9 @@ def restore_values(db: Session, event: ActivityEvent, values: Mapping[str, Any])
         elif row is not None:
             if isinstance(row, Recording) and field_name == OWN_PLACE:
                 restored.placed.setdefault(row.id, row.playthrough_id)
+
+                if whole is not event and is_place_only:
+                    restored.place_only[row.id] = whole.id
 
             write_field(row, field_name, _from_json(row, field_name, value))
 
@@ -160,10 +173,15 @@ def _finish_before_commit(db: Session) -> None:
     misplaced = wrongly_placed(
         db, result.recordings.keys() | moved, restored.playthroughs, known=restored.known
     )
-    newer = _placed_since(db, misplaced, restored.decided_at)
     # A place from before the undone decision is one that decision left alone, for example after a folder
-    # was renamed. Taking the decision back is no reason to lose it.
-    left = leave_playthroughs(db, [item for item in misplaced if item.id in moved | newer])
+    # was renamed. Taking the decision back is no reason to lose it. The same goes for a place that was put
+    # back, unless the owner said since that the recording is of another game.
+    leaving = _placed_since(db, misplaced, restored.decided_at) | _given_another_game(
+        db, [item for item in misplaced if item.id in moved], restored.decided_at
+    )
+    left_out = [item for item in misplaced if item.id in leaving]
+    _refuse_place_without_effect(db, left_out, restored.place_only)
+    left = leave_playthroughs(db, left_out)
 
     if left.recording_ids:
         # The undone change is older than their grouping, so the owner has to be able to see this.
@@ -191,36 +209,232 @@ def _finish_before_commit(db: Session) -> None:
         check_alignment(db, content_id, actor=APP)
 
 
+def _refuse_place_without_effect(
+    db: Session, leaving: Sequence[Recording], place_only: Mapping[UUID, UUID]
+) -> None:
+    """A part that only holds a place cannot be undone by itself while the rest of its decision keeps the
+    recording out of that playthrough. History would call it undone, and undoing the whole decision later
+    would skip it.
+    """
+    for recording in leaving:
+        whole_id = place_only.get(recording.id)
+
+        if whole_id is None or find_by_idempotency_key(db, f"{UNDO_KEY_PREFIX}{whole_id}") is not None:
+            continue
+
+        playthrough = db.get_one(Playthrough, recording.playthrough_id)
+        raise Conflict(
+            f"“{recording_label(db, recording)}” cannot go back to “{playthrough.title}”: its game or that"
+            " playthrough changed as well. Undo that change first, or this whole decision.",
+            code="undo_place_does_not_fit",
+        )
+
+
 def _placed_since(db: Session, recordings: Sequence[Recording], moment: datetime) -> set[UUID]:
-    """The recordings that a decision after this moment put in their playthrough."""
+    """The recordings that a decision after this moment put in their playthrough, and that were not in it
+    at that moment. Another order, or a decision that was undone, does not count.
+    """
     if not recordings:
         return set()
 
-    names = {f"recording:{recording.id}.{OWN_PLACE}": recording.id for recording in recordings}
-    own_ids = [str(recording.id) for recording in recordings]
+    versions = {recording.id: [recording, *_joined_recordings(db, recording)] for recording in recordings}
+    rows = {row.id: row for found in versions.values() for row in found}
+    names = [f"recording:{row_id}.{name}" for row_id in rows for name in (OWN_PLACE, "merged_into_id")]
     events = db.scalars(
-        select(ActivityEvent).where(
+        select(ActivityEvent)
+        .where(
             ActivityEvent.occurred_at > moment,
+            ActivityEvent.outcome == "succeeded",
             or_(
-                ActivityEvent.changes.has_any(array(list(names))),
+                ActivityEvent.changes.has_any(array(names)),
                 and_(
                     ActivityEvent.target_type == "recording",
-                    ActivityEvent.target_id.in_(own_ids),
-                    ActivityEvent.changes.has_key(OWN_PLACE),
+                    ActivityEvent.target_id.in_([str(row_id) for row_id in rows]),
+                    ActivityEvent.changes.has_any(array([OWN_PLACE, "merged_into_id"])),
                 ),
             ),
         )
-    )
-    placed: set[UUID] = set()
+        .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
+    ).all()
+    undone = _undone_ids(db, events)
+
+    # Of the first change after the moment: what the field held until then.
+    earlier: dict[tuple[UUID, str], Any] = {}
+    # The playthroughs that decisions which still stand put each recording in.
+    placed: set[tuple[UUID, UUID | None]] = set()
 
     for item in events:
-        for name in item.changes or {}:
+        stands = item.id not in undone and not _undoes_another(item)
+
+        for name, change in (item.changes or {}).items():
             row_type, row_id, field_name = _parse(item, name)
 
-            if row_type == "recording" and field_name == OWN_PLACE:
-                placed.add(UUID(row_id))
+            if row_type != "recording" or UUID(row_id) not in rows:
+                continue
 
-    return placed
+            earlier.setdefault((UUID(row_id), field_name), change["before"])
+
+            if field_name == OWN_PLACE and stands:
+                before_id, after_id = _playthrough_in(change["before"]), _playthrough_in(change["after"])
+
+                if before_id != after_id:
+                    placed.add((UUID(row_id), after_id))
+
+    def was_in(row: Recording, playthrough_id: UUID | None) -> bool:
+        place = earlier.get((row.id, OWN_PLACE), read_field(row, OWN_PLACE))
+        return _playthrough_in(place) == playthrough_id
+
+    def was_joined(row: Recording) -> bool:
+        return earlier.get((row.id, "merged_into_id"), row.merged_into_id) is not None
+
+    return {
+        recording.id
+        for recording in recordings
+        if any((row.id, recording.playthrough_id) in placed for row in versions[recording.id])
+        # The place of a copy goes to its original, so it may be older than the original's own.
+        and not any(
+            was_in(row, recording.playthrough_id)
+            for row in versions[recording.id]
+            if row is recording or not was_joined(row)
+        )
+    }
+
+
+def _joined_recordings(db: Session, recording: Recording) -> list[Recording]:
+    """The recordings that became part of this one, also through each other."""
+    found: list[Recording] = []
+    into = [recording.id]
+
+    while into:
+        joined = db.scalars(select(Recording).where(Recording.merged_into_id.in_(into))).all()
+        found += joined
+        into = [item.id for item in joined]
+
+    return found
+
+
+def _given_another_game(db: Session, recordings: Sequence[Recording], moment: datetime) -> set[UUID]:
+    """Of these recordings, whose game is not that of their playthrough: those for which that follows from
+    what the owner decided, and not only from a folder that was renamed.
+    """
+    if not recordings:
+        return set()
+
+    titles = TitleBook(db)
+    decisions = _game_decisions_since(db, moment)
+    found: set[UUID] = set()
+
+    for recording in recordings:
+        playthrough = db.get_one(Playthrough, recording.playthrough_id)
+
+        if (
+            recording.game_origin == "owner"
+            or playthrough.removed_at is not None
+            or _is_explained(db, recording, playthrough, decisions, titles)
+        ):
+            found.add(recording.id)
+
+    return found
+
+
+def _game_decisions_since(db: Session, moment: datetime) -> list[ActivityEvent]:
+    """Joining and splitting games and names, as far as it changed something since this moment. A decision
+    that was made and undone since changed nothing; undoing an older one did.
+    """
+    events = db.scalars(
+        select(ActivityEvent).where(
+            ActivityEvent.occurred_at >= moment,
+            ActivityEvent.outcome == "succeeded",
+            or_(
+                ActivityEvent.action.startswith("game.merged"),
+                ActivityEvent.action.startswith("game.alias_", autoescape=True),
+            ),
+        )
+    ).all()
+    undone = _undone_ids(db, events)
+
+    return [
+        item
+        for item in events
+        if item.id not in undone
+        and not (
+            _undoes_another(item) and db.get_one(ActivityEvent, item.corrects_event_id).occurred_at >= moment
+        )
+    ]
+
+
+def _is_explained(
+    db: Session,
+    recording: Recording,
+    playthrough: Playthrough,
+    decisions: Sequence[ActivityEvent],
+    titles: TitleBook,
+) -> bool:
+    """Whether one of these decisions made the game of the recording differ from its playthrough's."""
+    both = {recording.game_id, titles.final_id(playthrough.game_id)}
+    folder_keys = _folder_keys(db, recording) if decisions else set()
+
+    for item in decisions:
+        for name, change in (item.changes or {}).items():
+            row_type, row_id, field_name = _parse(item, name)
+
+            if row_type == "game" and field_name == "merged_into_id":
+                game = db.get_one(Game, UUID(row_id))
+                other_ids = [UUID(value) for value in (change["before"], change["after"]) if value]
+
+                if game.merged_into_id is None:
+                    # Taken apart again: one has the recording and the other the playthrough.
+                    explains = both <= {game.id, *(titles.final_id(other_id) for other_id in other_ids)}
+                else:
+                    explains = game.title_key in folder_keys and titles.final_id(game.id) in both
+            elif row_type == "game_alias":
+                # None when undo took the name away.
+                alias = db.get(GameAlias, UUID(row_id))
+                explains = (
+                    alias is not None
+                    and alias.alias_key in folder_keys
+                    and titles.final_id(alias.game_id) in both
+                )
+            else:
+                explains = False
+
+            if explains:
+                return True
+
+    return False
+
+
+def _folder_keys(db: Session, recording: Recording) -> set[str]:
+    """The names of the folders that the files of this recording are in, in a comparable form."""
+    paths = db.scalars(
+        select(Entry.relative_path)
+        .join(Rendition, Rendition.content_id == Entry.content_id)
+        .where(Rendition.recording_id == recording.id, Entry.kind == "file")
+    )
+
+    return {name_key(folder) for path in paths for folder in path.split("/")[:-1]}
+
+
+def _undone_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
+    """Those of these events that were undone."""
+    ids_by_key = {f"{UNDO_KEY_PREFIX}{event.id}": event.id for event in events}
+    keys = db.scalars(
+        select(ActivityEvent.idempotency_key).where(ActivityEvent.idempotency_key.in_(ids_by_key))
+    )
+
+    return {ids_by_key[key] for key in keys if key is not None}
+
+
+def _undoes_another(event: ActivityEvent) -> bool:
+    return (
+        event.corrects_event_id is not None
+        and event.idempotency_key == f"{UNDO_KEY_PREFIX}{event.corrects_event_id}"
+    )
+
+
+def _playthrough_in(place: Any) -> UUID | None:
+    """The playthrough in an `own_place` value."""
+    return UUID(place["playthrough_id"]) if place and place["playthrough_id"] else None
 
 
 def _has_other_placements(db: Session, playthrough: Playthrough, event: ActivityEvent) -> bool:
