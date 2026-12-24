@@ -4,17 +4,22 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 | Package | Tables | Holds |
 | --- | --- | --- |
-| `core` | `app_setting` | Settings and the `library_mode` and `demo_library` stamps |
+| `core` | `app_setting`, `request_result` | Settings and the `library_mode` and `demo_library` stamps; answers to requests, for when one is sent again |
 | `auth` | `owner`, `auth_session`, `known_device`, `login_attempt` | The single account, signed-in browsers and browsers that signed in before (token hashes only), login attempts per purpose |
 | `activity` | `activity_event` | What changed, when and by whom |
 | `jobs` | `job`, `job_attempt`, `job_checkpoint`, `periodic_slot` | Background work, each try, finished parts, and the last time slot in which each periodic job was started |
-| `sources` | `source`, `dataset`, `entry`, `scan_run`, `scan_error` | Physical location: roots, year folders, files and folders, scans |
+| `sources` | `source`, `dataset`, `entry`, `former_path` | Physical location: roots, year folders, files and folders, and where a folder was before |
+| `sources` | `scan_check`, `scan_check_source`, `scan_run`, `scan_folder`, `scan_error` | Checks: the whole one, each source in it, each dataset, the folders that were read, and problems |
 | `sources` | `content`, `content_match`, `entry_content` | Content identity: which bytes, possible matches that wait for a decision, and which entry held them when |
-| `media` | `media_probe`, `readable_range`, `derived_asset`, `saved_frame` | Facts about a video, the files made from it, and single pictures the owner saved |
-| `documents` | `image_info`, `document_info`, `document_page`, `text_recognition`, `document_reading` | Facts about images and PDFs, searchable page text, how far text recognition got per page, and reading that is busy or ended without a result |
-| `games` | `game`, `game_alias`, `game_rule`, `game_assignment`, `playthrough`, `recording`, `rendition`, `copy_candidate`, `companion_link`, `dismissed_suggestion` | Library meaning |
+| `sources` | `new_file`, `version_answer`, `file_off_list`, `waiting_answer` | What the owner still has to answer or has answered about files, and answers that wait for a check |
+| `media` | `media_probe`, `readable_range`, `derived_asset`, `saved_frame`, `moment_picture` | Facts about a video, the files made from it, single pictures the owner saved, and the picture of each bookmark |
+| `documents` | `image_info`, `document_info`, `document_page`, `document_page_info`, `text_recognition`, `document_reading` | Facts about images and PDFs, searchable page text, how far text recognition got per page, and reading that is busy or ended without a result |
+| `games` | `game`, `game_alias`, `games_apart`, `game_rule`, `game_assignment`, `refused_game`, `playthrough`, `playthrough_tie`, `playthrough_list_seen`, `recording`, `rendition`, `copy_candidate`, `companion_link` | Library meaning |
+| `games` | `question`, `question_item`, `dismissed_suggestion` | Questions for the owner with a fixed number, and older dismissals by key |
 | `moments` | `moment` | Positions and intervals in a recording |
 | `library` | `bookmark`, `playback_position`, `opened_item`, `note`, `saved_search`, `browse_state` | What the owner makes while browsing |
+| `library` | `search_text` | What search compares with; recomputable |
+| `backup` | `backup_run` | Each run of the backup command |
 
 ## Conventions
 
@@ -30,6 +35,11 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - Each source has a dataset with path `''` for loose items. Each year folder is its own dataset, so one can be offline alone.
 - "Offline" is never written to an entry. Readers derive availability from the health of the source and dataset plus `entry.presence`.
 - `dataset.identity` holds the file system facts of the last confirmed scan (device, file system type, top-level names). It only hints that another disk is mounted at that path; comparing the known entries decides. Until then the dataset is `unverified`, and a scan that stops for the owner is `needs_confirmation`.
+- `source.key` stands in addresses. It is made once from the first name and never changes. One folder is one source: `source.root_path` is unique.
+- Left out by the owner (`left_out_at` on a folder or year) is not `access` "excluded". An inner mark survives an outer one.
+- `same_as_id` marks a folder or year that is also seen through another source. That other one is read; this one only while it is away.
+- `scan_run.state` "held" is a year of which too much is gone: nothing of it is saved, new files included, until the end of the check or the owner decides.
+- `entry.first_seen_event_id` names the check that found a file. New files get no history entry of their own.
 - A path is unique among `present` entries only: a missing entry keeps its last path as history.
 - Only a complete scan of a verified dataset may set `presence` to `missing`. A scan never deletes an entry.
 - A move is the same content at a new path while the old path goes missing in a complete scan. The entry keeps its id and gets the new path, and the move is recorded in the activity history. When duplicates make it ambiguous, it is not a move.
@@ -40,11 +50,18 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 ## Content and meaning
 
 - `content` is one row per distinct file content. Exact duplicates, proven by a `full` fingerprint, share it and keep their own entries. Files that only share a `sampled` fingerprint get a row each and a `content_match`. For a possible move, `content_match.entry_id` is the file that is gone or out of reach and `other_entry_id` the one that turned up; `evidence` keeps what accepting it changed, so that it can be undone.
+- `content.media_kind` follows the file name, `found_kind` the first bytes.
+- A `new_file` row makes a file new, per entry and content. No row: it was there at the first complete check of its year.
 - Everything the owner makes hangs on `content`, `recording` or `entry`, never on a path.
 - A `recording` is one logical session of play. Every video content gets one with a single `rendition`, until a pair of copies is confirmed. PDFs and images never get one.
 - `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known. `image_info.taken_local` works the same way; `taken_utc_offset_minutes` is only set when the file states it.
 - `recording.game_origin` and `playthrough_origin` say who chose the value. `owner` also counts when the value is NULL: the owner took the recording out, and grouping must not put it back.
 - `recording.game_evidence` says why a recording has its game or none. `recording.reviewed_at` is set once the owner confirmed or dismissed it in the list of new recordings.
+- `game_rule.answer` and `recording.date_answer` say whether the owner accepted what Runback had found ("confirmed") or not ("chosen"). The server compares when the answer is given (`games/answers.py`); later the suggestion may be another one.
+- `recording.ever_started` is set once 10 seconds were really played and is never cleared, also not by finishing, starting again or removing the place. A joined recording was started when one of them was; after taking apart, a doubt counts as started.
+- `recording.suggested_playthrough_id` is a suggestion, apart from the grouping in `playthrough_id`. After a no it stays, with `suggestion_refused_at`.
+- `playthrough.order_mode` says whether `recording.position` counts. `playthrough.version` and `game.playthroughs_version` only go up with a save of the owner, never with new files or suggestions.
+- `playthrough.closed_reason` and `forwards_to_id` tell an old link why it went and where to go.
 - `game.removed_at` and `playthrough.removed_at` mark a game whose creation was undone and a playthrough that was taken apart. The rows stay for history and undo, and no list shows them. `playthrough.folder_entry_id` is the folder it was suggested from.
 - A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason and pair of entries, in either order. A rejected pair therefore stays rejected.
 - `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
@@ -55,14 +72,20 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - `document_reading` says why nothing is known about a file yet, such as an offline source. That is never damage. The row goes away once the file is read.
 - Of a long PDF, text is read up to page 2000, and pictures and text recognition stop at page 500 (`document_info.recognition_read_to`). The API reports the pages that were left out.
 - A `moment` is stored once and reused by bookmarks, search and recaps. Its positions are on the timeline of its `content_id`.
-- A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes. Carrying the owner's work over to the new version (`runback.sources.versions`) moves it, unless the owner marked that page there as well: then both bookmarks stay as they are, each with its own version.
+- A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark, for a whole file one per version of it. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes. Carrying the owner's work over to the new version (`runback.sources.versions`) moves it, unless the owner marked that page there as well: then both bookmarks stay as they are, each with its own version.
+- `copied_from_id` and `left_behind_at` are for carrying work over by copying it: the copy keeps the first `created_at` and names the earlier one, which is then in no list and no count. A row with `left_behind_at` was not removed.
+- While the owner types a note, `note.body_before` and `edit_started_at` keep what one history entry for the whole edit needs, with the browser it was done in.
 - `bookmark.deleted_at`, `note.deleted_at` and `saved_search.deleted_at` mark what the owner removed. The rows stay, so a removal can be undone.
 - `rendition.offset_ms` is where that copy starts on the timeline of its recording. Copies share the playback position, bookmarks and links only through a `verified` alignment.
-- `game_rule` holds owner corrections only; a folder rule points at the directory's entry. A NULL `game_id` there means "not a game, or unknown". `game_assignment` is the result: it can be recomputed at any time, and rules always win. `game_rule.content_id` is the version of the file the owner judged, for a rule about one file.
+- `game_rule` holds owner corrections only; a folder rule points at the directory's entry. Without a `game_id`, `no_game` says which of the two: it is not a game, or the owner does not know. A changed rule keeps its row, with a higher `version`. `game_assignment` is the result: it can be recomputed at any time, and rules always win. `game_rule.content_id` is the version of the file the owner judged, for a rule about one file.
 
 ## History and jobs
 
 - `activity_event` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. A correction is a new event that refers to the old one.
+- `activity_event.context` keeps what an event was about, with the names of that moment (`activity/context.py`); `facts` what its sentence needs besides `changes`; `marks` its second kinds. Undo looks at `changes` only.
+- `device_label` and `auth_session_id` name the browser of an owner event or a refused sign-in. `answers_event_id` names the question or absence that ends with this event; `corrects_event_id` is only for undo and corrections.
+- `outcome` "rejected" is only the owner's no, which can be undone. "pending" waits for the owner, for work, or for a source that is away. A refused sign-in is "failed".
+- Not written down: asking for a check, comparison or new try, pausing, and what a refresh recognised. Stopping a check is.
 - An event is written in the same transaction as the change. A repeated `idempotency_key` adds nothing.
 - At most one job per `kind` and `dedupe_key` is queued, running or paused (partial unique index). Asking for the same work after the job started sets `rerun_requested_at`: when the job ends, a fresh one is queued, so a change that the job did not see is not lost. `rerun_request` keeps who asked for it, the correlation id and the priority.
 - Of the jobs that share an `exclusive_key`, whatever their kinds, only one is `running` (partial unique index). The others stay queued.
@@ -71,6 +94,18 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A worker owns a job only while the row carries its `lease_token`. Every commit of a handler checks this, so a worker that lost its lease cannot save late results.
 - A job about a file carries `source_id` and its target, so work can be counted and retried per source. A failed scan of one source no longer counts there once a later scan of the whole library succeeded.
 - A pause or a worker that shuts down does not use up an attempt. A worker that is killed does.
+
+## Data from before these records
+
+Revisions `0003_facts_to_keep` and `0004_design_records` filled existing rows as far as the old data told. What it could not tell:
+
+- An answer about a game or date is "chosen", except a review whose history says that the suggestion was confirmed.
+- A recording with a place in it, however short, counts as ever started, and so does one that was joined with it.
+- Every file that was present is not new. Only files the owner had answered have a `new_file` row.
+- A playthrough with an order saved by the owner is "by hand". `place_by_owner` is false everywhere.
+- A name rule without `*` or `?` is "contains". One with them has no `match` and is compared as before.
+- Old events have no context, facts, marks or browser, and keep their outcome: an absence was "failed", a refused sign-in "rejected", and a no "succeeded".
+- Source keys were rewritten once, so links made before that no longer work.
 
 ## Demo and real
 

@@ -59,6 +59,13 @@ class Job(Base):
 
     correlation_id: Mapped[UUID | None] = mapped_column(index=True)
     requested_by: Mapped[str] = mapped_column(Text)
+    # The history entry of the owner who asked for it. Its result names that entry.
+    asked_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("activity_event.id"), index=True)
+    # The browser it was asked in, for the history entries of the owner that the work itself writes.
+    device_label: Mapped[str | None] = mapped_column(Text)
+    auth_session_id: Mapped[UUID | None]
+    # A code for why a queued job does not start, such as an absent source. NULL: it waits for its turn.
+    waiting_reason: Mapped[str | None] = mapped_column(Text)
     parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id"), index=True)
     # What the job is about, so that work can be counted and retried per source and per file.
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("source.id"))
@@ -88,6 +95,8 @@ class Job(Base):
         Index(None, "state", "resource", "priority", "created_at"),
         Index(None, "source_id", "state"),
         Index(None, "target_type", "target_id"),
+        # Open pages ask often what work of the owner ended.
+        Index(None, "requested_by", "finished_at"),
     )
 
 
@@ -127,3 +136,5 @@ class PeriodicSlot(Base):
     kind: Mapped[str] = mapped_column(Text, primary_key=True)
     target_key: Mapped[str] = mapped_column(Text, primary_key=True)
     slot_start: Mapped[datetime]
+    # When it really started. NULL for a slot from before this was kept.
+    started_at: Mapped[datetime | None]

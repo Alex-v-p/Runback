@@ -12,6 +12,8 @@ ActorType = Literal["owner", "app", "connector", "ai"]
 Origin = Literal["suggested", "owner"]
 ReviewState = Literal["suggested", "accepted", "rejected"]
 MediaKind = Literal["video", "image", "pdf", "other"]
+# Whether the owner accepted what Runback had found, or chose something else.
+Answer = Literal["confirmed", "chosen"]
 
 
 def one_of(column: str, values: Any) -> CheckConstraint:

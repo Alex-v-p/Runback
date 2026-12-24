@@ -232,13 +232,27 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
 
     # The version is kept for a whole file too: it shows that the file changed since.
     values = {"entry_id": entry.id, "content_id": entry.content_id, "page_number": page_number}
+    existing = select(Bookmark).where(
+        Bookmark.entry_id == entry.id,
+        Bookmark.deleted_at.is_(None),
+        # The database allows one per version of the file. Until the marks of an earlier version are copied
+        # instead of moved, one for the whole file is enough, whatever version it was made in.
+        Bookmark.page_number.is_(None)
+        if page_number is None
+        else (Bookmark.page_number == page_number) & (Bookmark.content_id == entry.content_id),
+    )
+    earlier = db.scalars(existing).first()
+
+    if earlier is not None:
+        return earlier, False
+
     now = clock.now()
     statement = insert(Bookmark).values(id=new_id(), created_at=now, updated_at=now, **values)
 
     if page_number is None:
         statement = statement.on_conflict_do_nothing(
-            index_elements=[Bookmark.entry_id],
-            index_where=text("deleted_at IS NULL AND page_number IS NULL"),
+            index_elements=[Bookmark.entry_id, Bookmark.content_id],
+            index_where=text("deleted_at IS NULL AND entry_id IS NOT NULL AND page_number IS NULL"),
         )
     else:
         statement = statement.on_conflict_do_nothing(
@@ -250,14 +264,6 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
 
     if added is not None:
         return added, True
-
-    existing = select(Bookmark).where(
-        Bookmark.entry_id == entry.id,
-        Bookmark.deleted_at.is_(None),
-        Bookmark.page_number.is_(None)
-        if page_number is None
-        else (Bookmark.page_number == page_number) & (Bookmark.content_id == entry.content_id),
-    )
 
     return db.scalars(existing).one(), False
 

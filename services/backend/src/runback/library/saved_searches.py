@@ -188,10 +188,11 @@ def _columns(search: SearchDefinition) -> Json:
     values = search.filters.model_dump(mode="json", exclude_defaults=True)
     filters = {name: value for name, value in values.items() if name not in SCOPE_FIELDS}
 
-    if search.q:
-        filters["q"] = search.q
+    folder_id = values.get("folder_id")
 
     return {
+        "words": search.q or None,
+        "place": {"kind": "folder", "id": folder_id} if folder_id else None,
         "scope": {name: value for name, value in values.items() if name in SCOPE_FIELDS},
         "filters": filters,
         "sort": f"{search.sort}:{search.direction}" if search.sort else None,
@@ -200,14 +201,13 @@ def _columns(search: SearchDefinition) -> Json:
 
 def _to_view(row: SavedSearch) -> LibrarySavedSearch:
     values = {**(row.scope or {}), **(row.filters or {})}
-    words = values.pop("q", "")
     sort, _, direction = (row.sort or "").partition(":")
 
     return LibrarySavedSearch(
         id=row.id,
         name=row.name,
         search=SearchDefinition.model_validate(
-            {"q": words, "filters": values, "sort": sort or None, "direction": direction or "asc"}
+            {"q": row.words or "", "filters": values, "sort": sort or None, "direction": direction or "asc"}
         ),
         created_at=row.created_at,
         updated_at=row.updated_at,

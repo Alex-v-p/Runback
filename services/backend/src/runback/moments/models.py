@@ -26,6 +26,10 @@ class Moment(Base):
     kind: Mapped[str | None] = mapped_column(Text)
     title: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
+    funny: Mapped[bool] = mapped_column(default=False)
+    # As in `library.models.Bookmark`.
+    copied_from_id: Mapped[UUID | None] = mapped_column(ForeignKey("moment.id"), index=True)
+    left_behind_at: Mapped[datetime | None]
     origin: Mapped[Origin] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     updated_at: Mapped[datetime] = mapped_column(default=clock.now, onupdate=clock.now)

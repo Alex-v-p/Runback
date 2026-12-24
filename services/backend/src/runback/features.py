@@ -11,6 +11,7 @@ from runback.activity import routes as activity_routes
 from runback.auth import jobs as auth_jobs
 from runback.auth import models as auth_models
 from runback.auth import routes as auth_routes
+from runback.backup import models as backup_models
 from runback.core import models as core_models
 from runback.demo import jobs as demo_jobs
 from runback.demo import models as demo_models
@@ -70,6 +71,7 @@ MODEL_MODULES = (
     games_models,
     moments_models,
     library_models,
+    backup_models,
     demo_models,
 )
 

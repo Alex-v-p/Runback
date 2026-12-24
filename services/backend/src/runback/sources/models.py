@@ -24,6 +24,22 @@ from runback.core.ids import new_id
 SourceOrigin = Literal["demo", "configured"]
 Health = Literal["healthy", "degraded", "offline", "denied", "unverified", "unknown"]
 ScanState = Literal["running", "complete", "incomplete", "needs_confirmation", "failed", "cancelled"]
+# What the database allows. Nothing uses the last three yet; the slice that does adds them to `ScanState`,
+# which is part of the API. "waiting": it did not answer, and is tried again at `next_try_at`. "held": too
+# much of a year is gone. What is new in it waits as well, until the end of the check tells whether the
+# files moved.
+StoredScanState = Literal[
+    "running",
+    "complete",
+    "incomplete",
+    "needs_confirmation",
+    "failed",
+    "cancelled",
+    "queued",
+    "waiting",
+    "held",
+]
+CheckState = Literal["running", "complete", "stopped", "failed"]
 EntryKind = Literal["directory", "file"]
 Presence = Literal["present", "missing"]
 Access = Literal["ok", "denied", "excluded", "unreadable"]
@@ -31,16 +47,24 @@ Stability = Literal["stable", "growing"]
 FingerprintKind = Literal["full", "sampled"]
 LocationReason = Literal["first_seen", "replaced", "moved"]
 MatchReason = Literal["possible_duplicate", "possible_move"]
+# What the first bytes of a file say it is, whatever its name.
+FoundKind = Literal["video", "image", "pdf", "svg", "html", "other"]
+VersionDecision = Literal["left", "carried_over"]
+# The lists in Settings and Check-up from which the owner can take a file.
+FileList = Literal["missing", "needs_a_look", "failed_work"]
+WaitingKind = Literal["accept", "refuse", "confirm_year", "undo"]
+WaitingState = Literal["waiting", "carried_out", "dropped", "taken_back"]
 
 
 class Source(Base):
     __tablename__ = "source"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    # Stands in addresses. Made once from the first name, and never changed by a rename.
     key: Mapped[str] = mapped_column(Text, unique=True)
     display_name: Mapped[str] = mapped_column(Text)
     # Relative to RUNBACK_SOURCES_ROOT, so the mount can move without touching the database.
-    root_path: Mapped[str] = mapped_column(Text)
+    root_path: Mapped[str] = mapped_column(Text, unique=True)
     origin: Mapped[SourceOrigin] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)
     identity: Mapped[Json | None]
@@ -74,8 +98,43 @@ class Dataset(Base):
     last_seen_healthy_at: Mapped[datetime | None]
     last_complete_scan_at: Mapped[datetime | None]
     generation: Mapped[int] = mapped_column(default=0)
+    # The owner confirmed that it is empty. Cleared when a file is found, and by undo.
+    emptied_confirmed_at: Mapped[datetime | None]
+    # A year the owner does not want in Runback, also before its folder was ever read.
+    left_out_at: Mapped[datetime | None]
+    # The same folder, seen through another source. That one is read, this one only while it is away.
+    same_as_id: Mapped[UUID | None] = mapped_column(ForeignKey("dataset.id"), index=True)
 
     __table_args__ = (one_of("health", Health), UniqueConstraint("source_id", "relative_path"))
+
+
+class ScanCheck(Base):
+    """One check, of the whole library or a part of it, with a `ScanRun` for each dataset it looks at."""
+
+    __tablename__ = "scan_check"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    # Not a foreign key: old jobs may be cleaned up.
+    job_id: Mapped[UUID | None]
+    state: Mapped[CheckState] = mapped_column(Text, default="running")
+    started_at: Mapped[datetime] = mapped_column(default=clock.now)
+    finished_at: Mapped[datetime | None]
+    # "Check the rest": the check that stopped, of which this one is the second part.
+    continues_id: Mapped[UUID | None] = mapped_column(ForeignKey("scan_check.id"), index=True)
+
+    __table_args__ = (one_of("state", CheckState),)
+
+
+class ScanCheckSource(Base):
+    """A source within a check. It can be paused or stopped while the check goes on with the others."""
+
+    __tablename__ = "scan_check_source"
+
+    check_id: Mapped[UUID] = mapped_column(ForeignKey("scan_check.id"), primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(ForeignKey("source.id"), primary_key=True, index=True)
+    position: Mapped[int] = mapped_column(default=0)
+    paused_at: Mapped[datetime | None]
+    stopped_at: Mapped[datetime | None]
 
 
 class ScanRun(Base):
@@ -83,6 +142,7 @@ class ScanRun(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     dataset_id: Mapped[UUID] = mapped_column(ForeignKey("dataset.id"))
+    check_id: Mapped[UUID | None] = mapped_column(ForeignKey("scan_check.id"), index=True)
     generation: Mapped[int]
     state: Mapped[ScanState] = mapped_column(Text, default="running")
     trigger: Mapped[str] = mapped_column(Text)
@@ -95,9 +155,23 @@ class ScanRun(Base):
     missing: Mapped[int] = mapped_column(default=0)
     moved: Mapped[int] = mapped_column(default=0)
     error_count: Mapped[int] = mapped_column(default=0)
+    # The folder that is being read, relative to the source.
+    current_folder: Mapped[str | None] = mapped_column(Text)
+    tries: Mapped[int] = mapped_column(default=0)
+    next_try_at: Mapped[datetime | None]
     detail: Mapped[Json | None]
 
-    __table_args__ = (one_of("state", ScanState), Index(None, "dataset_id", "started_at"))
+    __table_args__ = (one_of("state", StoredScanState), Index(None, "dataset_id", "started_at"))
+
+
+class ScanFolder(Base):
+    """A folder that a scan read, so that a check that stopped can go on with the others."""
+
+    __tablename__ = "scan_folder"
+
+    scan_run_id: Mapped[UUID] = mapped_column(ForeignKey("scan_run.id"), primary_key=True)
+    relative_path: Mapped[str] = mapped_column(Text, primary_key=True)
+    read_at: Mapped[datetime] = mapped_column(default=clock.now)
 
 
 class ScanError(Base):
@@ -117,6 +191,8 @@ class Content(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     media_kind: Mapped[MediaKind] = mapped_column(Text)
+    # NULL: nobody looked yet.
+    found_kind: Mapped[FoundKind | None] = mapped_column(Text)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     fingerprint: Mapped[str] = mapped_column(Text)
     fingerprint_kind: Mapped[FingerprintKind] = mapped_column(Text)
@@ -125,6 +201,7 @@ class Content(Base):
 
     __table_args__ = (
         one_of("media_kind", MediaKind),
+        one_of("found_kind", FoundKind),
         one_of("fingerprint_kind", FingerprintKind),
         # Only a fingerprint of the whole file proves equal bytes. Files with the same sampled
         # fingerprint keep a row each, linked by a `ContentMatch`.
@@ -164,6 +241,8 @@ class ContentMatch(Base):
     evidence: Mapped[Json | None]
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     decided_at: Mapped[datetime | None]
+    # The history entry of that decision. Undoing it refers to this one.
+    decision_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("activity_event.id"), index=True)
 
     __table_args__ = (
         one_of("reason", MatchReason),
@@ -220,11 +299,23 @@ class Entry(Base):
     stability: Mapped[Stability] = mapped_column(Text, default="stable")
     content_id: Mapped[UUID | None] = mapped_column(ForeignKey("content.id"), index=True)
     first_seen_at: Mapped[datetime] = mapped_column(default=clock.now)
+    # The history entry of the check that found it. There is no entry of its own for a new file.
+    first_seen_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("activity_event.id"), index=True)
     last_seen_at: Mapped[datetime] = mapped_column(default=clock.now)
     last_seen_generation: Mapped[int]
     missing_since: Mapped[datetime | None]
     # Hidden by the owner; survives rescans and moves.
     hidden_at: Mapped[datetime | None]
+    # A folder the owner does not want in Runback, apart from `access` "excluded". An inner folder keeps
+    # its own mark when one above it is included again.
+    left_out_at: Mapped[datetime | None]
+    # For a folder: when it was last listed completely, with everything below it.
+    listed_at: Mapped[datetime | None]
+    # The same folder, seen through another source: as `Dataset.same_as_id`.
+    same_as_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
+    # New in a year of which the confirmation was undone: out of sight, with the owner's work, until the
+    # question about that year is answered again.
+    set_aside_at: Mapped[datetime | None]
     # This record turned out to be a file that Runback already knew under another path. That entry took
     # over the path and the owner's work; this one stays as history and is left out of every list.
     joined_into_id: Mapped[UUID | None] = mapped_column(ForeignKey("entry.id"), index=True)
@@ -268,3 +359,94 @@ class EntryContent(Base):
     reason: Mapped[LocationReason] = mapped_column(Text)
 
     __table_args__ = (one_of("reason", LocationReason), Index(None, "entry_id", "valid_from"))
+
+
+class NewFile(Base):
+    """A file that turned up after the first complete check of its year. Without a row it is not new.
+
+    Per content, because other bytes at the same path are another file to judge.
+    """
+
+    __tablename__ = "new_file"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"))
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), index=True)
+    # Equal for all files of one check.
+    became_new_at: Mapped[datetime] = mapped_column(default=clock.now, index=True)
+    answered_at: Mapped[datetime | None]
+    put_off_at: Mapped[datetime | None]
+
+    __table_args__ = (UniqueConstraint("entry_id", "content_id"),)
+
+
+class FormerPath(Base):
+    """Where a folder was before it was renamed or moved, so that old links still lead to it."""
+
+    __tablename__ = "former_path"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"), index=True)
+    source_id: Mapped[UUID] = mapped_column(ForeignKey("source.id"))
+    relative_path: Mapped[str] = mapped_column(Text)
+    until: Mapped[datetime] = mapped_column(default=clock.now)
+
+    __table_args__ = (Index(None, "source_id", "relative_path", "until"),)
+
+
+class VersionAnswer(Base):
+    """What the owner said about the marks on an earlier version of a file."""
+
+    __tablename__ = "version_answer"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"))
+    # The earlier version.
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), index=True)
+    answer: Mapped[VersionDecision] = mapped_column(Text)
+    answered_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+    __table_args__ = (one_of("answer", VersionDecision), UniqueConstraint("entry_id", "content_id"))
+
+
+class FileOffList(Base):
+    """A file the owner took off a list. It returns with other bytes, or with another problem."""
+
+    __tablename__ = "file_off_list"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"))
+    list_name: Mapped[FileList] = mapped_column(Text)
+    content_id: Mapped[UUID | None] = mapped_column(ForeignKey("content.id"), index=True)
+    # The code of the problem it had then.
+    problem: Mapped[str | None] = mapped_column(Text)
+    taken_off_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+    __table_args__ = (one_of("list_name", FileList), UniqueConstraint("entry_id", "list_name"))
+
+
+class WaitingAnswer(Base):
+    """An answer or undo that the owner gave while a check ran. It is carried out when the check allows it,
+    or dropped when the check finds something else than the owner saw.
+    """
+
+    __tablename__ = "waiting_answer"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    kind: Mapped[WaitingKind] = mapped_column(Text)
+    question_id: Mapped[UUID | None] = mapped_column(ForeignKey("question.id"), index=True)
+    # Of a question in parts of 500.
+    part_number: Mapped[int | None]
+    dataset_id: Mapped[UUID | None] = mapped_column(ForeignKey("dataset.id"), index=True)
+    # The missing files and the numbers that the owner saw. Other ones drop the answer.
+    seen: Mapped[Json | None]
+    # Its line in the history, and for an undo the line that it undoes.
+    first_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("activity_event.id"), index=True)
+    undoes_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("activity_event.id"), index=True)
+    state: Mapped[WaitingState] = mapped_column(Text, default="waiting")
+    # Why it was dropped, as a code.
+    end_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    ended_at: Mapped[datetime | None]
+
+    __table_args__ = (one_of("kind", WaitingKind), one_of("state", WaitingState))

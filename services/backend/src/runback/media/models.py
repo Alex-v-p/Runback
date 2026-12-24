@@ -31,6 +31,8 @@ class MediaProbe(Base):
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
     # The length the picture states for itself, or else that of the whole file.
     duration_source: Mapped[DurationSource | None] = mapped_column(Text)
+    # How far a check read, while the length is unknown.
+    read_to_ms: Mapped[int | None] = mapped_column(BigInteger)
     start_offset_ms: Mapped[int | None] = mapped_column(BigInteger)
     width: Mapped[int | None]
     height: Mapped[int | None]
@@ -140,3 +142,27 @@ class SavedFrame(Base):
             postgresql_where=text("deleted_at IS NULL"),
         ),
     )
+
+
+class MomentPicture(Base):
+    """The picture of a bookmark, about 640 px wide, in the `saved` store.
+
+    Part of the backup: a video that is gone cannot give it again. Never listed as a picture of the owner.
+    """
+
+    __tablename__ = "moment_picture"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"))
+    at_ms: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[AssetState] = mapped_column(Text, default="pending")
+    job_id: Mapped[UUID | None]
+    relative_path: Mapped[str | None] = mapped_column(Text)
+    mime_type: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    error_code: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=clock.now)
+
+    __table_args__ = (one_of("state", AssetState), UniqueConstraint("content_id", "at_ms"))
