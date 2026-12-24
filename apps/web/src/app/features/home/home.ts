@@ -1,13 +1,11 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-/** Placeholder start page until the library screens exist. */
-@Component({
-  selector: 'app-home',
-  template: `
-    <h2 class="text-xl font-semibold">Library</h2>
+import { UnbuiltPage } from '../../shared/ui/unbuilt-page';
 
-    <p class="mt-2 text-text-muted">There is nothing to show yet.</p>
-  `,
+@Component({
+  selector: 'app-home-page',
+  imports: [UnbuiltPage],
+  template: '<app-unbuilt-page heading="Home" />',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Home {}

@@ -1,0 +1,52 @@
+<header class="flex min-h-14 items-center gap-1 px-2" aria-label="Top bar">
+  @if (brand()) {
+    <span class="flex min-w-0 flex-1 items-center gap-2.5 px-2 text-heading">
+      <app-logo />
+
+      <span class="wrap-anywhere">Runback</span>
+    </span>
+  } @else {
+    <button
+      type="button"
+      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+      aria-label="Back"
+      (click)="back()"
+    >
+      <app-icon name="left" />
+    </button>
+
+    <div class="min-w-0 flex-1">
+      @if (title()) {
+        <h1 class="text-heading wrap-anywhere" data-page-title tabindex="-1">
+          {{ title() }}
+        </h1>
+      }
+    </div>
+  }
+
+  <button
+    type="button"
+    class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+    aria-label="Search"
+    (click)="search()"
+  >
+    <app-icon name="search" />
+  </button>
+
+  @if (brand()) {
+    <button
+      #menu
+      type="button"
+      class="relative inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+      aria-haspopup="menu"
+      [attr.aria-label]="menuName()"
+      (click)="openMenu(menu)"
+    >
+      <app-icon name="list" />
+
+      @if (toDecide()) {
+        <span class="absolute right-2 top-2 size-2 rounded-full bg-accent"></span>
+      }
+    </button>
+  }
+</header>

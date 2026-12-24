@@ -54,4 +54,32 @@ describe('ServerStatus', () => {
     expect(first.cancelled).toBe(true);
     server.expectOne('/api/health');
   });
+
+  it('tries again after 2, 5, 10 and then every 30 seconds, and at once on Try now', () => {
+    vi.useFakeTimers();
+
+    const serverStatus = TestBed.inject(ServerStatus);
+    const server = TestBed.inject(HttpTestingController);
+    const fail = () => server.expectOne('/api/health').error(new ProgressEvent('error'));
+
+    fail();
+
+    for (const delay of [2_000, 5_000, 10_000, 30_000, 30_000]) {
+      vi.advanceTimersByTime(delay - 1);
+      server.expectNone('/api/health');
+
+      vi.advanceTimersByTime(1);
+      fail();
+    }
+
+    serverStatus.check();
+
+    // No countdown while the try is running.
+    expect(serverStatus.nextTryAt()).toBeNull();
+
+    server.expectOne('/api/health').flush({ status: 'ok' });
+
+    expect(serverStatus.isAway()).toBe(false);
+    expect(serverStatus.nextTryAt()).toBeNull();
+  });
 });

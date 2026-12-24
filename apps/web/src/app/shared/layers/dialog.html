@@ -1,0 +1,88 @@
+<dialog
+  #box
+  class="m-auto max-h-[calc(100dvh-(--spacing(8)))] max-w-[calc(100vw-(--spacing(8)))] flex-col overflow-auto rounded-dialog border border-line bg-raised p-0 text-text shadow-overlay backdrop:bg-scrim open:flex phone:mx-0 phone:mb-(--keyboard) phone:w-full phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet"
+  [class]="
+    (width() === 'keys' ? 'desktop:w-keys ' : 'desktop:w-dialog ') +
+    (fill()
+      ? 'phone:mt-0 phone:h-[calc(100dvh-var(--keyboard))] phone:max-h-none phone:rounded-none phone:border-0 phone:bg-bg'
+      : 'phone:max-h-[calc(100dvh-var(--keyboard)-(--spacing(8)))]')
+  "
+  [style.--keyboard.px]="keyboard()"
+  [attr.aria-labelledby]="id"
+  (keydown.escape)="onEscape($event)"
+  (cancel)="onCancel($event)"
+  (close)="onBrowserClosed()"
+  (focusin)="onFocusIn($event)"
+  (mousedown)="onPress($event)"
+  (click)="onClick($event)"
+>
+  <!-- Fills the dialog, so a click on the dialog element itself is one outside it. -->
+  <div class="flex min-h-0 flex-auto flex-col gap-5 p-6 phone:gap-4 phone:p-4">
+    <div class="flex items-start gap-3">
+      <h2 class="min-w-0 flex-1 text-section wrap-anywhere phone:text-heading" [id]="id">
+        {{ asking() ? 'Leave without saving?' : heading() }}
+      </h2>
+
+      @if (!asking()) {
+        <ng-content select="[head]" />
+      }
+
+      <button
+        type="button"
+        class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
+        aria-label="Close"
+        [attr.aria-disabled]="busy() ? 'true' : null"
+        [class.opacity-40]="busy()"
+        (click)="requestClose()"
+      >
+        <app-icon name="x" />
+      </button>
+    </div>
+
+    @if (asking()) {
+      <p class="text-muted">{{ unsaved() }}</p>
+
+      <div class="flex flex-wrap justify-end gap-3 phone:flex-col">
+        <button appButton type="button" size="dialog" (click)="leave()">Leave</button>
+
+        <button
+          appButton="primary"
+          type="button"
+          size="dialog"
+          class="phone:-order-1"
+          data-keep
+          (click)="keepEditing()"
+        >
+          Keep editing
+        </button>
+      </div>
+    }
+
+    <!-- Hidden, not removed, so what was typed stays while it asks. -->
+    <div class="empty:hidden" [hidden]="asking() || !hasRoomForPinned()">
+      <ng-content select="[pinned]" />
+    </div>
+
+    <!-- Out to the edges, so the focus rings of the fields aren't cut off. -->
+    <div
+      #body
+      class="relative -mx-6 -my-1 flex min-h-0 flex-auto flex-col gap-4 overflow-y-auto px-6 py-1 phone:-mx-4 phone:px-4"
+      [class.phone:min-h-32]="fill()"
+      data-body
+      [hidden]="asking()"
+    >
+      <ng-content />
+    </div>
+
+    <div
+      class="flex flex-wrap items-center justify-end gap-3 empty:hidden phone:flex-col-reverse phone:items-stretch phone:gap-2"
+      data-footer
+      [hidden]="asking()"
+    >
+      <ng-content select="[buttons]" />
+    </div>
+  </div>
+
+  <app-menu-outlet />
+  <app-message-outlet />
+</dialog>

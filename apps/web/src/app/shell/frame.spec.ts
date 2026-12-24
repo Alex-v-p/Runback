@@ -1,0 +1,310 @@
+import { Location } from '@angular/common';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+
+import { routes } from '../app.routes';
+import { apiInterceptors } from '../core/api/interceptors';
+import { formatClock } from '../core/format/dates';
+import { Shortcuts } from '../core/keyboard/shortcuts';
+import { WindowSize } from '../core/navigation/window-size';
+import { ServerStatus } from '../core/server/server-status';
+import { takeAskedPage } from '../core/session/require-session';
+import { SessionState } from '../core/session/session-state';
+import { Shell } from './shell';
+
+describe('Frame', () => {
+  async function open(url: string, { phone = false, wide = true, session = true } = {}) {
+    TestBed.configureTestingModule({
+      providers: [
+        // A page whose code can't be fetched.
+        provideRouter([
+          { path: 'broken', loadComponent: () => Promise.reject(new Error('gone')) },
+          ...routes,
+        ]),
+        provideHttpClient(withInterceptors(apiInterceptors)),
+        provideHttpClientTesting(),
+        {
+          provide: WindowSize,
+          useValue: { phone: () => phone, wide: () => wide },
+        },
+      ],
+    });
+
+    if (session) {
+      TestBed.inject(SessionState).markSignedIn();
+    }
+
+    const fixture = TestBed.createComponent(Shell);
+    const element = fixture.nativeElement as HTMLElement;
+
+    document.body.append(element);
+
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await fixture.whenStable();
+    };
+    const go = async (to: string) => {
+      const navigation = TestBed.inject(Router).navigateByUrl(to);
+
+      // Without a session the guard asks; here Runback doesn't answer.
+      if (!session) {
+        // Not `settle`: the app isn't stable while the guard waits.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        TestBed.inject(HttpTestingController)
+          .match('/api/app-info')
+          .filter((request) => !request.cancelled)
+          .forEach((request) => request.flush('', { status: 502, statusText: 'Bad Gateway' }));
+      }
+
+      await navigation.catch((error: unknown) => {
+        if (to !== '/broken') {
+          throw error;
+        }
+      });
+      await settle();
+    };
+
+    await go(url);
+
+    const titles = () => [...element.querySelectorAll('h1')].map((h1) => h1.textContent?.trim());
+
+    return { element, go, settle, titles };
+  }
+
+  afterEach(() => (document.body.innerHTML = ''));
+
+  it('shows the sources and the number of Check-up in the menu', async () => {
+    const { element, settle } = await open('/games');
+    const server = TestBed.inject(HttpTestingController);
+
+    server.expectOne('/api/sources').flush({
+      items: [
+        {
+          id: '1',
+          key: 'recordings',
+          display_name: 'Recordings',
+          health: 'offline',
+          scan: null,
+          datasets: [],
+        },
+      ],
+    });
+    server.expectOne('/api/check-up?limit=1').flush({ counts: { game: 3, copy: 1 } });
+    await settle();
+
+    const menu = element.querySelector('app-side-menu')!;
+
+    expect(menu.querySelector('[aria-label="What is wrong with Recordings"]')).not.toBeNull();
+    expect(menu.querySelector('a[href="/check-up"]')?.textContent).toContain('4');
+    expect(menu.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe('/games');
+  });
+
+  it.each([
+    { url: '/', phone: false, narrowPage: false },
+    { url: '/', phone: true, narrowPage: false },
+    { url: '/saved', phone: true, narrowPage: false },
+    { url: '/check-up', phone: true, narrowPage: false },
+    { url: '/watch/1', phone: false, narrowPage: true },
+    { url: '/sign-in', phone: false, narrowPage: false },
+    { url: '/nothing/like/this', phone: false, narrowPage: false },
+  ])('has one title at $url, phone: $phone', async ({ url, phone, narrowPage }) => {
+    const { element, titles } = await open(url, { phone });
+
+    expect(titles()).toHaveLength(1);
+
+    if (narrowPage) {
+      expect(element.querySelector('app-search-box')).toBeNull();
+    }
+  });
+
+  it('says how old the content is, not when Runback last answered', async () => {
+    const loadedAt = new Date('2026-12-23T15:00:00');
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(loadedAt);
+
+    const { element, settle } = await open('/games');
+    const server = TestBed.inject(HttpTestingController);
+    const serverStatus = TestBed.inject(ServerStatus);
+
+    server.expectOne('/api/sources').flush({ items: [] });
+    vi.setSystemTime(new Date('2026-12-23T15:42:00'));
+    server.expectOne('/api/health').flush({ status: 'ok' });
+    serverStatus.check();
+    server.expectOne('/api/health').error(new ProgressEvent('error'));
+    await settle();
+
+    expect(element.querySelector('app-server-trouble')?.textContent).toContain(
+      formatClock(loadedAt),
+    );
+
+    vi.useRealTimers();
+  });
+
+  it('has tabs and a named menu button on the phone', async () => {
+    const { element, settle } = await open('/', { phone: true });
+
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/check-up?limit=1')
+      .flush({ counts: { game: 4 } });
+    await settle();
+
+    expect(element.querySelectorAll('app-tabs a')).toHaveLength(4);
+    expect(element.querySelector('[aria-label="Menu, 4 to decide"]')).not.toBeNull();
+    expect(element.querySelector('app-side-menu')).toBeNull();
+  });
+
+  it('moves the focus to the title of the first page and of the next one', async () => {
+    const { go } = await open('/');
+
+    expect(document.activeElement?.tagName).toBe('H1');
+
+    await go('/games');
+
+    expect(document.activeElement?.textContent?.trim()).toBe('Games');
+    expect(TestBed.inject(Location).path()).toBe('/games');
+  });
+
+  it('goes to Sign in when a visit that never had a session turns out to have none', async () => {
+    const { settle } = await open('/saved', { session: false });
+
+    expect(TestBed.inject(Location).path()).toBe('/saved');
+
+    TestBed.inject(SessionState).markSignedOut();
+    await settle();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/sign-in');
+    expect(takeAskedPage(document)).toBe('/saved');
+  });
+
+  it('stays on the page when a session that was there ends', async () => {
+    const { settle } = await open('/saved');
+
+    TestBed.inject(SessionState).markSignedOut();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/saved');
+  });
+
+  it.each([
+    { url: '/sign-in', signedIn: true },
+    { url: '/games', signedIn: false },
+  ])('has no keys at $url, signed in: $signedIn', async ({ url, signedIn }) => {
+    const { settle } = await open(url);
+
+    if (!signedIn) {
+      TestBed.inject(SessionState).markSignedOut();
+      await settle();
+    }
+
+    for (const init of [{ key: 'k', ctrlKey: true }, { key: '?' }]) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { ...init, cancelable: true }));
+      await settle();
+    }
+
+    expect(TestBed.inject(Location).path()).toBe(url);
+    expect(TestBed.inject(Shortcuts).listOpen()).toBe(false);
+  });
+
+  it('shows the page again when the owner chooses it after another one failed', async () => {
+    const { element, go, settle } = await open('/');
+    const router = TestBed.inject(Router);
+
+    await router.navigateByUrl('/broken').catch(() => undefined);
+    await settle();
+
+    expect(element.querySelector<HTMLElement>('main > div')!.hidden).toBe(true);
+
+    await go('/');
+
+    expect(element.querySelector<HTMLElement>('main > div')!.hidden).toBe(false);
+  });
+
+  it('leads back to the page under one that failed, with its button or Back on the phone', async () => {
+    const { element, settle } = await open('/', { phone: true });
+    const router = TestBed.inject(Router);
+    const page = element.querySelector<HTMLElement>('main > div')!;
+    const fail = async () => {
+      await router.navigateByUrl('/broken').catch(() => undefined);
+      await settle();
+      expect(page.hidden).toBe(true);
+    };
+
+    await fail();
+    [...element.querySelectorAll('main button')]
+      .find((button) => button.textContent?.trim() === 'Go back')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(page.hidden).toBe(false);
+    expect(document.activeElement?.tagName).toBe('H1');
+
+    await fail();
+    history.back();
+    await settle();
+    await settle();
+
+    expect(page.hidden).toBe(false);
+    expect(router.url).toBe('/');
+  });
+
+  it.each(['/broken', '/sign-in'])(
+    'offers no way back from a failed page without an earlier one, opened at %s',
+    async (first) => {
+      const { element, go } = await open(first);
+
+      await go('/broken');
+
+      const buttons = [...element.querySelectorAll('main button')].map((button) =>
+        button.textContent?.trim(),
+      );
+
+      expect(buttons).toContain('Try again');
+      expect(buttons).not.toContain('Go back');
+    },
+  );
+
+  it('goes to Sign in again after signing out, Back and no answer', async () => {
+    const { go, settle } = await open('/saved');
+    const session = TestBed.inject(SessionState);
+
+    session.end();
+    await go('/sign-in');
+    void TestBed.inject(Router).navigateByUrl('/saved');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    TestBed.inject(HttpTestingController)
+      .match('/api/app-info')
+      .filter((request) => !request.cancelled)
+      .forEach((request) => request.flush('', { status: 502, statusText: 'Bad Gateway' }));
+    await settle();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/sign-in');
+  });
+
+  it('asks for the mode of the library again after signing in', async () => {
+    const { settle } = await open('/sign-in');
+    const server = TestBed.inject(HttpTestingController);
+
+    server
+      .match('/api/app-info')
+      .forEach((request) => request.flush({}, { status: 401, statusText: 'x' }));
+    await settle();
+
+    TestBed.inject(SessionState).markSignedIn();
+    await settle();
+
+    server.expectOne('/api/app-info');
+  });
+
+  it('puts the cursor in the search box with "/"', async () => {
+    const { element } = await open('/');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', cancelable: true }));
+
+    expect(document.activeElement).toBe(element.querySelector('[data-search-box]'));
+  });
+});

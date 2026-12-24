@@ -1,0 +1,68 @@
+<div
+  class="flex flex-col gap-2 rounded-panel border border-accent bg-raised px-3 py-2 text-text shadow-overlay phone:rounded-b-none phone:pb-3"
+>
+  <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
+    <span class="mr-auto px-1 text-action desktop:mr-2">
+      {{ selection().ticked().length === 0 ? 'Tick what you want' : count() }}
+    </span>
+
+    <button
+      appButton="quiet"
+      type="button"
+      size="small"
+      class="desktop:hidden"
+      (click)="selection().toggleAll()"
+    >
+      {{ selection().shortAllLabel() }}
+    </button>
+
+    @if (!working()) {
+      <div
+        class="flex flex-wrap items-center gap-1 desktop:flex-1 phone:order-last phone:grid phone:w-full phone:grid-cols-[repeat(auto-fit,minmax(--spacing(18),1fr))]"
+        data-actions
+      >
+        @for (action of actions(); track action.id) {
+          <button
+            appButton="quiet"
+            type="button"
+            size="small"
+            class="phone:flex-col phone:gap-1 phone:px-1"
+            [off]="!!action.blocked"
+            [blocked]="action.reason ?? ''"
+            (click)="run(action.id)"
+          >
+            <app-icon [name]="action.icon" [size]="16" />
+
+            <span class="phone:hidden">{{ action.label }}</span>
+
+            <span class="hidden phone:block phone:text-small">{{ action.short }}</span>
+          </button>
+        }
+
+        <ng-content />
+      </div>
+    }
+
+    <button
+      appButton
+      type="button"
+      size="small"
+      class="desktop:ml-auto"
+      [off]="working()"
+      data-done
+      (click)="selection().done()"
+    >
+      Done
+    </button>
+  </div>
+
+  @if (saysSaving()) {
+    <p class="px-1 text-small text-muted" role="status">Saving…</p>
+  } @else if (selection().selectingAll()) {
+    <p class="px-1 text-small text-muted" role="status">Loading…</p>
+  } @else {
+    @for (line of lines(); track line) {
+      <p class="px-1 text-small text-muted">{{ line }}</p>
+    }
+  }
+</div>

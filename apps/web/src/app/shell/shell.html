@@ -1,35 +1,105 @@
 <a
-  class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:bg-surface-raised focus:p-2"
+  class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-40 focus:bg-raised focus:p-2"
   href="#main"
   (click)="skipToContent($event)"
 >
   Skip to content
 </a>
 
-<div class="flex min-h-screen flex-col">
-  <header class="flex items-center gap-3 border-b border-border bg-surface-raised px-4 py-3">
-    <h1 class="text-xl font-semibold">Runback</h1>
-
-    @if (demoMode()) {
-      <span
-        class="rounded border border-border px-2 text-sm text-text-muted"
-        data-testid="demo-label"
-      >
-        Demo library
-      </span>
+<!-- The two properties keep messages clear of the menu and the tabs. -->
+<div
+  class="desktop:[--beside-messages:--spacing(26)] wide:[--beside-messages:--spacing(62)] phone:[--below-messages:--spacing(18)]"
+  [style.--below-messages.px]="selecting.messagesAbove()"
+>
+  <div class="mx-auto flex min-h-dvh w-full flex-col" [class]="width()">
+    @if (framed() && phone()) {
+      <app-top-bar [brand]="data().top === 'brand'" />
     }
-  </header>
 
-  <main #main id="main" tabindex="-1" class="flex-1 p-4">
-    <router-outlet />
-  </main>
+    <div class="flex flex-1">
+      @if (framed() && !phone()) {
+        <app-side-menu [narrow]="narrowMenu()" />
+      }
 
-  <p
-    role="status"
-    class="border-t border-border px-4 py-2 text-sm"
-    [class.text-text-muted]="!serverHasTrouble()"
-    [class.text-danger]="serverHasTrouble()"
-  >
-    {{ statusText[reachability()] }}
-  </p>
+      <div
+        class="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 desktop:px-8 desktop:py-5 wide:px-10"
+        [class.phone:pb-20]="framed()"
+      >
+        @if (hasSearchBox() || demoMode()) {
+          <div class="flex flex-wrap items-center gap-3 empty:hidden">
+            @if (hasSearchBox()) {
+              <app-search-box />
+            }
+            @if (demoMode()) {
+              <span
+                class="ml-auto inline-flex min-h-7 items-center gap-1.5 rounded-full border border-warn px-3 text-small text-warn"
+                data-testid="demo-label"
+              >
+                <app-icon name="info" [size]="14" />
+
+                Demo library
+              </span>
+            }
+          </div>
+        }
+        @if (line(); as back) {
+          <div class="flex flex-wrap items-center gap-x-3">
+            <a
+              class="inline-flex min-h-9 items-center gap-2 rounded-control text-action text-text no-underline phone:min-h-11"
+              [href]="back.url"
+              (click)="goBack($event)"
+            >
+              <app-icon name="left" [size]="18" />
+
+              {{ back.text }}
+            </a>
+
+            @if (back.beside) {
+              <span class="text-small text-muted">{{ back.beside }}</span>
+            }
+          </div>
+        }
+        @if (away() && !neverReached()) {
+          <app-server-trouble />
+        }
+
+        <main #main id="main" tabindex="-1" class="flex-1" aria-label="Main">
+          @if (neverReached()) {
+            <app-server-trouble whole />
+          } @else if (brokenPage(); as address) {
+            <app-state-panel
+              asTitle
+              icon="alert"
+              heading="This page couldn’t be loaded"
+              [text]="brokenText"
+            >
+              <button appButton type="button" (click)="loadAgain(address)">Try again</button>
+
+              @if (hasPageUnderneath()) {
+                <button appButton="quiet" type="button" (click)="showPageUnderneath()">
+                  Go back
+                </button>
+              }
+            </app-state-panel>
+          }
+
+          <!-- Hidden, not removed: the page stays and loads by itself when Runback answers. -->
+          <div [hidden]="neverReached() || brokenPage() !== null">
+            <router-outlet />
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- While selecting, the bar takes their place. -->
+    @if (framed() && phone() && !selecting.active()) {
+      <app-tabs />
+    }
+  </div>
+
+  <app-overlays />
+
+  @if (signInAgain(); as dialog) {
+    <ng-container *ngComponentOutlet="dialog" />
+  }
 </div>

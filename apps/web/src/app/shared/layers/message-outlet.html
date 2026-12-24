@@ -1,0 +1,76 @@
+<div class="sr-only" role="status">{{ polite() }}</div>
+
+<div class="sr-only" role="alert">{{ urgent() }}</div>
+
+@if (isTop()) {
+  <div
+    #list
+    popover="manual"
+    class="fixed inset-auto bottom-(--below-messages,--spacing(4)) left-(--beside-messages,--spacing(4)) z-30 m-0 flex max-w-[calc(100vw-(--spacing(8)))] flex-col items-start gap-2 overflow-visible border-0 bg-transparent p-0 phone:right-4 phone:items-stretch [&:not(:popover-open)]:flex"
+  >
+    @for (message of messages.messages(); track message.id) {
+      <div
+        class="flex max-w-full items-start gap-3 rounded-field py-1 pl-4 pr-1.5 font-medium shadow-overlay"
+        [class]="
+          message.kind === 'failed'
+            ? 'border border-danger bg-dangersoft text-text'
+            : 'bg-text text-bg'
+        "
+        [attr.data-message]="message.id"
+        tabindex="-1"
+        (mouseenter)="messages.hold(message.id, 'mouse')"
+        (mouseleave)="messages.release(message.id, 'mouse')"
+        (focusin)="onFocusIn($event, message)"
+        (focusout)="onFocusOut($event, message)"
+        (keydown.escape)="onEscape($event, message)"
+      >
+        <span class="flex h-10 items-center" [class.text-danger]="message.kind === 'failed'">
+          <app-icon
+            [name]="
+              message.kind === 'failed' ? 'alert' : message.kind === 'note' ? 'info' : 'check'
+            "
+            [size]="18"
+          />
+        </span>
+
+        <!-- The ring of the message itself lies on the page, that of its buttons in the message. -->
+        <span
+          class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3"
+          [class.ring-on-message]="message.kind !== 'failed'"
+        >
+          <span class="min-w-0 py-2 pr-2 wrap-break-word phone:basis-full">{{ message.text }}</span>
+
+          @for (action of message.actions; track action.label) {
+            <button
+              type="button"
+              class="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1 rounded-control border-0 bg-transparent px-3 text-action font-bold text-inherit phone:min-h-11"
+              [class.underline]="message.kind !== 'failed'"
+              [attr.aria-pressed]="action.pressed ?? null"
+              [attr.aria-keyshortcuts]="action.isUndo ? 'Control+Z' : null"
+              [attr.title]="action.isUndo ? 'Undo (Ctrl Z)' : null"
+              (click)="press(message, action.label)"
+            >
+              @if (action.pressed) {
+                <app-icon name="check" [size]="16" />
+              }
+
+              {{ action.label }}
+            </button>
+          }
+        </span>
+
+        @if (message.kind === 'failed' || messages.keepUntilClosed()) {
+          <button
+            type="button"
+            class="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-inherit phone:size-11"
+            [class.ring-on-message]="message.kind !== 'failed'"
+            aria-label="Close this message"
+            (click)="close(message)"
+          >
+            <app-icon name="x" />
+          </button>
+        }
+      </div>
+    }
+  </div>
+}

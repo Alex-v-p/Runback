@@ -1,0 +1,228 @@
+<ng-template #body>
+  <div class="flex flex-col gap-4">
+    @if (!groups().inFolder) {
+      <div role="group" aria-labelledby="filter-kind">
+        <h3 class="pb-2 text-control font-semibold" id="filter-kind">Kind</h3>
+
+        <div class="flex flex-wrap gap-2">
+          @for (each of kinds; track each[0]) {
+            <button appChip [chosen]="draft().kind.includes(each[0])" (click)="kind(each[0])">
+              {{ each[1] }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+
+    @if (!groups().onGame && groups().games.length > (groups().inFolder ? 1 : 0)) {
+      <div role="group" aria-labelledby="filter-game">
+        <h3 class="pb-2 text-control font-semibold" id="filter-game">Game</h3>
+
+        <button
+          appChip
+          [opens]="true"
+          [attr.aria-expanded]="gamesOpen()"
+          (click)="gamesOpen.set(!gamesOpen())"
+        >
+          {{ gameName() }}
+        </button>
+
+        @if (gamesOpen()) {
+          <div class="flex flex-col gap-2 pt-2">
+            <app-field label="Find a game" [(value)]="gameWords" />
+
+            <app-choice-rows
+              class="max-h-60 overflow-y-auto p-1"
+              label="Game"
+              [several]="true"
+              [rows]="gameRows()"
+              [chosen]="draft().game"
+              (chosenChange)="games($event)"
+            />
+          </div>
+        }
+      </div>
+    }
+
+    <div role="group" aria-labelledby="filter-recorded">
+      <h3 class="pb-2 text-control font-semibold" id="filter-recorded">Recorded</h3>
+
+      <div class="flex flex-wrap gap-2">
+        @for (each of groups().years; track each) {
+          <button appChip [chosen]="draft().year.includes(each)" (click)="year(each)">
+            {{ each }}
+          </button>
+        }
+
+        <button appChip [chosen]="draft().year.includes('unknown')" (click)="year('unknown')">
+          Date unknown
+        </button>
+
+        <button
+          appChip
+          [chosen]="draft().from !== null || draft().to !== null"
+          [attr.aria-expanded]="rangeOpen()"
+          (click)="rangeOpen.set(!rangeOpen())"
+        >
+          Between two dates…
+        </button>
+      </div>
+
+      @if (rangeOpen()) {
+        <div class="flex flex-wrap gap-3 pt-3">
+          <label class="flex flex-col gap-1.5 text-body font-semibold">
+            From
+            <input
+              type="date"
+              class="min-h-11 rounded-control border border-edge bg-surface px-3 text-body font-normal text-text"
+              [value]="from()"
+              (input)="typedDay('from', $event)"
+              (blur)="takeDay('from')"
+            />
+          </label>
+
+          <label class="flex flex-col gap-1.5 text-body font-semibold">
+            To
+            <input
+              type="date"
+              class="min-h-11 rounded-control border bg-surface px-3 text-body font-normal text-text"
+              [class]="endBeforeStart() ? 'border-danger' : 'border-edge'"
+              [attr.aria-invalid]="endBeforeStart() ? 'true' : null"
+              [attr.aria-describedby]="endBeforeStart() ? 'filter-range-error' : null"
+              [value]="to()"
+              (input)="typedDay('to', $event)"
+              (blur)="takeDay('to')"
+            />
+          </label>
+        </div>
+
+        @if (endBeforeStart()) {
+          <p class="pt-1.5 text-small text-danger" id="filter-range-error" role="alert">
+            The end is before the start.
+          </p>
+        }
+      }
+    </div>
+
+    @if (groups().hasVideos) {
+      <div role="group" aria-labelledby="filter-length">
+        <h3 class="pb-2 text-control font-semibold" id="filter-length">Length</h3>
+
+        <div class="flex flex-wrap gap-2">
+          @for (each of lengths; track each[0]) {
+            <button appChip [chosen]="draft().length.includes(each[0])" (click)="length(each[0])">
+              {{ each[1] }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+
+    @if (groups().hasPictures) {
+      <div role="group" aria-labelledby="filter-resolution">
+        <h3 class="pb-2 text-control font-semibold" id="filter-resolution">Resolution</h3>
+
+        <div class="flex flex-wrap gap-2">
+          @for (each of resolutions; track each[0]) {
+            <button
+              appChip
+              [chosen]="draft().resolution.includes(each[0])"
+              (click)="resolution(each[0])"
+            >
+              {{ each[1] }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+
+    @if (!groups().inFolder && groups().sources.length > 0) {
+      <div role="group" aria-labelledby="filter-source">
+        <h3 class="pb-2 text-control font-semibold" id="filter-source">Source</h3>
+
+        <div class="flex flex-wrap gap-2">
+          @for (each of groups().sources; track each.value) {
+            <button
+              appChip
+              [chosen]="draft().source.includes(each.value)"
+              (click)="source(each.value)"
+            >
+              {{ each.label }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+
+    <div role="group" aria-labelledby="filter-state">
+      <h3 class="pb-2 text-control font-semibold" id="filter-state">State</h3>
+
+      <div class="flex flex-wrap gap-2">
+        @for (each of states; track each[0]) {
+          <button appChip [chosen]="draft().state.includes(each[0])" (click)="state(each[0])">
+            {{ each[1] }}
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+</ng-template>
+
+@if (phone()) {
+  <app-dialog heading="Filters" (closed)="closed.emit()">
+    <ng-container [ngTemplateOutlet]="body" />
+
+    <ng-container buttons>
+      @if (anyOn()) {
+        <button appButton type="button" size="dialog" (click)="clearAll()">Clear all</button>
+      }
+
+      <button
+        appButton="primary"
+        type="button"
+        size="dialog"
+        data-show
+        [off]="results() === 0 || endBeforeStart()"
+        (click)="show()"
+      >
+        {{ resultWords() }}
+      </button>
+    </ng-container>
+  </app-dialog>
+} @else {
+  <!-- Catches the click beside it. -->
+  <div class="fixed inset-0 z-20" (click)="close()" aria-hidden="true"></div>
+
+  <div
+    class="absolute z-30 flex max-h-[70vh] w-details max-w-[calc(100vw-(--spacing(8)))] flex-col gap-4 overflow-y-auto rounded-panel border border-line bg-raised p-5 text-text shadow-overlay"
+    role="dialog"
+    aria-label="Filters"
+    data-panel
+    (focusout)="onFocusOut($event)"
+  >
+    <div class="flex items-center gap-3">
+      <h2 class="mr-auto text-heading" tabindex="-1" data-heading>Filters</h2>
+
+      @if (anyOn()) {
+        <button appButton="quiet" type="button" size="small" (click)="clearAll()">Clear all</button>
+      }
+
+      <button
+        type="button"
+        class="inline-flex size-8 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+        aria-label="Close"
+        (click)="close()"
+      >
+        <app-icon name="x" />
+      </button>
+    </div>
+
+    <ng-container [ngTemplateOutlet]="body" />
+
+    @if (results() !== null) {
+      <p class="text-muted">
+        {{ formatCounted(results()!, 'result') }}. The list behind this panel follows each choice.
+      </p>
+    }
+  </div>
+}

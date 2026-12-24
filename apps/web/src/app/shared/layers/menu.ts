@@ -1,0 +1,174 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterNextRender,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+
+import { returnFocus } from '../../core/keyboard/focus';
+import { Icon } from '../ui/icon';
+import type { MenuEntry, MenuRequest } from './menus';
+
+const EDGE = 8;
+
+/**
+ * The menu itself: beside what was clicked on desktop, a sheet on the phone. Arrows, Home and End
+ * move, a letter moves to the next entry that starts with it and never runs one.
+ */
+@Component({
+  selector: 'app-menu',
+  imports: [Icon],
+  templateUrl: './menu.html',
+  host: {
+    class: 'contents',
+    '(keydown)': 'onKey($event)',
+  },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class Menu {
+  readonly menu = input.required<MenuRequest>();
+
+  readonly chosen = output<string | null>();
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
+  private readonly document = inject(DOCUMENT);
+
+  protected readonly place = signal({ x: 0, y: 0 });
+
+  constructor() {
+    let anchor: HTMLElement | null = null;
+
+    afterNextRender(() => {
+      anchor = this.menu().anchor;
+      this.position();
+      this.entries()[0]?.focus();
+    });
+
+    // Closed from outside, such as by the back button of the phone.
+    inject(DestroyRef).onDestroy(() => {
+      if (this.hasFocus()) {
+        queueMicrotask(() => returnFocus(anchor, this.document));
+      }
+    });
+  }
+
+  /**
+   * The focus goes back first: a dialog that the chosen entry opens then knows where to return it,
+   * and can still be opened from there.
+   */
+  protected leave(chosen: string | null): void {
+    if (this.hasFocus()) {
+      returnFocus(this.menu().anchor, this.document);
+    }
+
+    this.chosen.emit(chosen);
+  }
+
+  protected choose(entry: MenuEntry): void {
+    if (!entry.reason && !entry.blocked) {
+      this.leave(entry.id);
+    }
+  }
+
+  protected onKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      // The menu is the top layer: a dialog under it stays open.
+      event.preventDefault();
+      event.stopPropagation();
+      this.leave(null);
+
+      return;
+    }
+
+    const entries = this.entries();
+    const from = entries.indexOf(this.document.activeElement as HTMLElement);
+    const count = entries.length;
+    let to: number | undefined;
+
+    switch (event.key) {
+      case 'ArrowDown':
+        to = (from + 1) % count;
+        break;
+      case 'ArrowUp':
+        to = (from - 1 + count) % count;
+        break;
+      case 'Home':
+        to = 0;
+        break;
+      case 'End':
+        to = count - 1;
+        break;
+      default:
+        if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey) {
+          to = nextStartingWith(entries, from, event.key.toLowerCase());
+        }
+    }
+
+    if (to !== undefined) {
+      event.preventDefault();
+      entries[to]?.focus();
+    }
+  }
+
+  /** Not when a click elsewhere took the focus on purpose. */
+  private hasFocus(): boolean {
+    const focused = this.document.activeElement;
+
+    return !focused || focused === this.document.body || this.host.contains(focused);
+  }
+
+  private entries(): HTMLElement[] {
+    return [...this.host.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+  }
+
+  /** Turns to the other side of the point when there is no room. */
+  private position(): void {
+    const panel = this.host.querySelector<HTMLElement>('[data-panel]');
+    const view = this.document.defaultView;
+
+    if (!panel || !view) {
+      return;
+    }
+
+    const anchor = this.menu().anchor.getBoundingClientRect();
+    const point = this.menu().point;
+    const width = panel.offsetWidth;
+    const height = panel.offsetHeight;
+
+    let x = point?.x ?? anchor.left;
+    let y = point?.y ?? anchor.bottom + 4;
+
+    if (x + width > view.innerWidth - EDGE) {
+      x = (point?.x ?? anchor.right) - width;
+    }
+
+    if (y + height > view.innerHeight - EDGE) {
+      y = (point?.y ?? anchor.top - 4) - height;
+    }
+
+    this.place.set({ x: Math.max(EDGE, x), y: Math.max(EDGE, y) });
+  }
+}
+
+function nextStartingWith(
+  entries: HTMLElement[],
+  from: number,
+  letter: string,
+): number | undefined {
+  for (let step = 1; step <= entries.length; step += 1) {
+    const index = (from + step) % entries.length;
+
+    if (entries[index].dataset['label']?.toLowerCase().startsWith(letter)) {
+      return index;
+    }
+  }
+
+  return undefined;
+}
