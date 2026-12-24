@@ -17,8 +17,10 @@ from sqlalchemy import ColumnElement, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from runback.activity.service import APP, record
+from runback.activity.context import contexts_of
+from runback.activity.service import APP, OWNER, find_unanswered, record
 from runback.core import clock
+from runback.core.browser import Browser
 from runback.core.db import Json
 from runback.jobs.contracts import (
     JobCancelled,
@@ -40,6 +42,7 @@ from runback.sources.models import (
     Entry,
     Health,
     ScanError,
+    ScanFolder,
     ScanRun,
     ScanState,
     Source,
@@ -55,7 +58,7 @@ from runback.sources.observe import (
     year_folders,
 )
 from runback.sources.planning import Question
-from runback.sources.questions import lost_entries, open_question
+from runback.sources.questions import QUESTION_ACTION, lost_entries, open_question
 from runback.sources.reconcile import DatasetResult, FileChange, Reconciled, reconcile
 from runback.sources.scan_requests import ScanRequest, request_scan, trigger_of
 from runback.sources.service import announce_content_ready, file_source
@@ -89,7 +92,11 @@ def run_scan(context: JobContext, request: ScanRequest) -> Json:
 
         try:
             return scan.run()
-        except (JobCancelled, JobPaused, JobInterrupted):
+        except JobCancelled:
+            scan.close_runs("cancelled")
+            scan.record_stopped()
+            raise
+        except (JobPaused, JobInterrupted):
             scan.close_runs("cancelled")
             raise
         except LeaseLost:
@@ -155,6 +162,37 @@ class _Scan:
                 update(ScanRun)
                 .where(ScanRun.id.in_(self._run_ids.values()), ScanRun.state == "running")
                 .values(state=state, finished_at=clock.now())
+            )
+
+    def record_stopped(self) -> None:
+        """The owner stopped it. What it had seen so far is not in the library."""
+        if not self._run_ids:
+            return
+
+        with self._context.db() as db:
+            job = db.get_one(Job, self._context.job_id)
+            source = db.get(Source, job.source_id) if job.source_id else None
+            datasets = db.scalars(
+                select(Dataset).where(Dataset.id.in_(self._run_ids)).order_by(Dataset.relative_path)
+            )
+            record(
+                db,
+                actor=OWNER,
+                action="scan.stopped",
+                target_type="source" if source else "library",
+                target_id=source.id if source else None,
+                target_label=source.display_name if source else None,
+                outcome="cancelled",
+                summary=f"Stopped the check of {source.display_name if source else 'everything'}",
+                facts={
+                    "years": [
+                        {"id": str(item.id), "name": item.display_name, "read": item.id in self._views}
+                        for item in datasets
+                    ]
+                },
+                source="sources",
+                # Whoever stopped it, not whoever asked for it.
+                browser=Browser(job.device_label, job.auth_session_id),
             )
 
     # ------------------------------------------------------------ what to look at
@@ -618,6 +656,11 @@ class _Conclusion:
             .execution_options(synchronize_session=False)
         )
         self._db.execute(
+            delete(ScanFolder)
+            .where(ScanFolder.scan_run_id.in_(old))
+            .execution_options(synchronize_session=False)
+        )
+        self._db.execute(
             delete(ScanRun).where(ScanRun.id.in_(old)).execution_options(synchronize_session=False)
         )
 
@@ -639,6 +682,7 @@ class _Conclusion:
             outcome="pending",
             summary=f"{self._label(dataset)} needs a check: {dataset.health_detail}",
             changes={"scan_run_id": run.id, "gone": len(question.lost), "known_files": question.known_files},
+            facts={"reason": question.reason},
             source="sources",
         )
 
@@ -660,6 +704,10 @@ class _Conclusion:
         else:
             return
 
+        # The same place can also have been away in another way, or have been asked about.
+        earlier = find_unanswered(
+            self._db, target_type, target_id, [f"{target_type}.unavailable", QUESTION_ACTION]
+        )
         record(
             self._db,
             actor=APP,
@@ -667,8 +715,10 @@ class _Conclusion:
             target_type=target_type,
             target_id=target_id,
             target_label=label,
-            outcome="failed" if after in AWAY else "succeeded",
+            # Away is no failure of Runback: it lasts until the return, which names this entry.
+            outcome="pending" if after in AWAY else "succeeded",
             summary=summary,
+            answers_event_id=None if earlier is None else earlier.id,
             changes={"health": {"before": before, "after": after}},
             source="sources",
         )
@@ -683,7 +733,20 @@ class _Conclusion:
         for change in result.changes:
             changes[self._source_of(change.dataset_id)].append(change)
 
+        years: dict[UUID, list[Json]] = defaultdict(list)
+
         for dataset_id, counts in result.results.items():
+            dataset = self._datasets[dataset_id]
+            years[dataset.source_id].append(
+                {
+                    "id": str(dataset_id),
+                    "name": dataset.display_name,
+                    "added": counts.added,
+                    "changed": counts.changed,
+                    "missing": counts.missing,
+                    "moved": counts.moved,
+                }
+            )
             total = totals[self._source_of(dataset_id)]
             total.added += counts.added
             total.changed += counts.changed
@@ -713,7 +776,22 @@ class _Conclusion:
                 target_label=source.display_name,
                 summary=f"Scanned {source.display_name}: {', '.join(words) or 'files came back'}",
                 changes=counted,
+                facts={"years": years[source_id]},
                 source="sources",
+            )
+            # There is no event per new file, so each one keeps which check found it.
+            self._db.execute(
+                update(Entry)
+                .where(
+                    Entry.source_id == source_id,
+                    Entry.first_seen_at == self._now,
+                    Entry.first_seen_event_id.is_(None),
+                )
+                .values(first_seen_event_id=parent.id)
+                .execution_options(synchronize_session=False)
+            )
+            contexts = contexts_of(
+                self._db, [("entry", str(change.entry_id)) for change in changes[source_id]]
             )
 
             for change in changes[source_id]:
@@ -726,6 +804,7 @@ class _Conclusion:
                     target_label=change.label,
                     summary=change.summary,
                     changes=change.details,
+                    context=contexts.get(("entry", str(change.entry_id))),
                     source="sources",
                     parent_event_id=parent.id,
                 )

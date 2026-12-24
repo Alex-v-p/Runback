@@ -22,7 +22,7 @@ from runback.jobs.service import enqueue, find_jobs
 from runback.sources.jobs import REACHABILITY_KIND, ReachabilityRequest
 from runback.sources.models import Source
 from runback.sources.registration import register_demo_sources
-from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan, request_scan_as_owner
+from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan
 from tests.sources.conftest import (
     ARCHIVE,
     LOOKOUT,
@@ -152,7 +152,8 @@ def test_asking_twice_for_a_scan_joins_the_first(api: TestClient, library: Libra
     second = api.post("/api/sources/scan", json={}).json()
 
     assert first["id"] == second["id"]
-    assert len(library.events("scan.requested")) == 1
+    # The check itself gets a line when it finds something.
+    assert library.events("scan.requested") == []
 
 
 def test_refreshing_a_folder_scans_the_year_it_is_in(api: TestClient, library: Library):
@@ -272,7 +273,7 @@ def test_a_scan_says_why_it_was_started(shares: Library):
     shares.work()
     assert shares.run(RECORDINGS).trigger == "added"
 
-    request_scan_as_owner(shares.db, ScanRequest(), "everything")
+    request_scan(shares.db, ScanRequest(), by_owner=True)
     shares.work()
     assert shares.run(RECORDINGS).trigger == "owner"
 
@@ -308,7 +309,7 @@ def test_a_scan_of_everything_settles_the_failed_scan_of_a_source(api: TestClien
 
 def test_a_regular_scan_settles_a_failed_scan_of_everything_by_the_owner(library: Library):
     library.source(RECORDINGS).created_at = clock.now() - timedelta(hours=1)
-    request_scan_as_owner(library.db, ScanRequest(), "everything")
+    request_scan(library.db, ScanRequest(), by_owner=True)
     fail_waiting_scan(library)
     assert len(find_jobs(library.db, limit=10, only_needing_attention=True)) == 1
 

@@ -11,7 +11,7 @@ from runback.core.errors import InvalidRequest, NotFound
 from runback.core.pagination import Page, PageCursor, PageLimit, decode_list_cursor, encode_list_cursor
 from runback.sources import registration
 from runback.sources.models import Dataset, Entry, ScanError, ScanRun, Source
-from runback.sources.scan_requests import ScanRequest, request_scan_as_owner
+from runback.sources.scan_requests import ScanRequest, request_scan
 from runback.sources.schemas_scans import ScanAsk, ScanErrorOut, ScanJobOut, ScanRunOut
 
 router = APIRouter(tags=["sources"])
@@ -26,22 +26,18 @@ def start_scan(body: ScanAsk, db: DbSession) -> ScanJobOut:
         raise InvalidRequest("Name one source, one dataset or one file, not several.", code="scan_target")
 
     if not named:
-        return ScanJobOut.of(request_scan_as_owner(db, ScanRequest(), "everything"))
+        return ScanJobOut.of(request_scan(db, ScanRequest(), by_owner=True))
 
     if body.source_id is not None:
         source = registration.get_source(db, body.source_id)
         _require_active(source)
 
-        return ScanJobOut.of(
-            request_scan_as_owner(db, ScanRequest(source_ids=[source.id]), source.display_name)
-        )
+        return ScanJobOut.of(request_scan(db, ScanRequest(source_ids=[source.id]), by_owner=True))
 
     dataset = _dataset(db, body)
     _require_active(db.get_one(Source, dataset.source_id))
 
-    return ScanJobOut.of(
-        request_scan_as_owner(db, ScanRequest(dataset_ids=[dataset.id]), dataset.display_name)
-    )
+    return ScanJobOut.of(request_scan(db, ScanRequest(dataset_ids=[dataset.id]), by_owner=True))
 
 
 @router.get("/sources/scans/{scan_run_id}/errors")

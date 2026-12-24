@@ -42,7 +42,7 @@ from pydantic_core import to_jsonable_python
 from sqlalchemy import ARRAY, Text, and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
-from runback.activity.models import ActivityEvent
+from runback.activity.models import CARRIED_OUT, ActivityEvent
 from runback.activity.safety import NOT_KEPT
 from runback.activity.service import Actor, find_by_idempotency_key, record
 from runback.core.db import Json
@@ -183,7 +183,7 @@ def changed_field(event: ActivityEvent, name: str) -> ChangedField:
 
 def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False) -> UndoPlan:
     """Says whether `actor` may undo this now, and what it would change. Only `undo` needs the lock."""
-    if event.outcome != "succeeded":
+    if event.outcome not in CARRIED_OUT:
         return UndoPlan("not_successful")
 
     if find_by_idempotency_key(db, _key(event)) is not None:
@@ -191,7 +191,7 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
 
     query = (
         select(ActivityEvent)
-        .where(ActivityEvent.parent_event_id == event.id, ActivityEvent.outcome == "succeeded")
+        .where(ActivityEvent.parent_event_id == event.id, ActivityEvent.outcome.in_(CARRIED_OUT))
         .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
     )
     parts = list(db.scalars(query))
@@ -420,7 +420,7 @@ def newer_changes(
     # A superset: which row a name belongs to is compared below.
     query = select(later).where(
         later.id.not_in(list(except_for)),
-        later.outcome == "succeeded",
+        later.outcome.in_(CARRIED_OUT),
         tuple_(later.occurred_at, later.id) > min(changed_at.values()),
         or_(
             later.changes.has_any(literal(sorted(names_with_row), ARRAY(Text))),

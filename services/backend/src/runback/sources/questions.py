@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from runback.activity.service import OWNER, record
+from runback.activity.service import OWNER, find_unanswered, record
 from runback.core.errors import Conflict, NotFound
 from runback.jobs.models import Job
 from runback.sources.models import (
@@ -13,6 +13,9 @@ from runback.sources.models import (
     ScanRun,
 )
 from runback.sources.scan_requests import ScanRequest, request_scan
+
+# The history entry of a question. The answer, or the return of the files, names it.
+QUESTION_ACTION = "scan.needs_confirmation"
 
 
 def confirm_question(db: Session, run_id: UUID) -> Job:
@@ -38,6 +41,7 @@ def confirm_question(db: Session, run_id: UUID) -> Job:
         )
 
     dataset = db.get_one(Dataset, run.dataset_id)
+    question = find_unanswered(db, "dataset", dataset.id, [QUESTION_ACTION])
     job = request_scan(db, ScanRequest(confirmed_run_id=run_id), by_owner=True)
     record(
         db,
@@ -49,6 +53,12 @@ def confirm_question(db: Session, run_id: UUID) -> Job:
         outcome="pending",
         summary=f"Confirmed that the missing files in {dataset.display_name} are really gone",
         changes={"scan_run_id": run_id, "files": len(lost_entries(run))},
+        facts={
+            "reason": (run.detail or {}).get("reason"),
+            "gone": len(lost_entries(run)),
+            "known_files": (run.detail or {}).get("known_files"),
+        },
+        answers_event_id=None if question is None else question.id,
         source="sources",
         correlation_id=job.correlation_id,
         idempotency_key=f"scan.confirmed:{job.id}",

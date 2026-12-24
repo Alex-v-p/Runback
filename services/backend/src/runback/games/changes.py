@@ -11,16 +11,18 @@ suggestion in the same columns, so they are changed through `own_date` and `own_
 while a suggestion applies.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from pydantic_core import to_jsonable_python
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from runback.activity.models import ActivityEvent
+from runback.activity.context import contexts_of, recording_names
+from runback.activity.models import ActivityEvent, Mark, Outcome
 from runback.activity.service import Actor, record
 from runback.core import clock
 from runback.core.db import Base, Json
@@ -169,6 +171,13 @@ class Part:
     target_label: str | None
     summary: str
     changes: ChangeSet
+    # "rejected" for the owner's no.
+    outcome: Outcome = "succeeded"
+    # What the sentence needs besides the changes, such as the game it had before.
+    facts: Json = field(default_factory=dict)
+    # The games it was in before this decision, so that the event is also found with those.
+    earlier_game_ids: tuple[UUID, ...] = ()
+    marks: tuple[Mark, ...] = ()
 
 
 def save_event(
@@ -182,15 +191,48 @@ def save_event(
     summary: str,
     changes: ChangeSet | None = None,
     parts: Iterable[Part] = (),
+    outcome: Outcome = "succeeded",
+    facts: Json | None = None,
+    marks: Collection[Mark] = (),
 ) -> ActivityEvent:
-    """One event per decision. With a single part, that part is the event."""
+    """One event per decision. With a single part, that part is the event.
+
+    Call it after the decision was carried out: the events keep the names of that moment.
+    """
     parts = list(parts)
+    facts = facts or {}
+    earlier_game_ids: tuple[UUID, ...] = tuple(
+        dict.fromkeys(game_id for part in parts for game_id in part.earlier_game_ids)
+    )
 
     if len(parts) == 1 and (changes is None or not changes.fields):
         only = parts[0]
         parts = []
         target_type, target_id, target_label = only.target_type, only.target_id, only.target_label
         summary, changes = only.summary, only.changes
+        outcome = only.outcome
+        facts = {**facts, **only.facts}
+        marks = {*marks, *only.marks}
+
+    names = _names_of_then(db, [*([changes] if changes else []), *(part.changes for part in parts)])
+    earlier_games = _named_games(db, earlier_game_ids)
+    contexts = contexts_of(
+        db,
+        [
+            (kind, str(item))
+            for kind, item in [
+                (target_type, target_id),
+                *((part.target_type, part.target_id) for part in parts),
+            ]
+            if item is not None
+        ],
+    )
+
+    def context_with(kind: str, item: UUID | str | None, games: Sequence[UUID]) -> Json:
+        context = dict(contexts.get((kind, str(item)), {}))
+        found = [earlier_games[game_id] for game_id in games if game_id in earlier_games]
+
+        return {**context, "earlier_games": found} if found else context
 
     event = record(
         db,
@@ -202,6 +244,10 @@ def save_event(
         summary=summary,
         changes=changes.as_json(target_type, target_id) if changes else None,
         source=EVENT_SOURCE,
+        outcome=outcome,
+        context=context_with(target_type, target_id, earlier_game_ids) or None,
+        facts=_with_names(facts, changes, names),
+        marks=marks,
     )
 
     for part in parts:
@@ -216,9 +262,80 @@ def save_event(
             changes=part.changes.as_json(part.target_type, part.target_id),
             source=EVENT_SOURCE,
             parent_event_id=event.id,
+            outcome=part.outcome,
+            context=context_with(part.target_type, part.target_id, part.earlier_game_ids) or None,
+            facts=_with_names(part.facts, part.changes, names),
+            marks=part.marks,
         )
 
     return event
+
+
+# ---------------------------------------------------------------- the names in a change
+
+
+def _names_of_then(db: Session, change_sets: Iterable[ChangeSet]) -> dict[str, str]:
+    """The names of all games, playthroughs and recordings in these changes: `{"game:<id>": "Terraria"}`."""
+    ids: dict[str, set[UUID]] = {"game": set(), "playthrough": set(), "recording": set()}
+
+    for change_set in change_sets:
+        for kind, item_id in _named_rows(change_set):
+            ids[kind].add(item_id)
+
+    names = {
+        f"game:{item_id}": title
+        for item_id, title in db.execute(select(Game.id, Game.title).where(Game.id.in_(ids["game"])))
+    }
+    names |= {
+        f"playthrough:{item_id}": title
+        for item_id, title in db.execute(
+            select(Playthrough.id, Playthrough.title).where(Playthrough.id.in_(ids["playthrough"]))
+        )
+    }
+    names |= {f"recording:{item}": name for item, name in recording_names(db, ids["recording"]).items()}
+
+    return names
+
+
+def _named_rows(changes: ChangeSet) -> set[tuple[str, UUID]]:
+    """The games, playthroughs and recordings that these changes are about or lead to."""
+    found: set[tuple[str, UUID]] = set()
+
+    for change in changes.fields:
+        if change.row_type in ("game", "playthrough", "recording"):
+            found.add((change.row_type, UUID(change.row_id)))
+
+        for value in (change.before, change.after):
+            if value is None:
+                continue
+
+            if change.name == "game_id":
+                found.add(("game", value))
+            elif change.name == "merged_into_id":
+                found.add((change.row_type, value))
+            elif change.name in ("recording_id", "home_recording_id"):
+                found.add(("recording", value))
+            elif change.name in ("playthrough_id", EARLIER_PLAYTHROUGH):
+                found.add(("playthrough", value))
+            elif change.name == OWN_PLACE and value["playthrough_id"] is not None:
+                found.add(("playthrough", UUID(value["playthrough_id"])))
+            elif change.name == EARLIER_MEMBERS:
+                found |= {("recording", item) for item in value}
+
+    return found
+
+
+def _with_names(facts: Json, changes: ChangeSet | None, names: Mapping[str, str]) -> Json | None:
+    keys = {f"{kind}:{item_id}" for kind, item_id in _named_rows(changes)} if changes else set()
+    own = {key: names[key] for key in sorted(keys) if key in names}
+
+    return ({**facts, "names": own} if own else facts) or None
+
+
+def _named_games(db: Session, game_ids: Collection[UUID]) -> dict[UUID, Json]:
+    rows = db.execute(select(Game.id, Game.title).where(Game.id.in_(game_ids)))
+
+    return {game_id: {"id": str(game_id), "name": title} for game_id, title in rows}
 
 
 # ---------------------------------------------------------------- fields
@@ -243,6 +360,11 @@ def read_field(row: Base, name: str) -> Any:
 def write_field(row: Base, name: str, value: Any) -> None:
     if name == ACTIVE:
         setattr(row, INACTIVE_COLUMNS[type(row)], None if value else clock.now())
+
+        # In use again, so there is no reason left why it went.
+        if isinstance(row, Playthrough) and value:
+            row.closed_reason = None
+            row.forwards_to_id = None
     elif isinstance(row, Rendition) and name == "recording_id":
         place_rendition(row, value)
     elif isinstance(row, Rendition) and name == EARLIER_CHECK:
@@ -283,6 +405,14 @@ def _set_own_date(recording: Recording, value: Json | None) -> None:
     recording.recorded_local = None if local is None else datetime.fromisoformat(local)
     recording.recorded_precision = value["precision"] if value else None
     recording.recorded_origin = "owner" if value else None
+
+    # Whoever knows more than "chosen" says so afterwards.
+    if value is None:
+        recording.date_answer = None
+        recording.date_answered_at = None
+    elif recording.date_answer is None:
+        recording.date_answer = "chosen"
+        recording.date_answered_at = clock.now()
 
 
 def _own_place(recording: Recording) -> Json | None:

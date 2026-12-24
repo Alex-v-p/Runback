@@ -87,7 +87,8 @@ def test_events_cannot_be_truncated_also_by_a_replica_session(db: Session):
     db.execute(text("SET LOCAL session_replication_role = replica"))
 
     with pytest.raises(IntegrityError, match="append-only"):
-        db.execute(text("TRUNCATE activity_event"))
+        # Without CASCADE the tables that refer to it already refuse.
+        db.execute(text("TRUNCATE activity_event CASCADE"))
 
 
 def test_secrets_inside_values_are_removed(db: Session):

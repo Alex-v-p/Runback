@@ -20,6 +20,7 @@ from sqlalchemy.exc import TimeoutError as NoFreeConnection
 from sqlalchemy.orm import Session
 
 from runback.core import clock
+from runback.core.browser import acting_in
 from runback.core.correlation import correlation
 from runback.core.db import Json, new_session, session_scope
 from runback.jobs import leases
@@ -145,7 +146,7 @@ def run_claimed_job(
     worker_stopping: threading.Event | None = None,
 ) -> None:
     """Runs the job and saves how it ended. Only a database failure is raised."""
-    with correlation(claimed.correlation_id):
+    with correlation(claimed.correlation_id), acting_in(claimed.browser):
         try:
             with _keep_lease(claimed, lease):
                 _run_and_finish(claimed, scratch_root, lease, worker_stopping)

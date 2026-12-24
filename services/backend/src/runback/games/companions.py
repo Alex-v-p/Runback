@@ -9,12 +9,13 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from runback.activity.models import Outcome
 from runback.activity.service import OWNER, Actor
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.names import natural_sort_key
 from runback.games.changes import ChangeSet, save_event
 from runback.games.decisions import Saved, live_game, recording_label, resolve_recording
-from runback.games.link_targets import LinkTargetType
+from runback.games.link_targets import LinkTargetType, link_target
 from runback.games.models import CompanionLink, Playthrough, Recording
 from runback.games.playthroughs import get_playthrough
 from runback.games.reading import game_refs, load_files, visible_recordings
@@ -86,7 +87,9 @@ def decide_link(db: Session, link_id: UUID, *, accept: bool, actor: Actor = OWNE
     else:
         action, text = "companion.rejected", "does not belong there"
 
-    return _save(db, link, entry, action, f"“{entry.name}” {text}.", changes, actor)
+    outcome: Outcome = "rejected" if action == "companion.rejected" else "succeeded"
+
+    return _save(db, link, entry, action, f"“{entry.name}” {text}.", changes, actor, outcome)
 
 
 def _resolve(db: Session, target: LinkTarget) -> tuple[UUID, str]:
@@ -111,7 +114,9 @@ def _save(
     summary: str,
     changes: ChangeSet,
     actor: Actor,
+    outcome: Outcome = "succeeded",
 ) -> Saved:
+    target = link_target(db, link)
     event = save_event(
         db,
         actor=actor,
@@ -121,6 +126,8 @@ def _save(
         target_label=entry.name,
         summary=summary,
         changes=changes,
+        outcome=outcome,
+        facts={"linked_to": {"type": target[0], "id": str(target[1]), "name": target[2]}} if target else {},
     )
 
     return Saved(event.id)

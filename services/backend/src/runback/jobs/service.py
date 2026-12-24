@@ -1,9 +1,8 @@
 """Handing work to the worker and steering it. The job table is the only channel between them."""
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -12,8 +11,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from runback.activity.service import OWNER, Actor, record
+from runback.activity.service import Actor
 from runback.core import clock
+from runback.core.browser import current_browser
 from runback.core.correlation import current_correlation_id
 from runback.core.errors import Conflict, NotFound
 from runback.jobs.contracts import JobHandler
@@ -72,6 +72,7 @@ def enqueue(
     if not isinstance(payload, handler.payload):
         raise TypeError(f"{kind!r} takes a {handler.payload.__name__}")
 
+    browser = current_browser() if requested_by.type == "owner" else None
     add_job = (
         insert(Job)
         .values(
@@ -86,6 +87,8 @@ def enqueue(
             run_after=run_after,
             correlation_id=correlation_id or current_correlation_id(),
             requested_by=_requester(requested_by),
+            device_label=browser.label if browser else None,
+            auth_session_id=browser.auth_session_id if browser else None,
             parent_id=parent_id,
             source_id=source_id,
             target_type=target_type,
@@ -135,11 +138,10 @@ def _exclusive_key(handler: JobHandler, payload: BaseModel, target: str) -> str 
 
 
 # ---------------------------------------------------------------- steering
-# Each of these records one activity event when it changes something, and none when it does not, so
-# a repeated click is not a second decision.
+# None of these writes a line in the history: what the owner asked for has one, and its result shows there.
 
 
-def request_cancel(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+def request_cancel(db: Session, job_id: UUID) -> Job:
     """A running job stops at its next `check_stop`. A finished job stays as it is."""
     job = _lock_job(db, job_id)
     # Also takes back a rerun that was asked for before.
@@ -149,16 +151,18 @@ def request_cancel(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     if job.state in ("queued", "paused"):
         job.state = "cancelled"
         job.finished_at = clock.now()
-        _record_control(db, job, actor, "cancel", "Cancelled background work.")
     elif job.state == "running" and job.cancel_requested_at is None:
+        browser = current_browser()
         job.cancel_requested_at = clock.now()
-        _record_control(db, job, actor, "cancel", "Cancelled background work.")
+        # For the entry about the stop, which the work itself writes.
+        job.device_label = browser.label if browser else None
+        job.auth_session_id = browser.auth_session_id if browser else None
 
     db.flush()
     return job
 
 
-def request_pause(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+def request_pause(db: Session, job_id: UUID) -> Job:
     """A running job pauses at its next `check_stop`."""
     job = _lock_job(db, job_id)
 
@@ -167,24 +171,19 @@ def request_pause(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
 
     if job.state == "queued":
         job.state = "paused"
-        _record_control(db, job, actor, "pause", "Paused background work.")
     elif job.state == "running" and job.pause_requested_at is None:
         job.pause_requested_at = clock.now()
-        _record_control(db, job, actor, "pause", "Paused background work.")
 
     db.flush()
     return job
 
 
-def resume(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+def resume(db: Session, job_id: UUID) -> Job:
     """Also takes back a pause that a running job has not acted on yet."""
     job = _lock_job(db, job_id)
 
     if job.state not in ACTIVE_STATES:
         raise _wrong_state(job, "resumed")
-
-    if job.state == "paused" or job.pause_requested_at is not None:
-        _record_control(db, job, actor, "resume", "Resumed background work.")
 
     if job.state == "paused":
         job.state = "queued"
@@ -195,7 +194,7 @@ def resume(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     return job
 
 
-def retry(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
+def retry(db: Session, job_id: UUID) -> Job:
     """Queues a failed or cancelled job again with fresh attempts. Its checkpoints are kept.
 
     A job that waits for its next automatic try starts right away. One that is already waiting or
@@ -220,13 +219,11 @@ def retry(db: Session, job_id: UUID, *, actor: Actor = OWNER) -> Job:
     else:
         return job
 
-    _record_control(db, job, actor, "retry", "Tried background work again.")
-
     db.flush()
     return job
 
 
-def retry_failed(db: Session, source_id: UUID, *, kind: str | None = None, actor: Actor = OWNER) -> int:
+def retry_failed(db: Session, source_id: UUID, *, kind: str | None = None) -> int:
     """Tries all failed work of a source again, or only one kind of it. Returns how many jobs.
 
     These are the same jobs that `work_by_source` counts as failed.
@@ -248,33 +245,18 @@ def retry_failed(db: Session, source_id: UUID, *, kind: str | None = None, actor
         return 0
 
     _queue_with_fresh_attempts(db, jobs)
-    # One decision of the owner is one event, however many jobs it covers.
-    record(
-        db,
-        actor=actor,
-        action="job.retry",
-        target_type="source",
-        target_id=source_id,
-        summary=f"Tried failed background work again ({len(jobs)}).",
-        changes={"kind": kind, "jobs": len(jobs)},
-        source="jobs",
-    )
 
     return len(jobs)
 
 
-def set_priority(db: Session, job_id: UUID, priority: int, *, actor: Actor = OWNER) -> Job:
+def set_priority(db: Session, job_id: UUID, priority: int) -> Job:
     """Lower runs first. A job that already runs only uses it if it is queued again."""
     job = _lock_job(db, job_id)
 
     if job.state not in ACTIVE_STATES:
         raise _wrong_state(job, "moved in the queue")
 
-    if job.priority != priority:
-        changes = {"priority": {"before": job.priority, "after": priority}}
-        job.priority = priority
-        _record_control(db, job, actor, "priority", "Changed the order of background work.", changes)
-
+    job.priority = priority
     db.flush()
     return job
 
@@ -296,27 +278,6 @@ def _queue_with_fresh_attempts(db: Session, jobs: Sequence[Job]) -> None:
     except IntegrityError as error:
         # The same work was queued by someone else after the caller looked.
         raise _already_active() from error
-
-
-def _record_control(
-    db: Session,
-    job: Job,
-    actor: Actor,
-    action: str,
-    summary: str,
-    changes: Mapping[str, Any] | None = None,
-) -> None:
-    record(
-        db,
-        actor=actor,
-        action=f"job.{action}",
-        target_type="job",
-        target_id=job.id,
-        target_label=job.kind,
-        summary=summary,
-        changes=changes,
-        source="jobs",
-    )
 
 
 # ---------------------------------------------------------------- reading

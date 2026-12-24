@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from runback.core import clock
+from runback.core.db import Json
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.ids import new_id
 from runback.core.pagination import Page
@@ -170,6 +171,7 @@ def add_bookmark(db: Session, given: BookmarkInput) -> BookmarkChange:
         "bookmark.added",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Bookmarked {_describe(db, bookmark)}",
         changes={"title": (None, holder.title), "note": (None, holder.note)},
@@ -338,6 +340,7 @@ def change_bookmark(
         "bookmark.changed",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Changed the bookmark on {_describe(db, bookmark)}",
         changes=changes,
@@ -366,6 +369,7 @@ def remove_bookmark(
         "bookmark.removed",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=summary,
         changes={
@@ -413,6 +417,7 @@ def restore_bookmark(
         "bookmark.restored",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Brought back the bookmark on {_describe(db, bookmark)}",
         changes={"title": (None, holder.title), "note": (None, holder.note)},
@@ -504,6 +509,16 @@ def _live_bookmark(db: Session, bookmark_id: UUID) -> Bookmark:
 
 def _text_holder(db: Session, bookmark: Bookmark) -> Bookmark | Moment:
     return bookmark if bookmark.moment_id is None else db.get_one(Moment, bookmark.moment_id)
+
+
+def _place_of_then(db: Session, bookmark: Bookmark) -> Json:
+    """The second or page, for the sentence. The second is on the clock of the version it was made in."""
+    if bookmark.moment_id is None:
+        return {"content_id": bookmark.content_id, "page_number": bookmark.page_number}
+
+    moment = db.get_one(Moment, bookmark.moment_id)
+
+    return {"content_id": moment.content_id, "position_ms": moment.start_ms}
 
 
 def _describe(db: Session, bookmark: Bookmark) -> str:

@@ -22,6 +22,7 @@ from runback.sources.models import Content, ContentMatch, Dataset, Entry, Source
 from runback.sources.planning import FolderPlace, PathChange, renamed_folders
 
 ACTIVITY_SOURCE = "sources"
+FILES_NAMED_IN_HISTORY = 100
 
 Decision = Literal["accepted", "rejected"]
 UNREACHABLE = ("offline", "denied", "unverified")
@@ -252,6 +253,7 @@ def undo_decision(
 
     restored: list[Entry] = []
     kept: dict[str, list[str]] = {}
+    decision_ids = {match.decision_event_id for match in matches}
 
     for match in matches:
         applied = (match.evidence or {}).get("applied")
@@ -265,6 +267,7 @@ def undo_decision(
 
         match.state = "suggested"
         match.decided_at = None
+        match.decision_event_id = None
         match.evidence = {
             name: value
             for name, value in (match.evidence or {}).items()
@@ -278,11 +281,14 @@ def undo_decision(
         db,
         actor=OWNER,
         action="match.decision_undone",
+        # Empty when it takes back several decisions, or one from before this was kept.
+        corrects_event_id=decision_ids.pop() if len(decision_ids) == 1 else None,
         target_type="content_match",
         target_id=matches[0].id if len(matches) == 1 else None,
         summary=f"Undid the decision on {_files(len(matches))}"
         + (". What you changed since stayed with the earlier files" if kept else ""),
         changes={"match_ids": [match.id for match in matches], "kept_on_earlier_files": kept},
+        facts={"files": _files_of_then(db, matches), "count": len(matches)},
         source=ACTIVITY_SOURCE,
     )
 
@@ -675,12 +681,15 @@ def _record_decision(db: Session, matches: list[ContentMatch], decision: Decisio
         action=f"match.{decision}",
         target_type="content_match",
         target_id=matches[0].id if len(matches) == 1 else None,
+        outcome="rejected" if decision == "rejected" else "succeeded",
         summary=f"{verb} that {_files(len(matches))} may be the same as another",
         changes={"match_ids": [match.id for match in matches]},
+        facts={"files": _files_of_then(db, matches), "count": len(matches)},
         source=ACTIVITY_SOURCE,
     )
 
     for match in matches:
+        match.decision_event_id = parent.id
         applied = (match.evidence or {}).get("applied")
 
         if applied is None or match.entry_id is None:
@@ -699,6 +708,20 @@ def _record_decision(db: Session, matches: list[ContentMatch], decision: Decisio
             source=ACTIVITY_SOURCE,
             parent_event_id=parent.id,
         )
+
+
+def _files_of_then(db: Session, matches: Sequence[ContentMatch]) -> list[Json]:
+    """Both files of the first pairs, by name. A folder can hold thousands; `match_ids` has them all."""
+    some = matches[:FILES_NAMED_IN_HISTORY]
+    entry_ids = {item for match in some for item in (match.entry_id, match.other_entry_id) if item}
+    names = dict(db.execute(select(Entry.id, Entry.name).where(Entry.id.in_(entry_ids))).all())
+
+    return [
+        {"id": str(item), "name": names[item]}
+        for match in some
+        for item in (match.entry_id, match.other_entry_id)
+        if item is not None
+    ]
 
 
 def _files(count: int) -> str:

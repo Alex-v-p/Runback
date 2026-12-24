@@ -187,6 +187,8 @@ def carry_over(
         db,
         actor=OWNER,
         action=CARRIED_OVER,
+        # "Leave them with the earlier version" is a no.
+        outcome="succeeded" if any(moved["moved"].values()) else "rejected",
         target_type="entry",
         target_id=entry.id,
         target_label=entry.name,

@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
+from runback.activity.models import Mark
 from runback.activity.service import OWNER, Actor
 from runback.core.names import natural_sort_key
 from runback.games.changes import ChangeSet, Part, save_event
@@ -53,6 +54,8 @@ KIND_ORDER: tuple[CheckUpKind, ...] = (
     "possible_excerpt",
 )
 
+IN_CHECK_UP: tuple[Mark, ...] = ("check-up",)
+
 
 def list_open_questions(
     db: Session, *, kind: CheckUpKind | None, dismissed: bool, cursor: str | None, limit: int
@@ -91,6 +94,8 @@ def bring_back(db: Session, keys: Sequence[str], *, actor: Actor = OWNER) -> Sav
 
 def _decide(db: Session, keys: Sequence[str], *, away: bool, actor: Actor) -> Saved:
     lock_library(db)
+    # The key of a question tells little once its subject changed.
+    titles = {item.key: item.title for item in _all_questions(db)}
     parts: list[Part] = []
 
     for key in dict.fromkeys(keys):
@@ -103,7 +108,18 @@ def _decide(db: Session, keys: Sequence[str], *, away: bool, actor: Actor) -> Sa
             changes.delete(row)
 
         text = "put away" if away else "brought back"
-        parts.append(Part("check_up_question", key, None, f"A check-up question was {text}.", changes))
+        kind = key.partition(":")[0]
+        parts.append(
+            Part(
+                "check_up_question",
+                key,
+                titles.get(key),
+                f"A check-up question was {text}.",
+                changes,
+                facts={"kind": kind},
+                marks=IN_CHECK_UP,
+            )
+        )
 
     db.flush()
     event = save_event(
@@ -115,6 +131,7 @@ def _decide(db: Session, keys: Sequence[str], *, away: bool, actor: Actor) -> Sa
         target_label=None,
         summary=f"{len(parts)} check-up questions {'put away' if away else 'brought back'}.",
         parts=parts,
+        marks=IN_CHECK_UP,
     )
 
     return Saved(event.id)

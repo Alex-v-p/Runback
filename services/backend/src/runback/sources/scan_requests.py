@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from runback.activity.service import OWNER, Actor, record
+from runback.activity.service import OWNER, Actor
 from runback.jobs.models import Job
 from runback.jobs.service import enqueue
 
@@ -80,23 +80,3 @@ def trigger_of(job: Job, request: ScanRequest) -> ScanTrigger:
 
     # The regular scans are started by the job queue, which gives no reason.
     return next((trigger for trigger in get_args(AppTrigger) if trigger == label), "schedule")
-
-
-def request_scan_as_owner(db: Session, request: ScanRequest, label: str) -> Job:
-    job = request_scan(db, request, by_owner=True)
-    record(
-        db,
-        actor=OWNER,
-        action="scan.requested",
-        target_type=job.target_type or "library",
-        target_id=job.target_id,
-        target_label=label,
-        outcome="pending",
-        summary=f"Asked for a scan of {label}",
-        source="sources",
-        correlation_id=job.correlation_id,
-        # A second click while the scan waits is the same request.
-        idempotency_key=f"scan.requested:{job.id}",
-    )
-
-    return job

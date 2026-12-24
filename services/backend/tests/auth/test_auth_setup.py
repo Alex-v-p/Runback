@@ -156,10 +156,13 @@ def test_setup_is_recorded_without_secrets(client: TestClient, db: Session):
     set_up(client)
 
     events = db.scalars(select(ActivityEvent).order_by(ActivityEvent.id)).all()
-    written = " ".join(f"{event.summary} {event.changes} {event.target_label}" for event in events)
+    written = " ".join(
+        f"{event.summary} {event.changes} {event.facts} {event.context} {event.device_label}"
+        for event in events
+    )
 
     assert [(event.action, event.outcome) for event in events] == [
-        ("auth.setup", "rejected"),
+        ("auth.setup", "failed"),
         ("auth.setup", "succeeded"),
     ]
     assert PASSWORD not in written and SETUP_TOKEN not in written and "wrong-token" not in written
