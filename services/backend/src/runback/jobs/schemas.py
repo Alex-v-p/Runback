@@ -10,6 +10,8 @@ from runback.core.db import Json
 from runback.jobs.models import AttemptOutcome, JobState
 
 HIGHEST_PRIORITY_NUMBER = 1000
+# A screen of a list, with both ids of each file.
+MOST_VISIBLE_FILES = 400
 
 
 class JobSummary(BaseModel):
@@ -23,6 +25,14 @@ class JobSummary(BaseModel):
     progress_total: Annotated[float | None, Field(description="Null while the total is not known.")]
     progress_unit: str | None
     priority: Annotated[int, Field(description="Lower runs first.")]
+    waiting_reason: Annotated[
+        str | None,
+        Field(description="Why a queued job does not start, such as source_offline. Null: its turn."),
+    ]
+    ahead: Annotated[
+        int | None,
+        Field(description="Jobs of the same kind of resource that run or start first. Null: not in line."),
+    ] = None
     attempts: int
     run_after: Annotated[
         datetime | None, Field(description="A queued job does not start before this, such as the next try.")
@@ -75,4 +85,19 @@ class FailedWork(BaseModel):
 
 
 class RetriedJobs(BaseModel):
+    jobs: int
+
+
+class VisibleFiles(BaseModel):
+    target_ids: Annotated[
+        list[UUID],
+        Field(
+            min_length=1,
+            max_length=MOST_VISIBLE_FILES,
+            description="Ids of the files on screen without a picture: content ids, and entry ids.",
+        ),
+    ]
+
+
+class MovedJobs(BaseModel):
     jobs: int

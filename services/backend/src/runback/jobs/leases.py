@@ -21,12 +21,22 @@ from runback.core.db import Json
 from runback.jobs.contracts import LeaseLost
 from runback.jobs.models import AttemptOutcome, Job, JobAttempt, JobState
 from runback.jobs.registry import find_handler
+from runback.jobs.results import record_end
 
 FIRST_RETRY_DELAY = timedelta(seconds=10)
 LONGEST_RETRY_DELAY = timedelta(hours=1)
 
 WORKER_LOST = "worker_lost"
 WORKER_LOST_DETAIL = "The worker stopped before the job was finished."
+
+# Failures that mean the place of a file is away, or that nothing is known about it. Waiting for it
+# uses up no try. By the code a handler raised, with the reason the job then shows while it waits.
+AWAY_REASONS = {
+    "source_offline": "source_offline",
+    "source_denied": "source_denied",
+    "source_unknown": "source_unknown",
+}
+AWAY_WAIT = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,7 @@ def claim_next(
             with db.begin_nested():
                 job.state = "running"
                 job.attempts += 1
+                job.waiting_reason = None
                 job.lease_owner = worker
                 job.lease_token = lease_token
                 job.lease_expires_at = func.clock_timestamp() + lease
@@ -132,7 +143,13 @@ def finish_cancelled(db: Session, claimed: ClaimedJob) -> None:
     _release(db, lock_owned(db, claimed), "cancelled", "cancelled")
 
 
-def finish_stopped(db: Session, claimed: ClaimedJob, outcome: Literal["paused", "interrupted"]) -> None:
+def finish_stopped(
+    db: Session,
+    claimed: ClaimedJob,
+    outcome: Literal["paused", "interrupted"],
+    *,
+    delay: timedelta | None = None,
+) -> None:
     """Ends an attempt that `check_stop` broke off, by what the owner wants now.
 
     The owner may have cancelled or resumed the job since `check_stop` looked.
@@ -145,6 +162,10 @@ def finish_stopped(db: Session, claimed: ClaimedJob, outcome: Literal["paused", 
 
     # Stopping is not a failure, so it does not use up one of the attempts.
     job.max_attempts += 1
+
+    if delay is not None:
+        job.run_after = func.clock_timestamp() + delay
+
     _release(db, job, "paused" if job.pause_requested_at is not None else "queued", outcome)
 
 
@@ -162,12 +183,26 @@ def finish_failed(
     # A stop the owner asked for wins over another try.
     if retryable and job.cancel_requested_at is not None:
         _release(db, job, "cancelled", "cancelled", code, detail)
+    elif retryable and _can_wait_for_source(job, code):
+        job.max_attempts += 1
+        job.run_after = func.clock_timestamp() + (retry_after or AWAY_WAIT)
+        next_state: JobState = "paused" if job.pause_requested_at is not None else "queued"
+        _release(db, job, next_state, "retrying", code, detail)
+        job.waiting_reason = AWAY_REASONS[code]
+        db.flush()
     elif retryable and job.attempts < job.max_attempts:
         job.run_after = func.clock_timestamp() + (retry_after or _backoff(_attempts_used(job)))
-        next_state: JobState = "paused" if job.pause_requested_at is not None else "queued"
+        next_state = "paused" if job.pause_requested_at is not None else "queued"
         _release(db, job, next_state, "retrying", code, detail)
     else:
         _release(db, job, "failed", "failed", code, detail)
+
+
+def _can_wait_for_source(job: Job, code: str) -> bool:
+    """Not for work with a single try: its owner wants the answer now, and asks again."""
+    handler = find_handler(job.kind)
+
+    return code in AWAY_REASONS and handler is not None and handler.max_attempts > 1
 
 
 def _lock_next_claimable(db: Session, resources: Sequence[JobResource]) -> Job | None:
@@ -226,6 +261,7 @@ def _release(
     job.pause_requested_at = None
     job.error_code = error_code
     job.error_detail = error_detail
+    job.waiting_reason = None
 
     is_finished = state in ("succeeded", "failed", "cancelled")
 
@@ -235,7 +271,13 @@ def _release(
     _close_attempt(db, job, outcome, error_code, error_detail)
     db.flush()
 
-    if is_finished and job.rerun_requested_at is not None:
+    if not is_finished:
+        return
+
+    if job.rerun_requested_at is None:
+        record_end(db, job, after_attempt=True)
+    else:
+        # The same work runs once more, and that run tells how it ended.
         _queue_again(db, job)
 
 
