@@ -41,7 +41,7 @@ from runback.worker.loop import WorkerLoop
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = BACKEND_ROOT.parent.parent / "docs" / "handover" / "fixtures"
 
-STORE_NAMES = ("derived", "cache", "scratch", "exports", "saved")
+STORE_NAMES = ("derived", "cache", "scratch", "exports", "saved", "demo_state")
 
 TEST_DATABASE_VARIABLE = "RUNBACK_TEST_DATABASE_URL"
 # A test that waits for its own lock fails instead of hanging the run.

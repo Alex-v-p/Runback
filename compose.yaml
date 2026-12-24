@@ -28,6 +28,7 @@ x-library-volumes: &library-volumes
   - scratch:/data/scratch
   - exports:/data/exports
   - saved:/data/saved
+  - demo-state:/data/demo-state:ro
 
 x-after-setup: &after-setup
   postgres:
@@ -77,6 +78,8 @@ services:
     command: [python, -m, runback.demo]
     volumes:
       - demo-library:/sources
+      # For the demo's installation number, which it keeps outside the library.
+      - demo-state:/data/demo-state
     network_mode: none
     mem_limit: 256m
 
@@ -156,6 +159,7 @@ services:
 volumes:
   postgres:
   demo-library:
+  demo-state:
   derived:
   cache:
   scratch:

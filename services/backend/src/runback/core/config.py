@@ -10,7 +10,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LibraryMode = Literal["demo", "real"]
-DemoLibrary = Literal["mixed-smb", "signal-ridge", "edge-cases"]
+DemoLibrary = Literal["mixed-smb", "signal-ridge", "edge-cases", "large"]
 JobResource = Literal["scan", "media", "cpu", "ai", "render"]
 
 DATABASE_DRIVER = "postgresql+psycopg://"
@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     exports_dir: Path = Path("/data/exports")
     # What the owner chose to keep, such as single frames. Not rebuildable, so part of a backup.
     saved_dir: Path = Path("/data/saved")
+    # The demo's own volume, for the number of its installation. Written by the demo builder only.
+    demo_state_dir: Path = Path("/data/demo-state")
     # Set by compose.real.yaml: a host folder is mounted at `sources_root`, not the demo volume.
     host_sources: bool = False
 
@@ -101,7 +103,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _keep_stores_apart(self) -> Self:
         """Originals must be unreachable from every store the app writes to or cleans up."""
-        folders = {"RUNBACK_SOURCES_ROOT": self.sources_root, **self.writable_stores}
+        folders = {
+            "RUNBACK_SOURCES_ROOT": self.sources_root,
+            "RUNBACK_DEMO_STATE_DIR": self.demo_state_dir,
+            **self.writable_stores,
+        }
 
         for (first_name, first), (second_name, second) in combinations(folders.items(), 2):
             if _overlap(first, second):
