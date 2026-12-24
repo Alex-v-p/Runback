@@ -59,7 +59,7 @@ For irregular historical folder matching, [the blind scan](fixtures/structure/RE
 
 The stack's demo library is chosen with `RUNBACK_DEMO_LIBRARY` in `.env`, one per stack and database. The default, `mixed-smb`, stays small. `large` is for long lists: about 60 made-up games and 5,000 files of about a kilobyte each, over `Recordings` (2021 to 2025) and `Recordings-Archive` (2015 to 2020), generated at the first start in about a minute and never committed. It has a folder with 900 recordings of one game, one with 600 of many, mixed folders, long names and other scripts, byte-identical copies, pictures, PDFs and other files. The videos are still colours with three frames: their length and size in pixels are real, their content is nothing. Reading them all takes the worker a while.
 
-The commands below work on a demo only. They refuse in real mode, without the demo marker in the demo folder, and on any link or other mount inside it. In a worktree, add the stack's Compose options to `docker compose`.
+The demo writes only into its own volume. A new library is built only on a new demo volume, which gets a file from the image; an empty folder of your own is refused. The marker then carries the number of this installation, which is also kept with the saved files (`demo-installation/`). The commands below refuse in real mode, without that marker and number, on a folder that is not on the disk of the demo's volumes, and on any link, network share or other mount in it. A demo stack made before this keeps working, but refuses these commands: remove it with its volumes and start again. In a worktree, add the stack's Compose options to `docker compose`.
 
 **A history** of watching, bookmarks, notes, answers, corrections and undo, made through the same functions as the app. Run it once the first check is done and the worker is quiet; a second run adds nothing.
 
@@ -83,4 +83,4 @@ docker compose exec api python -m runback.demo.states stop-check             # s
 | `swapped` | It holds a few other files, as with another disk |
 | `replaced` | Every file has its name and other bytes |
 
-`--year Recordings-Archive/2018` chooses the year; without it, the newest year of `Recordings` that has files. One year at a time: `restore` first. `restore` also repairs an interrupted command.
+`--year Recordings-Archive/2018` chooses the year; without it, the newest year of `Recordings` that has files. One year at a time: `restore` first. A command that was interrupted is undone by the next run. `restore` checks every file of the year against the list it made before, overwrites nothing that the demo did not make, and deletes nothing that it cannot put back.

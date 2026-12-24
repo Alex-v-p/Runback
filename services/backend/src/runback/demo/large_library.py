@@ -10,7 +10,7 @@ import random
 import struct
 import tempfile
 import zlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -224,13 +224,16 @@ def _add_copies(planner: _Planner) -> None:
 # ---------------------------------------------------------------- writing
 
 
-def write_files(folder: Path, files: Sequence[PlannedFile]) -> None:
+def write_files(
+    folder: Path, files: Sequence[PlannedFile], before_each: Callable[[], None] = lambda: None
+) -> None:
     """Writes below `folder`, which the caller has just made and which is not a share of recordings."""
     with tempfile.TemporaryDirectory() as temporary:
         shapes = {file.shape for file in files if file.shape is not None}
         templates = {shape: _make_template(Path(temporary), shape) for shape in shapes}
 
     for file in files:
+        before_each()
         target = folder / file.path
         target.parent.mkdir(parents=True, exist_ok=True)
         # "x": never over a file that is there, and never through a link.

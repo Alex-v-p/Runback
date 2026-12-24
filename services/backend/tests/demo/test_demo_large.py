@@ -12,6 +12,7 @@ from runback.demo.large_library import (
 )
 from runback.demo.service import build_demo_library
 from tests.conftest import FIXTURES
+from tests.demo.volume import new_demo_volume
 
 
 def test_the_large_plan_has_the_cases_that_pages_need():
@@ -34,7 +35,7 @@ def test_the_large_plan_is_the_same_every_time():
 
 
 def test_the_large_library_is_small_on_disk_and_tells_the_truth_about_length_and_size(stores: Path):
-    sources = stores / "sources"
+    sources = new_demo_volume(stores / "sources")
     files = plan_large_library()
 
     build_demo_library(sources, FIXTURES, "large")

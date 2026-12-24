@@ -10,17 +10,18 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent
 from runback.core.config import get_settings
 from runback.demo import history
-from runback.demo.area import DemoRefused
 from runback.demo.database import require_demo_database
+from runback.demo.proof import DemoRefused
 from runback.demo.service import build_demo_library
 from runback.sources.registration import register_demo_sources
 from runback.sources.scan_requests import ScanRequest, request_scan
+from tests.demo.volume import new_demo_volume
 
 
 @pytest.fixture
 def scanned(db: Session, stores: Path, run_jobs) -> Session:
     settings = get_settings()
-    build_demo_library(stores / "sources", settings.demo_fixtures_dir, "mixed-smb")
+    build_demo_library(new_demo_volume(stores / "sources"), settings.demo_fixtures_dir, "mixed-smb")
     register_demo_sources(db, settings)
     request_scan(db, ScanRequest())
     db.commit()

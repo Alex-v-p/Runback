@@ -12,11 +12,12 @@ from runback.demo.service import build_demo_library
 from runback.sources.models import ScanRun
 from runback.sources.registration import register_demo_sources
 from runback.worker.loop import WorkerLoop
+from tests.demo.volume import new_demo_volume
 
 
 def test_a_check_is_stopped_halfway(committed_database: Engine, stores: Path):
     settings = get_settings()
-    build_demo_library(stores / "sources", settings.demo_fixtures_dir, "mixed-smb")
+    build_demo_library(new_demo_volume(stores / "sources"), settings.demo_fixtures_dir, "mixed-smb")
 
     with session_scope() as db:
         register_demo_sources(db, settings)

@@ -26,6 +26,8 @@ ENV PATH=/opt/venv/bin:$PATH \
 # An empty named volume takes over the owner of the folder it is mounted on.
 RUN useradd --uid 1000 --user-group --no-create-home --home-dir /tmp runback \
   && mkdir -p /sources /data/derived /data/cache /data/scratch /data/exports /data/saved /workspace/services/backend \
+  # A new, empty demo volume takes this over; a mounted folder hides it (runback.demo.proof).
+  && touch /sources/.runback-demo-volume \
   && chown -R runback:runback /sources /data /workspace
 
 WORKDIR /workspace/services/backend

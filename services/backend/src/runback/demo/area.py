@@ -1,8 +1,8 @@
 """The one way for the demo commands to reach a file: a path that is proven to be part of the demo.
 
 A command that changes files must never be able to reach recordings. So every path is checked when
-it is asked for: demo mode, the demo marker, nothing outside the demo folder, no link anywhere on the
-way, and no other disk or mount below it.
+it is asked for: demo mode, what `demo.proof` asks, the marker of this installation, nothing outside
+the demo folder, and no link anywhere on the way.
 """
 
 import os
@@ -13,12 +13,9 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from runback.core.config import Settings
+from runback.demo.proof import DemoRefused, Installation, folder_identity
 from runback.demo.service import MARKER_NAME, DemoMarker
-from runback.sources.mounts import MOUNT_INFO, writable_mounts
-
-
-class DemoRefused(Exception):
-    """A demo command does not run here. Nothing was changed."""
+from runback.sources.mounts import MOUNT_INFO
 
 
 def require_demo_mode(settings: Settings) -> None:
@@ -30,10 +27,14 @@ def require_demo_mode(settings: Settings) -> None:
 class DemoArea:
     settings: Settings
     mount_info: Path = MOUNT_INFO
+    # Of the folder at the start: a later check refuses another one in its place.
+    identity: tuple[int, int] | None = None
 
     @classmethod
     def open(cls, settings: Settings, mount_info: Path = MOUNT_INFO) -> "DemoArea":
-        area = cls(settings, mount_info)
+        require_demo_mode(settings)
+        identity = folder_identity(settings.sources_root, settings.saved_dir, mount_info)
+        area = cls(settings, mount_info, identity)
         area.check()
 
         return area
@@ -42,18 +43,18 @@ class DemoArea:
     def root(self) -> Path:
         return self.settings.sources_root
 
+    @property
+    def installation(self) -> Installation:
+        return Installation(self.settings.saved_dir)
+
     def check(self) -> None:
         require_demo_mode(self.settings)
+        identity = folder_identity(self.root, self.settings.saved_dir, self.mount_info)
 
-        if self.root.is_symlink() or not self.root.is_dir():
-            raise DemoRefused("The demo folder is missing or is a link.")
+        if identity != self.identity:
+            raise DemoRefused("The demo folder was replaced or mounted over.")
 
         self._check_marker()
-        root = self.root.resolve()
-        mounts = writable_mounts(root, self.mount_info.read_text("utf-8", "surrogateescape"))
-
-        if any(mount != root for mount in mounts):
-            raise DemoRefused("Something else is mounted inside the demo folder.")
 
     def path(self, relative: str) -> Path:
         """The full path of `relative`, which may not exist yet."""
@@ -121,3 +122,11 @@ class DemoArea:
 
         if marker.library != self.settings.demo_library:
             raise DemoRefused(f"The folder holds the {marker.library} demo library, not the one set.")
+
+        number = self.installation.read()
+
+        if number is None or marker.installation != number:
+            raise DemoRefused(
+                "This demo library does not belong to this installation. Remove the stack with all its "
+                "volumes and start again."
+            )

@@ -25,8 +25,9 @@ from runback.activity import undo as activity_undo
 from runback.activity.service import APP, OWNER, find_by_idempotency_key, record
 from runback.core.config import get_settings
 from runback.core.db import session_scope
-from runback.demo.area import DemoArea, DemoRefused
+from runback.demo.area import DemoArea
 from runback.demo.database import connected, demo_source_ids
+from runback.demo.proof import DemoRefused
 from runback.games import decisions
 from runback.games.service import REFRESH_JOB
 from runback.jobs.service import find_jobs

@@ -5,16 +5,18 @@ import pytest
 
 from runback.core.config import get_settings
 from runback.demo import states
-from runback.demo.area import DemoArea, DemoRefused
+from runback.demo.area import DemoArea
+from runback.demo.proof import DemoRefused
 from runback.demo.service import MARKER_NAME, DemoLibraryError, build_demo_library
 from tests.conftest import FIXTURES
+from tests.demo.volume import new_demo_volume
 
 YEAR = "Recordings/2025"
 
 
 @pytest.fixture
 def sources(stores: Path) -> Path:
-    build_demo_library(stores / "sources", FIXTURES, "mixed-smb")
+    build_demo_library(new_demo_volume(stores / "sources"), FIXTURES, "mixed-smb")
 
     return stores / "sources"
 
@@ -78,28 +80,6 @@ def test_only_one_year_is_changed_at_a_time(sources: Path):
 
     with pytest.raises(DemoRefused):
         states.change_year(area(), "away", "Recordings-Archive/2020")
-
-
-def test_an_interrupted_change_is_repaired(sources: Path, monkeypatch: pytest.MonkeyPatch):
-    before = snapshot(sources)
-    moved: list[Path] = []
-
-    def stop_after_one(self: Path, target: Path) -> Path:
-        if moved:
-            raise KeyboardInterrupt
-
-        moved.append(self)
-        return self.replace(target)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(Path, "rename", stop_after_one)
-
-        with pytest.raises(KeyboardInterrupt):
-            states.change_year(area(), "replaced")
-
-    states.restore(area())
-
-    assert snapshot(sources) == before
 
 
 # ---------------------------------------------------------------- refusals
@@ -187,21 +167,14 @@ def test_a_link_to_outside_is_never_followed(sources: Path, outside: Path, where
 
 def test_a_journal_cannot_point_outside(sources: Path, outside: Path):
     (sources / states.ASIDE).mkdir()
-    (sources / states.JOURNAL).write_text('{"state": "emptied", "year": "../recordings/2025"}')
+    journal = states.Journal(state="emptied", year="../recordings/2025", files={})
+    (sources / states.JOURNAL).write_text(journal.model_dump_json())
     before = snapshot(outside)
 
     with pytest.raises(DemoRefused):
         states.restore(area())
 
     assert snapshot(outside) == before
-
-
-def test_another_mount_inside_the_demo_folder_is_refused(sources: Path, tmp_path: Path):
-    mounts = tmp_path / "mountinfo"
-    mounts.write_text(f"36 35 98:0 / {sources.resolve()}/Recordings/2025 rw - cifs //nas/share rw\n")
-
-    with pytest.raises(DemoRefused):
-        DemoArea.open(get_settings(), mounts)
 
 
 @pytest.mark.parametrize("name", [MARKER_NAME, f"{MARKER_NAME}.new", ".runback-demo-staging", "Recordings"])

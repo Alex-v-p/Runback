@@ -77,6 +77,8 @@ services:
     command: [python, -m, runback.demo]
     volumes:
       - demo-library:/sources
+      # For the demo's installation number, which it keeps outside the library.
+      - saved:/data/saved
     network_mode: none
     mem_limit: 256m
 

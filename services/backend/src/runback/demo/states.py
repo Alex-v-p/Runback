@@ -7,10 +7,12 @@
 `away`, `refused`, `emptied`, `swapped`, `replaced` and `restore` change files, so they run in the
 `demo-library` service, the only one that may write to the demo volume. The app notices at its next
 check. `--year Recordings/2023` picks the year; without it, the newest year of the first share that has files.
-One year at a time: `restore` first.
+One year at a time: `restore` first, and one command at a time.
 
 What is moved waits in a hidden folder beside the shares, with a journal that is written before the
-first change, so `restore` also repairs a command that was interrupted.
+first change and lists every file of the year with its checksum. A command that was interrupted is
+undone by the next run. `restore` overwrites nothing that the demo did not make itself, and deletes
+nothing that it cannot put back.
 
 `stop-check` needs the database and a running worker: it starts a check of the demo sources and
 stops it while it runs, through `sources.scan_requests.request_scan`, `jobs.service.get_job` and
@@ -18,22 +20,24 @@ stops it while it runs, through `sources.scan_requests.request_scan`, `jobs.serv
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import re
-import shutil
 import sys
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from runback.core.config import get_settings
 from runback.core.db import session_scope
-from runback.demo.area import DemoArea, DemoRefused
+from runback.demo.area import DemoArea
 from runback.demo.database import connected, demo_source_ids
 from runback.demo.large_library import unique_tail
+from runback.demo.proof import DemoRefused
 from runback.demo.service import DEMO_SHARES
 from runback.jobs.service import get_job, request_cancel
 from runback.sources.scan_requests import ScanRequest, request_scan
@@ -43,6 +47,8 @@ logger = logging.getLogger("runback.demo")
 ASIDE = ".runback-demo-aside"
 JOURNAL = f"{ASIDE}/journal.json"
 OTHER_DISK = "Another disk"
+# A file that is being written, before it is renamed into place.
+PENDING = "pending"
 # Far above any serial number of the large library, so these bytes are new.
 NEW_SERIAL = 900_000_000
 
@@ -52,94 +58,284 @@ POLL_SECONDS = 0.02
 State = Literal["away", "refused", "emptied", "swapped", "replaced"]
 
 
+class Original(BaseModel):
+    size: int
+    sha256: str
+
+
 class Journal(BaseModel):
-    """What was done to which year. `names` and `files` are relative to the year."""
+    """What is done to which year. `names` and `files` are relative to the year."""
 
     state: State
     year: str
+    # Every file of the year before the change: restore proves that each is back.
+    files: dict[str, Original]
     # Moved out of the year folder.
     names: list[str] = []
-    # Given other bytes; the originals are aside under the same path.
-    files: list[str] = []
     mode: int | None = None
+    # The folder that `swapped` adds.
+    made: str | None = None
+    # False while a change or a restore is under way: the next run finishes undoing it.
+    done: bool = False
 
 
 def change_year(area: DemoArea, state: State, year: str | None = None) -> str:
     """Returns the year that is in trouble now."""
-    if area.path(JOURNAL).exists():
-        raise DemoRefused("A year is changed already. Run `restore` first.")
+    with area.installation.locked():
+        journal = _read_journal(area)
 
-    year = _checked_year(area, year or _newest_year(area))
-    journal = Journal(state=state, year=year)
+        if journal is not None:
+            if journal.done:
+                raise DemoRefused("A year is changed already. Run `restore` first.")
 
-    # Looks at the whole year first: with a link anywhere in it, nothing is touched at all.
-    files = area.files_below(year)
+            _undo(area, journal)
 
-    if state in ("emptied", "swapped"):
-        journal.names = area.children(year)
-    elif state == "replaced":
-        journal.files = files
-    elif state == "refused":
-        journal.mode = area.path(year).stat().st_mode & 0o7777
-
-    _make_folders(area, ASIDE)
-    _write_journal(area, journal)
-
-    if state == "away":
-        _make_folders(area, f"{ASIDE}/{year.rpartition('/')[0]}")
-        area.path(year).rename(area.path(f"{ASIDE}/{year}"))
-    elif state == "refused":
-        area.path(year).chmod(0)
-    elif state == "replaced":
-        _replace_files(area, journal)
-    else:
-        _move_aside(area, journal)
-
-        if state == "swapped":
-            _put_other_disk(area, journal)
+        _remove_empty_aside(area)
+        year = _checked_year(area, year or _newest_year(area))
+        journal = _plan(area, state, year)
+        _make_folders(area, ASIDE)
+        _write_journal(area, journal)
+        _apply(area, journal)
+        journal.done = True
+        _write_journal(area, journal)
 
     return year
 
 
 def restore(area: DemoArea) -> str | None:
-    """Returns the year that is back, or None when nothing was changed. Safe to repeat."""
-    journal_file = area.path(JOURNAL)
+    """Returns the year that is back, or None when nothing was changed. Safe to repeat.
 
-    if not journal_file.is_file():
-        return None
+    It looks at everything first and refuses when an original is missing or altered, or something
+    stands where an original has to go. It removes only what a demo command made itself.
+    """
+    with area.installation.locked():
+        journal = _read_journal(area)
 
-    journal = Journal.model_validate_json(journal_file.read_bytes())
+        if journal is None:
+            _remove_empty_aside(area)
+            return None
+
+        journal.done = False
+        _write_journal(area, journal)
+        _undo(area, journal)
+
+    return journal.year
+
+
+# ---------------------------------------------------------------- changing
+
+
+def _plan(area: DemoArea, state: State, year: str) -> Journal:
+    # Looks at the whole year first: with a link anywhere in it, nothing is touched at all.
+    files = {name: _original(area.path(f"{year}/{name}")) for name in area.files_below(year)}
+    journal = Journal(state=state, year=year, files=files)
+
+    if state in ("emptied", "swapped"):
+        journal.names = area.children(year)
+    elif state == "refused":
+        journal.mode = area.path(year).stat().st_mode & 0o7777
+
+    if state == "swapped":
+        journal.made = OTHER_DISK
+        number = 1
+
+        while journal.made in journal.names:
+            number += 1
+            journal.made = f"{OTHER_DISK} {number}"
+
+    return journal
+
+
+def _apply(area: DemoArea, journal: Journal) -> None:
+    year = journal.year
+
+    if journal.state == "away":
+        _make_folders(area, f"{ASIDE}/{year.rpartition('/')[0]}")
+        area.path(year).rename(area.path(f"{ASIDE}/{year}"))
+    elif journal.state == "refused":
+        area.path(year).chmod(0)
+    elif journal.state == "replaced":
+        for number, name in enumerate(journal.files):
+            _replace_file(area, f"{year}/{name}", number)
+    else:
+        _make_folders(area, f"{ASIDE}/{year}")
+
+        for name in journal.names:
+            area.path(f"{year}/{name}").rename(area.path(f"{ASIDE}/{year}/{name}"))
+
+        if journal.made is not None:
+            _make_folders(area, f"{year}/{journal.made}")
+
+            for name, content in _other_disk_files():
+                _write_new(area, f"{year}/{journal.made}/{name}", content)
+
+
+def _replace_file(area: DemoArea, relative: str, number: int) -> None:
+    """The file keeps its name and gets other bytes, as after encoding a year again."""
+    _make_folders(area, f"{ASIDE}/{relative}".rpartition("/")[0])
+    aside = area.path(f"{ASIDE}/{relative}")
+    area.path(relative).rename(aside)
+    _write_new(area, relative, _replacement(aside, relative, number))
+
+
+def _replacement(original: Path, name: str, number: int) -> bytes:
+    extension = name.rpartition(".")[2].lower()
+
+    return original.read_bytes() + unique_tail(extension, NEW_SERIAL + number)
+
+
+def _other_disk_files() -> list[tuple[str, bytes]]:
+    return [
+        (f"Note {number}.txt", f"Made-up file {number} of another disk.\n".encode()) for number in (1, 2, 3)
+    ]
+
+
+def _write_new(area: DemoArea, relative: str, content: bytes) -> None:
+    """Appears whole or not at all, and never over something that is there."""
+    pending = area.path(f"{ASIDE}/{PENDING}")
+    pending.unlink(missing_ok=True)
+
+    with pending.open("xb") as output:
+        output.write(content)
+
+    target = area.path(relative)
+
+    if target.exists():
+        raise DemoRefused(f"{relative} is in the way.")
+
+    pending.rename(target)
+
+
+# ---------------------------------------------------------------- putting back
+
+
+def _undo(area: DemoArea, journal: Journal) -> None:
     # The journal is a file in the demo folder, but is checked like anything else that names a path.
     year = _checked_year_name(area, journal.year)
     aside = f"{ASIDE}/{year}"
 
+    if journal.state == "refused":
+        # First: nothing can be looked at before.
+        area.path(year).chmod(journal.mode or 0o755)
+
+    _check_before_putting_back(area, journal)
+
     if journal.state == "away":
         if area.path(aside).is_dir():
-            area.path(year).parent.mkdir(exist_ok=True)
+            _make_folders(area, year.rpartition("/")[0])
             area.path(aside).rename(area.path(year))
-    elif journal.state == "refused":
-        area.path(year).chmod(journal.mode or 0o755)
     elif journal.state == "replaced":
         for name in journal.files:
             if area.path(f"{aside}/{name}").is_file():
                 area.path(f"{aside}/{name}").replace(area.path(f"{year}/{name}"))
-    else:
-        # A year that had a folder of this name itself keeps it.
-        is_ours = journal.state == "swapped" and OTHER_DISK not in journal.names
-
-        if is_ours and area.path(f"{year}/{OTHER_DISK}").is_dir():
-            # Refuses on a link below, before anything is removed.
-            area.files_below(f"{year}/{OTHER_DISK}")
-            shutil.rmtree(area.path(f"{year}/{OTHER_DISK}"))
+    elif journal.state != "refused":
+        _remove_other_disk(area, journal)
 
         for name in journal.names:
             if area.path(f"{aside}/{name}").exists():
                 area.path(f"{aside}/{name}").rename(area.path(f"{year}/{name}"))
 
-    area.files_below(ASIDE)
-    shutil.rmtree(area.path(ASIDE))
+    for name, original in journal.files.items():
+        _require_original(area, f"{year}/{name}", original)
 
-    return year
+    _finish(area)
+
+
+def _check_before_putting_back(area: DemoArea, journal: Journal) -> None:
+    """Before the first change: every original is here and unaltered, and nothing is in its way."""
+    year = journal.year
+    aside = f"{ASIDE}/{year}"
+
+    for number, (name, original) in enumerate(journal.files.items()):
+        is_aside = area.path(f"{aside}/{name}").exists()
+        _require_original(area, f"{aside}/{name}" if is_aside else f"{year}/{name}", original)
+        target = area.path(f"{year}/{name}")
+
+        if journal.state == "replaced" and is_aside and target.exists():
+            replacement = _replacement(area.path(f"{aside}/{name}"), name, number)
+
+            if not target.is_file() or target.read_bytes() != replacement:
+                raise DemoRefused(f"{year}/{name} changed since, so it is not overwritten.")
+
+    if journal.state == "away" and area.path(aside).is_dir() and area.path(year).exists():
+        raise DemoRefused(f"{year} is there again, so it is not overwritten.")
+
+    for name in journal.names:
+        if area.path(f"{aside}/{name}").exists() and area.path(f"{year}/{name}").exists():
+            raise DemoRefused(f"{year}/{name} is in the way of the one that was moved.")
+
+    if journal.made is not None and area.path(f"{year}/{journal.made}").exists():
+        ours = dict(_other_disk_files())
+
+        for name in area.children(f"{year}/{journal.made}"):
+            path = area.path(f"{year}/{journal.made}/{name}")
+
+            if name not in ours or not path.is_file() or path.read_bytes() != ours[name]:
+                raise DemoRefused(f"{year}/{journal.made}/{name} is not from the demo, so it stays.")
+
+
+def _remove_other_disk(area: DemoArea, journal: Journal) -> None:
+    """Only the files that `swapped` wrote, which were just compared."""
+    folder = f"{journal.year}/{journal.made}"
+
+    if journal.made is None or not area.path(folder).is_dir():
+        return
+
+    for name in area.children(folder):
+        area.path(f"{folder}/{name}").unlink()
+
+    area.path(folder).rmdir()
+
+
+def _finish(area: DemoArea) -> None:
+    """Removes the journal and the folders that are empty now. Never a file that was not put back."""
+    area.path(f"{ASIDE}/{PENDING}").unlink(missing_ok=True)
+    left = [name for name in area.files_below(ASIDE) if name not in ("journal.json", "journal.json.new")]
+
+    if left:
+        raise DemoRefused(f"Files are still in {ASIDE} and stay there: {', '.join(left[:5])}")
+
+    area.path(f"{JOURNAL}.new").unlink(missing_ok=True)
+    area.path(JOURNAL).unlink()
+    _remove_empty_aside(area)
+
+
+def _remove_empty_aside(area: DemoArea) -> None:
+    """Without a journal the hidden folder holds no originals; `rmdir` would fail if it did."""
+    if not area.path(ASIDE).is_dir():
+        return
+
+    area.path(f"{ASIDE}/{PENDING}").unlink(missing_ok=True)
+    area.path(f"{JOURNAL}.new").unlink(missing_ok=True)
+
+    if area.files_below(ASIDE):
+        raise DemoRefused(f"There are files in {ASIDE} without a journal. Look at them first.")
+
+    _remove_empty_folders(area, ASIDE)
+
+
+def _remove_empty_folders(area: DemoArea, relative: str) -> None:
+    for name in area.children(relative):
+        _remove_empty_folders(area, f"{relative}/{name}")
+
+    area.path(relative).rmdir()
+
+
+def _original(path: Path) -> Original:
+    with path.open("rb") as content:
+        digest = hashlib.file_digest(content, "sha256")
+
+    return Original(size=path.stat().st_size, sha256=digest.hexdigest())
+
+
+def _require_original(area: DemoArea, relative: str, original: Original) -> None:
+    path = area.path(relative)
+
+    if not path.is_file() or _original(path) != original:
+        raise DemoRefused(f"{relative} is missing or altered. Nothing is removed; look at it first.")
+
+
+# ---------------------------------------------------------------- choosing and remembering
 
 
 def _newest_year(area: DemoArea) -> str:
@@ -174,6 +370,21 @@ def _checked_year_name(area: DemoArea, year: str) -> str:
     return year
 
 
+def _read_journal(area: DemoArea) -> Journal | None:
+    path = area.path(JOURNAL)
+
+    if not path.exists():
+        return None
+
+    try:
+        return Journal.model_validate_json(path.read_bytes())
+    except ValidationError as error:
+        raise DemoRefused(
+            f"{JOURNAL} in the demo folder is damaged, so nothing is changed. The originals are still in "
+            f"{ASIDE}. Remove the demo stack with its volumes to start again."
+        ) from error
+
+
 def _write_journal(area: DemoArea, journal: Journal) -> None:
     temporary = area.path(f"{JOURNAL}.new")
     temporary.unlink(missing_ok=True)
@@ -190,39 +401,6 @@ def _make_folders(area: DemoArea, relative: str) -> None:
     for part in relative.split("/"):
         path = f"{path}/{part}" if path else part
         area.path(path).mkdir(exist_ok=True)
-
-
-def _move_aside(area: DemoArea, journal: Journal) -> None:
-    _make_folders(area, f"{ASIDE}/{journal.year}")
-
-    for name in journal.names:
-        area.path(f"{journal.year}/{name}").rename(area.path(f"{ASIDE}/{journal.year}/{name}"))
-
-
-def _put_other_disk(area: DemoArea, journal: Journal) -> None:
-    """A few files that the library never saw, as when another disk is in the same drive."""
-    area.path(f"{journal.year}/{OTHER_DISK}").mkdir()
-
-    for number in range(1, 4):
-        path = area.path(f"{journal.year}/{OTHER_DISK}/Note {number}.txt")
-
-        with path.open("x", encoding="utf-8") as output:
-            output.write(f"Made-up file {number} of another disk.\n")
-
-
-def _replace_files(area: DemoArea, journal: Journal) -> None:
-    """Every file keeps its name and gets other bytes, as after encoding a year again."""
-    for number, name in enumerate(journal.files):
-        original = area.path(f"{journal.year}/{name}")
-        folder = f"{ASIDE}/{journal.year}/{name}".rpartition("/")[0]
-        _make_folders(area, folder)
-        aside = area.path(f"{ASIDE}/{journal.year}/{name}")
-        original.rename(aside)
-
-        extension = name.rpartition(".")[2].lower()
-
-        with area.path(f"{journal.year}/{name}").open("xb") as output:
-            output.write(aside.read_bytes() + unique_tail(extension, NEW_SERIAL + number))
 
 
 def stop_check() -> bool:

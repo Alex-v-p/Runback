@@ -18,6 +18,7 @@ from runback.sources.models import Dataset, ScanRun
 from runback.sources.registration import register_demo_sources
 from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan
 from runback.worker.loop import LEASE, WorkerLoop
+from tests.demo.volume import new_demo_volume
 
 
 class Waited(Exception):
@@ -55,7 +56,7 @@ def test_two_scans_of_one_dataset_never_run_together(
     committed_database: Engine, stores: Path, monkeypatch: pytest.MonkeyPatch
 ):
     settings = get_settings()
-    build_demo_library(stores / "sources", settings.demo_fixtures_dir, "mixed-smb")
+    build_demo_library(new_demo_volume(stores / "sources"), settings.demo_fixtures_dir, "mixed-smb")
     monkeypatch.setattr(features, "CONTENT_LISTENERS", [])
     first, second = (
         WorkerLoop(name=name, resources=["scan"], scratch_root=stores / "scratch")

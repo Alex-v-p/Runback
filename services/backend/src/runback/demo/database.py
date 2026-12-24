@@ -12,7 +12,7 @@ from runback.core.config import get_settings
 from runback.core.db import configure_database, create_database_engine, session_scope
 from runback.core.errors import StartupRefused
 from runback.core.library_mode import ensure_library_mode
-from runback.demo.area import DemoRefused
+from runback.demo.proof import DemoRefused
 from runback.demo.service import DEMO_SHARES
 from runback.sources.models import Source
 

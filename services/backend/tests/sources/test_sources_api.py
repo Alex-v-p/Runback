@@ -23,6 +23,7 @@ from runback.sources.jobs import REACHABILITY_KIND, ReachabilityRequest
 from runback.sources.models import Source
 from runback.sources.registration import register_demo_sources
 from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan
+from tests.demo.volume import new_demo_volume
 from tests.sources.conftest import (
     ARCHIVE,
     LOOKOUT,
@@ -470,4 +471,4 @@ def test_the_demo_registers_its_sources_once(committed_database, shares_on_disk,
 
 @pytest.fixture
 def shares_on_disk(stores) -> None:
-    build_demo_library(stores / "sources", get_settings().demo_fixtures_dir, "mixed-smb")
+    build_demo_library(new_demo_volume(stores / "sources"), get_settings().demo_fixtures_dir, "mixed-smb")
