@@ -11,6 +11,13 @@ from runback.core.db import Base, Json
 from runback.core.ids import new_id
 from runback.library import indexes as indexes  # Registers them with the tables they are on.
 
+# Which bookmarks on a file or page count as being there. One that was left behind in an earlier version of
+# the file does not, so that the owner can mark that version again when it comes back.
+LIVE_ON_FILE = (
+    "deleted_at IS NULL AND left_behind_at IS NULL AND entry_id IS NOT NULL AND page_number IS NULL"
+)
+LIVE_ON_PAGE = "deleted_at IS NULL AND left_behind_at IS NULL AND page_number IS NOT NULL"
+
 
 class Bookmark(Base):
     """The owner's mark on a moment, a whole file or one page of a PDF.
@@ -55,7 +62,7 @@ class Bookmark(Base):
             unique=True,
             # Without a content the file was not checked yet, and one such bookmark is enough.
             postgresql_nulls_not_distinct=True,
-            postgresql_where=text("deleted_at IS NULL AND entry_id IS NOT NULL AND page_number IS NULL"),
+            postgresql_where=text(LIVE_ON_FILE),
         ),
         Index(
             "uq_bookmark_live_page",
@@ -63,7 +70,7 @@ class Bookmark(Base):
             "content_id",
             "page_number",
             unique=True,
-            postgresql_where=text("deleted_at IS NULL AND page_number IS NOT NULL"),
+            postgresql_where=text(LIVE_ON_PAGE),
         ),
     )
 

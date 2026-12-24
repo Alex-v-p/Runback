@@ -11,7 +11,7 @@ from runback.activity.models import ActivityEvent
 from runback.core import clock
 from runback.core.db import session_scope
 from runback.documents.models import DocumentInfo
-from runback.library.bookmarks import BookmarkInput, add_bookmark
+from runback.library.bookmarks import BookmarkInput, add_bookmark, restore_bookmark
 from runback.library.models import Bookmark, Note
 from runback.moments.models import Moment
 from runback.sources.models import Content
@@ -214,6 +214,37 @@ def test_bookmarks_follow_a_rename_and_a_move(share, build, mark, listed):
         ("2025/Terraria/Run B/Notes.pdf", 2),
     ]
     assert not any(row["earlier_version"] for row in listed())
+
+
+@pytest.mark.parametrize(("path", "page"), [(PICTURE, {}), (PDF, {"page_number": 2})])
+def test_a_version_that_comes_back_can_be_marked_again(api, share, build, mark, path: str, page: dict):
+    """A, then B with the marks carried over, then A again with new marks, and those carried over as well."""
+    entry = share[path]
+    first = build.db.get_one(Content, entry.content_id)
+    second = build.content(first.media_kind)
+
+    if path == PDF:
+        build.describe_pdf(second.id, ["One", "Two"])
+
+    def leave_behind(bookmark: dict) -> None:
+        build.db.get_one(Bookmark, UUID(bookmark["id"])).left_behind_at = clock.now()
+        build.db.flush()
+
+    seen = set()
+
+    for content in (second, first, second):
+        marked = mark(entry, **page)["bookmark"]
+        seen.add(marked["id"])
+        assert mark(entry, **page)["bookmark"]["id"] == marked["id"]
+        leave_behind(marked)
+        build.replace(entry, content)
+
+    # Removed and brought back, next to the one that was left behind in the same version.
+    last = mark(entry, **page)["bookmark"]
+    api("DELETE", f"/bookmarks/{last['id']}")
+    restore_bookmark(build.db, UUID(last["id"]))
+
+    assert len({*seen, last["id"]}) == 4
 
 
 def test_a_bookmark_on_a_hidden_or_missing_file_stays_listed(share, build, mark, listed):

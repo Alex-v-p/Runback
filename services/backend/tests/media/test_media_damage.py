@@ -4,7 +4,7 @@ import io
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +20,8 @@ from runback.jobs.service import enqueue
 from runback.media import processing, service
 from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan
 from runback.media.ffmpeg import FFmpegTools
-from runback.media.jobs import RETRY_JOB, RetryPayload
+from runback.media.jobs import CLEAN_JOB, RETRY_JOB, CleanPayload, RetryPayload
+from runback.media.models import DerivedAsset
 from runback.media.pictures import sheet_key
 from runback.media.ranges import Span
 from runback.sources.local import LocalFileSource
@@ -588,6 +589,117 @@ def test_a_version_is_made_again_when_a_check_finds_damage_later(
     assert (after["state"], after["is_outdated"]) == ("ready", False)
     assert after["gaps"][0]["start_ms"] == 5000
     assert file_of(signed_in_client, after) != old_file
+
+
+def add_second_preview(db: Session, stores: Path, content_id: UUID, *, is_chosen: bool) -> DerivedAsset:
+    """Beside the one that is there, with the same key. Its file is named by that key, as all were before."""
+    db.expire_all()
+    [first] = service.get_assets(db, content_id, "preview")
+    first.is_chosen = not is_chosen
+    db.flush()
+    second = DerivedAsset(
+        content_id=content_id,
+        kind="preview",
+        config_key=first.config_key,
+        number=2,
+        is_chosen=is_chosen,
+        state="ready",
+        store="derived",
+        relative_path=f"media/{content_id}/preview/{first.config_key}-{uuid4()}.mp4",
+        mime_type="video/mp4",
+        size_bytes=6,
+        detail=first.detail,
+    )
+    db.add(second)
+    db.commit()
+    (stores / "derived" / str(second.relative_path)).write_bytes(b"second")
+
+    return second
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_two_previews_side_by_side_survive_all_work(
+    db: Session,
+    signed_in_client: TestClient,
+    run_jobs,
+    stores: Path,
+    outdated_version: tuple[UUID, dict[str, Any]],
+    monkeypatch,
+    fails: bool,
+):
+    content_id, version = outdated_version
+    second = add_second_preview(db, stores, content_id, is_chosen=False)
+    second_file = service.asset_file(second)
+    assert second_file is not None
+
+    if fails:
+
+        def fail(*_arguments: object, **_options: object) -> None:
+            raise MediaToolError("tool_failed", "Broken.")
+
+        monkeypatch.setattr(FFmpegTools, "make_preview", fail)
+
+    # Makes the chosen one again. Then everything else that works on this video or on the stores.
+    after = make_version(signed_in_client, content_id, run_jobs)
+    assert (after["preview_id"], after["is_outdated"]) == (version["preview_id"], fails)
+
+    # The same job once more: "already done", which cleans up after itself again.
+    enqueue(
+        db,
+        service.PREVIEW_JOB,
+        service.AssetPayload(asset_id=UUID(version["preview_id"])),
+        dedupe_key="once more",
+        requested_by=APP,
+    )
+    enqueue(
+        db,
+        service.PICTURES_JOB,
+        service.ContentPayload(content_id=content_id),
+        dedupe_key="once more",
+        requested_by=APP,
+    )
+    enqueue(db, CLEAN_JOB, CleanPayload(), dedupe_key="cache", requested_by=APP)
+    enqueue(db, RETRY_JOB, RetryPayload(), dedupe_key="retry", requested_by=APP)
+    db.commit()
+    signed_in_client.post(f"/api/media/{content_id}/full-check")
+    run_jobs()
+
+    db.expire_all()
+    first, second = service.get_assets(db, content_id, "preview")
+    assert [(item.number, item.is_chosen, item.state) for item in (first, second)] == [
+        (1, True, "ready"),
+        (2, False, "ready"),
+    ]
+    assert second_file.read_bytes() == b"second"
+    # Only the file that was replaced is gone.
+    folder = second_file.parent
+    assert {item.name for item in folder.iterdir()} == {
+        Path(str(item.relative_path)).name for item in (first, second)
+    }
+
+
+def test_work_on_a_preview_goes_by_its_id(
+    db: Session,
+    signed_in_client: TestClient,
+    run_jobs,
+    stores: Path,
+    outdated_version: tuple[UUID, dict[str, Any]],
+):
+    """The second one is chosen, plays, and is made again. The first is not touched."""
+    content_id, version = outdated_version
+    old_file = file_of(signed_in_client, version)
+    second_id = add_second_preview(db, stores, content_id, is_chosen=True).id
+    assert default_version(signed_in_client, content_id)["preview_id"] == str(second_id)
+
+    after = make_version(signed_in_client, content_id, run_jobs)
+
+    assert (after["preview_id"], after["is_outdated"]) == (str(second_id), False)
+    assert file_of(signed_in_client, after) != b"second"
+    assert file_of(signed_in_client, version) == old_file
+    db.expire_all()
+    first, second = service.get_assets(db, content_id, "preview")
+    assert first.made_at is not None and second.made_at is not None
+    assert first.made_at < second.made_at
 
 
 def test_an_outdated_version_stays_when_making_it_again_fails(
