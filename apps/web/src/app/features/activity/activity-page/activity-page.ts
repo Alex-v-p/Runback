@@ -6,6 +6,7 @@ import {
   ElementRef,
   computed,
   inject,
+  signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -23,12 +24,16 @@ import { ActivityRow } from '../activity-line/activity-row';
 import { ActivityStore } from '../activity.store';
 import { ActivityEntryPanel } from '../entry/entry-panel';
 import { ActivityEnd } from './activity-end';
+import { aboutName } from './filters/about-name';
+import { ActivityFilters } from './filters/activity-filters';
+import type { Thing } from './filters/anything-search';
 
 @Component({
   selector: 'app-activity-page',
   imports: [
     ActivityEnd,
     ActivityEntryPanel,
+    ActivityFilters,
     ActivityRow,
     Button,
     Icon,
@@ -61,6 +66,20 @@ export class ActivityPage {
   );
 
   protected readonly nothingYet = computed(() => this.isEmpty() && !this.store.narrowed());
+
+  /** The thing that was picked under Anything, until a line about it says its name. */
+  protected readonly picked = signal<Thing | null>(null);
+
+  protected readonly aboutName = computed(() => {
+    const { about } = this.store.query();
+    const picked = this.picked();
+
+    if (!about) {
+      return '';
+    }
+
+    return picked?.about === about ? picked.name : aboutName(about, this.list.items());
+  });
 
   protected readonly newWords = computed(() => {
     const count = this.list.newCount();

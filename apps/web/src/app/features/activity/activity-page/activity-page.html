@@ -15,6 +15,18 @@
   />
 }
 
+@if (!nothingYet()) {
+  <app-activity-filters
+    [query]="store.query()"
+    [aboutName]="aboutName()"
+    [total]="store.total()"
+    [narrowed]="store.narrowed()"
+    (changed)="store.change($event.patch, { replace: $event.replace })"
+    (cleared)="store.clearFilters()"
+    (picked)="picked.set($event)"
+  />
+}
+
 @if (list.newCount() > 0) {
   <div class="flex flex-wrap items-center gap-3 rounded-panel bg-accentsoft py-2 pl-4 pr-2">
     <app-icon class="text-accent" name="info" [size]="18" />

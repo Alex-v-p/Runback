@@ -94,7 +94,9 @@ export function resultLabel(line: ActivityLineData, now: Date): ResultLabel | nu
       return { words: 'Cancelled', icon: 'x', tone: 'muted' };
     case 'rejected':
       // A refused sign-in is Runback's, and no "no" of the owner.
-      return line.actor_type === 'owner' ? { words: 'You said no', icon: 'x', tone: 'muted' } : null;
+      return line.actor_type === 'owner'
+        ? { words: 'You said no', icon: 'x', tone: 'muted' }
+        : null;
     case 'pending':
       return line.answered_by ? null : waitingLabel(line.action);
     case 'succeeded':

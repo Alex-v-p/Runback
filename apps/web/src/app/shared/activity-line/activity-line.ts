@@ -53,19 +53,19 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
 
       <span class="hidden w-24 shrink-0 items-center gap-2 text-control wide:flex">
         <svg
-        class="shrink-0 text-muted"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <ng-container [ngTemplateOutlet]="whoSign" />
-      </svg>
+          class="shrink-0 text-muted"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <ng-container [ngTemplateOutlet]="whoSign" />
+        </svg>
 
         {{ who() }}
       </span>
@@ -120,22 +120,21 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
         [class.wide:hidden]="look() === 'activity'"
       >
         <svg
-        class="shrink-0 "
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <ng-container [ngTemplateOutlet]="whoSign" />
-      </svg>
+          class="shrink-0 "
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <ng-container [ngTemplateOutlet]="whoSign" />
+        </svg>
 
-        <time [attr.datetime]="at()">{{ clock() }}</time
-        >, {{ who() }}
+        <time [attr.datetime]="at()">{{ clock() }}</time>, {{ who() }}
       </p>
 
       @if (label(); as label) {

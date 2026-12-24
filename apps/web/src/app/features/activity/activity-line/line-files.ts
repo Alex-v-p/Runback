@@ -1,6 +1,14 @@
 /** The first three files of a line, under it. Loaded when the line is opened. */
 
-import { ChangeDetectionStrategy, Component, Injector, OnInit, inject, input, runInInjectionContext } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Injector,
+  OnInit,
+  inject,
+  input,
+  runInInjectionContext,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Observable, forkJoin, map, of } from 'rxjs';
 

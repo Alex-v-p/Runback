@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 
 import { ActivityStore } from './activity.store';
@@ -9,18 +9,16 @@ import { historyLine } from '../../shared/activity-line/activity-line.testing';
 
 describe('ActivityStore', () => {
   const params = new BehaviorSubject<Record<string, string>>({});
-  const navigate = vi.fn().mockResolvedValue(true);
 
   function create(query: Record<string, string> = {}) {
     params.next(query);
-    navigate.mockClear();
 
     TestBed.configureTestingModule({
       providers: [
         ActivityStore,
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: Router, useValue: { navigate, events: new BehaviorSubject(null) } },
+        provideRouter([]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -32,11 +30,12 @@ describe('ActivityStore', () => {
       ],
     });
 
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const store = TestBed.inject(ActivityStore);
 
     TestBed.tick();
 
-    return { store, http: TestBed.inject(HttpTestingController) };
+    return { store, navigate, http: TestBed.inject(HttpTestingController) };
   }
 
   const listRequest = (http: HttpTestingController) =>
@@ -111,7 +110,7 @@ describe('ActivityStore', () => {
   });
 
   it('shows all entries when the link names something unknown', () => {
-    const { store, http } = create({ about: 'thing:1' });
+    const { store, http, navigate } = create({ about: 'thing:1' });
 
     listRequest(http).flush(
       { code: 'invalid_request', status: 422 },
@@ -120,6 +119,6 @@ describe('ActivityStore', () => {
     TestBed.tick();
 
     expect(store.unknownLink()).toBe(true);
-    expect(navigate).toHaveBeenCalledWith(['activity'], { queryParams: {}, replaceUrl: true });
+    expect(navigate).toHaveBeenCalledWith(['/', 'activity'], { queryParams: {}, replaceUrl: true });
   });
 });

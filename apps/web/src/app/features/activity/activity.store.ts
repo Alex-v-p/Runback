@@ -40,10 +40,9 @@ export class ActivityStore {
   });
 
   /** The entry of the address, when one is open. */
-  readonly entryId = toSignal(
-    this.route.paramMap.pipe(map((params) => params.get('entryId'))),
-    { initialValue: this.route.snapshot.paramMap.get('entryId') },
-  );
+  readonly entryId = toSignal(this.route.paramMap.pipe(map((params) => params.get('entryId'))), {
+    initialValue: this.route.snapshot.paramMap.get('entryId'),
+  });
 
   /** From a link to an entry the list starts at its day, until the newer ones are asked for. */
   private readonly around = signal(this.route.snapshot.paramMap.get('entryId'));
@@ -73,7 +72,9 @@ export class ActivityStore {
   readonly words = computed(() => searchWords(searchedWords(this.query())));
 
   /** Only the first part says it, and only with a search or filter. */
-  readonly total = computed(() => (this.narrowed() ? (this.list.first.value()?.total ?? null) : null));
+  readonly total = computed(() =>
+    this.narrowed() ? (this.list.first.value()?.total ?? null) : null,
+  );
 
   /** For the headings and labels; moves with every look. */
   readonly now = computed(() => this.list.first.loadedAt() ?? new Date());

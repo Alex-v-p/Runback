@@ -1,0 +1,143 @@
+<div class="flex flex-wrap items-center gap-2">
+  <div class="relative w-full desktop:w-60">
+    <app-icon
+      class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+      name="search"
+      [size]="18"
+    />
+
+    <input
+      #field
+      type="text"
+      class="min-h-9 w-full rounded-control border border-edge bg-surface pl-10 pr-10 text-control text-text placeholder:text-subtle phone:min-h-11"
+      aria-label="Search in Activity"
+      placeholder="Search in Activity"
+      [value]="typed()"
+      (input)="type(field.value)"
+      (keydown.escape)="emptyWords(field)"
+    />
+
+    @if (typed()) {
+      <button
+        type="button"
+        class="absolute right-0 top-1/2 inline-flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center border-0 bg-transparent text-text phone:size-11"
+        aria-label="Clear the words"
+        (click)="emptyWords(field)"
+      >
+        <app-icon name="x" [size]="16" />
+      </button>
+    }
+  </div>
+
+  @if (phone()) {
+    <button appChip [opens]="false" [chosen]="false" (click)="sheetOpen.set(true)">
+      <span class="inline-flex items-center gap-1.5">
+        <app-icon name="filter" [size]="16" />
+
+        {{ count() > 0 ? 'Filters, ' + count() : 'Filters' }}
+      </span>
+    </button>
+
+    @for (chip of quickChips(); track chip.words) {
+      <button appChip [chosen]="chip.on" (click)="change(chip.patch)">{{ chip.words }}</button>
+    }
+
+    @for (chip of otherChips(); track chip.words) {
+      <button appChip [chosen]="true" [removes]="chip.words" (click)="change(chip.patch)">
+        {{ chip.words }}
+      </button>
+    }
+  } @else {
+    <button appChip [chosen]="query().who === 'you'" (click)="toggleYou()">You</button>
+
+    <app-filter-menu
+      #timeMenu
+      name="Any time"
+      [choice]="whenWords()"
+      (removed)="change({ when: undefined })"
+    >
+      <app-menu-choices
+        [choices]="times"
+        [chosen]="[whenChosen()]"
+        (chosenChange)="timeMenu.close(); chooseTime($event[0])"
+      />
+    </app-filter-menu>
+
+    <app-filter-menu name="Any kind" [choice]="kindWords()" (removed)="change({ kind: undefined })">
+      <app-menu-choices
+        [several]="true"
+        [choices]="kinds"
+        [chosen]="query().kind ?? []"
+        (chosenChange)="change({ kind: $event })"
+      />
+    </app-filter-menu>
+
+    <app-filter-menu
+      #anythingMenu
+      name="Anything"
+      [choice]="query().about ? aboutName() : ''"
+      (removed)="change({ about: undefined })"
+    >
+      <app-anything-search [chosen]="thing()" (picked)="anythingMenu.close(); pick($event)" />
+    </app-filter-menu>
+
+    <app-filter-menu
+      #whoMenu
+      name="Anyone"
+      [choice]="whoWords()"
+      (removed)="change({ who: undefined })"
+    >
+      <app-menu-choices
+        [choices]="actors"
+        [chosen]="[query().who ?? '']"
+        (chosenChange)="whoMenu.close(); chooseWho($event[0])"
+      />
+    </app-filter-menu>
+
+    <app-filter-menu
+      name="Any result"
+      [choice]="resultWords()"
+      (removed)="change({ result: undefined })"
+    >
+      <app-menu-choices
+        [several]="true"
+        [choices]="results"
+        [chosen]="query().result ?? []"
+        (chosenChange)="change({ result: $event })"
+      />
+    </app-filter-menu>
+  }
+</div>
+
+@if (narrowed()) {
+  <div class="flex flex-wrap items-center gap-3">
+    @if (countWords()) {
+      <span class="text-control text-muted" role="status">{{ countWords() }}</span>
+    }
+
+    @if (count() > 0) {
+      <button appButton="quiet" type="button" size="small" (click)="cleared.emit()">
+        Clear all
+      </button>
+    }
+  </div>
+}
+
+@if (datesOpen()) {
+  <app-date-range
+    [from]="range().from"
+    [to]="range().to"
+    (applied)="applyRange($event)"
+    (closed)="datesOpen.set(false)"
+  />
+}
+
+@if (sheetOpen()) {
+  <app-filter-sheet
+    [query]="query()"
+    [aboutName]="aboutName()"
+    (picked)="picked.emit($event)"
+    (applied)="change($event)"
+    (closed)="sheetOpen.set(false)"
+  />
+}

@@ -18,11 +18,7 @@ import { formatCount } from '../../../core/format/numbers';
 import { Messages } from '../../../core/messages/messages';
 import { ServerStatus } from '../../../core/server/server-status';
 import { ActivityLine } from '../../../shared/activity-line/activity-line';
-import {
-  dayHeading,
-  resultLabel,
-  whoWords,
-} from '../../../shared/activity-line/activity-words';
+import { dayHeading, resultLabel, whoWords } from '../../../shared/activity-line/activity-words';
 import { ItemHistory } from '../../../shared/history-panel/history-panel';
 import { MenuFor } from '../../../shared/layers/menu-for';
 import type { MenuItem } from '../../../shared/layers/menus';
@@ -214,27 +210,24 @@ export class ActivityRow {
     const isUndone = !!line.undone_by && this.entryIsBuilt;
     const showsFiles = this.count() > 1 && this.entryIsBuilt;
 
-    return menuOf(
-      [
-        { id: 'open', label: 'Open', key: 'Enter' },
-        !!undo &&
-          greyed({ id: 'undo', label: undo, icon: 'undo' }, this.serverStatus.isAway()),
-        isUndone && { id: 'undo', label: 'Undo…', icon: 'undo', reason: 'Already undone' },
-        !!subject && { id: 'show', label: `Show ${subject.name}` },
-        showsFiles && {
-          id: 'open',
-          label: `Show the ${formatCount(this.count())} ${this.unit()}`,
+    return menuOf([
+      { id: 'open', label: 'Open', key: 'Enter' },
+      !!undo && greyed({ id: 'undo', label: undo, icon: 'undo' }, this.serverStatus.isAway()),
+      isUndone && { id: 'undo', label: 'Undo…', icon: 'undo', reason: 'Already undone' },
+      !!subject && { id: 'show', label: `Show ${subject.name}` },
+      showsFiles && {
+        id: 'open',
+        label: `Show the ${formatCount(this.count())} ${this.unit()}`,
+      },
+      !!subject?.history &&
+        this.itemHistory.isBuilt && {
+          id: 'history',
+          label: `History of ${subject.name}`,
+          icon: 'history',
         },
-        !!subject?.history &&
-          this.itemHistory.isBuilt && {
-            id: 'history',
-            label: `History of ${subject.name}`,
-            icon: 'history',
-          },
-        { id: 'link', label: 'Copy link', icon: 'link' },
-        { id: 'details', label: 'Copy details', icon: 'copy' },
-      ],
-    );
+      { id: 'link', label: 'Copy link', icon: 'link' },
+      { id: 'details', label: 'Copy details', icon: 'copy' },
+    ]);
   });
 
   protected choose(id: string): void {

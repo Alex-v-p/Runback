@@ -51,7 +51,7 @@ describe('ActivityRow', () => {
 
     button('Undo…')!.click();
 
-    expect(navigate).toHaveBeenCalledWith(['activity', 'line-1'], {
+    expect(navigate).toHaveBeenCalledWith(['/', 'activity', 'line-1'], {
       queryParams: {},
       state: { toUndo: true },
     });

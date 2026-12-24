@@ -55,8 +55,14 @@ export function readQuery(params: Params): ActivityQuery {
   const q = String(params['q'] ?? '').trim();
   const when = String(params['when'] ?? '');
   const who = ACTORS.find(([value]) => value === params['who'])?.[0];
-  const kind = listOf(params['kind'], KINDS.map(([value]) => value));
-  const result = listOf(params['result'], RESULTS.map(([value]) => value));
+  const kind = listOf(
+    params['kind'],
+    KINDS.map(([value]) => value),
+  );
+  const result = listOf(
+    params['result'],
+    RESULTS.map(([value]) => value),
+  );
 
   if (q) {
     query.q = q;
