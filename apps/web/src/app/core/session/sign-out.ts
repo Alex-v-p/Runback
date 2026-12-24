@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
+import { SignOutQuestion } from '../../shared/sign-in-again/sign-out-question';
 import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
 import { ApiError } from '../api/api-error';
@@ -33,6 +34,8 @@ export class SignOut {
 
   private readonly unsaved = inject(UnsavedChanges);
 
+  private readonly question = inject(SignOutQuestion);
+
   /** From the first question to the answer: a second Sign out is the same one. */
   private busy = false;
 
@@ -53,7 +56,7 @@ export class SignOut {
     this.busy = true;
 
     // Asked before the session ends: afterwards the owner could not stay on the page.
-    if (!(await this.unsaved.mayLeave())) {
+    if (!(await this.unsaved.mayLeave()) || !(await this.question.ask())) {
       this.busy = false;
 
       return;
