@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import BinaryIO, Literal
 from uuid import UUID
@@ -9,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from runback.core import clock
 from runback.core.errors import AppError, Conflict, NotFound
 from runback.documents import store
 from runback.documents.models import (
@@ -21,7 +23,8 @@ from runback.documents.models import (
     TextSource,
 )
 from runback.documents.recognition import recognise_text
-from runback.documents.work import ReadPayload, queue_reading
+from runback.documents.work import DRAW_KIND, DrawPayload, ReadPayload, queue_drawing, queue_reading
+from runback.jobs.models import Job
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
 from runback.sources.models import Content, Dataset, Entry, Source
 from runback.sources.service import REASON_BY_FILE_ERROR, open_content, switched_off
@@ -44,6 +47,9 @@ Availability = Literal["available", "offline", "denied", "missing", "changed", "
 
 # Read errors of a picture that may still open in the browser (rule 28): it is not "Couldn't be read".
 UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
+
+WAIT_BEFORE_DRAWING_AGAIN = timedelta(minutes=5)
+LONGEST_DRAWING_PAUSE = timedelta(days=1)
 
 UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "offline": (503, "The folder with this file is offline."),
@@ -78,6 +84,56 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
 
     if db.get(info_table, content.id) is None:
         queue_reading(db, ReadPayload(content_id=content.id, kind=entry.media_kind), entry)
+    else:
+        draw_lost_pictures(db, entry)
+
+
+def draw_lost_pictures(db: Session, entry: Entry) -> None:
+    """Queues drawing when a picture that was made has no file any more.
+
+    Work that failed or was cancelled is left alone: otherwise every look would start it again.
+    """
+    content_id = entry.content_id
+
+    if content_id is None or entry.media_kind not in ("image", "pdf"):
+        return
+
+    if not store.has_lost_picture(db, content_id):
+        return
+
+    payload = DrawPayload(content_id=content_id, kind=entry.media_kind)
+
+    if _is_drawing_held_back(db, payload):
+        return
+
+    try:
+        handle = open_content(db, content_id)
+    except ContentUnavailable:
+        return
+
+    queue_drawing(db, payload, handle.entry)
+
+
+def _is_drawing_held_back(db: Session, payload: DrawPayload) -> bool:
+    """Whether a job is on it already, was cancelled, or failed only a short while ago.
+
+    The pause doubles with every failure, so a file that never draws is not tried at every look.
+    """
+    of_this_file = (Job.kind == DRAW_KIND, Job.dedupe_key == f"{payload.content_id}:{payload.kind}")
+    latest = db.execute(
+        select(Job.state, Job.finished_at).where(*of_this_file).order_by(Job.finished_at.desc().nulls_first())
+    ).first()
+
+    if latest is None or latest.state == "succeeded":
+        return False
+
+    if latest.state != "failed" or latest.finished_at is None:
+        return True
+
+    failures = db.scalar(select(func.count()).select_from(Job).where(*of_this_file, Job.state == "failed"))
+    pause = min(WAIT_BEFORE_DRAWING_AGAIN * 2 ** (min(failures or 1, 10) - 1), LONGEST_DRAWING_PAUSE)
+
+    return bool(clock.now() - latest.finished_at < pause)
 
 
 def find_entry(db: Session, entry_id: UUID) -> Entry:

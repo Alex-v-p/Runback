@@ -2,27 +2,30 @@
 
 import io
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from runback import features
 from runback.activity.service import APP
+from runback.core import clock
 from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
 from runback.media import processing, service
-from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan
+from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan, ToolErrorCode
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.jobs import CLEAN_JOB, RETRY_JOB, CleanPayload, RetryPayload
 from runback.media.models import DerivedAsset
 from runback.media.pictures import sheet_key
+from runback.media.process import ToolRun
 from runback.media.ranges import Span
 from runback.sources.local import LocalFileSource
 from tests.media.conftest import RUN_2, make_recording, overwrite
@@ -678,11 +681,11 @@ def test_two_previews_side_by_side_survive_all_work(
         (2, False, "ready"),
     ]
     assert second_file.read_bytes() == b"second"
-    # Only the file that was replaced is gone.
+    # No preview is removed by itself, so the file that was replaced is still there.
     folder = second_file.parent
-    assert {item.name for item in folder.iterdir()} == {
-        Path(str(item.relative_path)).name for item in (first, second)
-    }
+    names = {item.name for item in folder.iterdir()}
+    assert names >= {Path(str(item.relative_path)).name for item in (first, second)}
+    assert len(names) == (2 if fails else 3)
 
 
 def test_work_on_a_preview_goes_by_its_id(
@@ -727,3 +730,127 @@ def test_an_outdated_version_stays_when_making_it_again_fails(
     assert (version["state"], version["is_outdated"]) == ("ready", True)
     assert file_of(signed_in_client, version)
     assert db.get_one(Job, UUID(version["job_id"])).state == "failed"
+
+
+# ---------------------------------------------------------------- a probe that hit a failed read
+
+
+@pytest.mark.parametrize("code", ["not_a_video", "no_video_stream"])
+def test_a_probe_that_fails_once_is_no_answer_about_the_video(
+    db: Session, add_video, run_jobs, monkeypatch, code: ToolErrorCode
+):
+    # FFmpeg keeps a failed read to itself and only says that it found no video.
+    probe = FFmpegTools.probe
+    failures = [MediaToolError(code, "No video.")]
+
+    def fail_once(tools: FFmpegTools, path: Path):
+        if failures:
+            raise failures.pop()
+
+        return probe(tools, path)
+
+    monkeypatch.setattr(FFmpegTools, "probe", fail_once)
+    content_id = add_video(RUN_2)
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "pending"
+
+    job_of(db, content_id, service.CHECK_JOB).run_after = func.now()
+    db.commit()
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "ok"
+
+
+def test_a_file_that_cannot_be_read_directly_is_not_called_no_video(
+    db: Session, add_video, run_jobs, monkeypatch
+):
+    def find_no_video(_tools: FFmpegTools, _path: Path) -> None:
+        raise MediaToolError("not_a_video", "No video.")
+
+    def fail_to_read(*_arguments: object) -> int:
+        raise MediaToolError("source_unreadable", "Not readable.")
+
+    monkeypatch.setattr(FFmpegTools, "probe", find_no_video)
+    monkeypatch.setattr(processing, "read_directly", fail_to_read)
+    content_id = add_video(RUN_2)
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "pending"
+
+
+@pytest.mark.parametrize(("exit_code", "messages"), [(-9, ""), (1, "Cannot allocate memory")])
+def test_a_probe_that_was_ended_does_not_judge_the_file(
+    tools: FFmpegTools, monkeypatch, exit_code: int, messages: str
+):
+    ended = ToolRun(exit_code=exit_code, output="", messages=messages, bytes_read=0)
+    monkeypatch.setattr(FFmpegTools, "_ffprobe", lambda *_arguments, **_options: ended)
+
+    with pytest.raises(MediaToolError) as failure:
+        tools.probe(RUN_2)
+
+    assert failure.value.code == "tool_stopped"
+
+
+def check_jobs(db: Session) -> list[Job]:
+    db.expire_all()
+
+    return list(db.scalars(select(Job).where(Job.kind == service.CHECK_JOB)))
+
+
+def run_every_try(db: Session, run_jobs) -> None:
+    for _attempt in range(3):
+        db.execute(update(Job).where(Job.state == "queued").values(run_after=None))
+        db.commit()
+        run_jobs()
+
+
+@pytest.mark.parametrize(
+    ("ends_can_be_read", "state", "error_code"), [(True, "failed", "tool_failed"), (False, "pending", None)]
+)
+def test_a_file_that_always_stops_the_probe_gets_an_answer(
+    db: Session, add_video, run_jobs, monkeypatch, ends_can_be_read: bool, state: str, error_code: str | None
+):
+    ended = ToolRun(exit_code=1, output="", messages="Cannot allocate memory", bytes_read=0)
+    monkeypatch.setattr(FFmpegTools, "_ffprobe", lambda *_arguments, **_options: ended)
+
+    if not ends_can_be_read:
+
+        def fail_to_read(*_arguments: object) -> int:
+            raise MediaToolError("source_unreadable", "Not readable.")
+
+        monkeypatch.setattr(processing, "read_directly", fail_to_read)
+
+    content_id = add_video(RUN_2)
+    run_every_try(db, run_jobs)
+
+    probe = service.get_probe(db, content_id)
+    assert (probe.state, probe.error_code) == (state, error_code)
+    assert service.list_stuck_checks(db) == ([] if ends_can_be_read else [content_id])
+
+
+def test_a_file_that_stays_unreadable_is_tried_less_and_less_often(
+    db: Session, add_video, run_jobs, monkeypatch
+):
+    def fail_to_read(_tools: FFmpegTools, _path: Path) -> None:
+        raise MediaToolError("source_unreadable", "Not readable.")
+
+    monkeypatch.setattr(FFmpegTools, "probe", fail_to_read)
+    add_video(RUN_2)
+    run_every_try(db, run_jobs)
+
+    for _round in range(2):
+        queue_retry(db)
+        run_every_try(db, run_jobs)
+
+    # The first new try comes with the next round; after that rounds are left out.
+    assert len(check_jobs(db)) == 2
+
+    db.execute(update(Job).values(finished_at=clock.now() - timedelta(days=8)))
+    db.commit()
+    queue_retry(db)
+    run_jobs()
+    assert len(check_jobs(db)) == 3

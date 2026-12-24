@@ -153,6 +153,7 @@ def get_thumbnail(entry_id: UUID, db: DbSession) -> FileResponse:
     path = service.find_thumbnail(db, entry.content_id) if entry.content_id else None
 
     if path is None:
+        _draw_again(db, entry)
         raise NotFound("There is no small picture of this file.", code="thumbnail_not_found")
 
     return FileResponse(path, media_type="image/webp", headers=SAFETY_HEADERS)
@@ -167,6 +168,11 @@ def get_page_details(entry_id: UUID, page_number: int, db: DbSession) -> PageDet
     text_source: TextSource | None = next((source for source in TEXT_ORDER if source in texts), None)
     recognition_state: PageRecognitionState | None = recognition.state if recognition else None
 
+    has_picture = service.find_page_picture(db, document.content_id, page_number) is not None
+
+    if not has_picture:
+        service.draw_lost_pictures(db, entry)
+
     if recognition is None and service.is_page_unread(document, page_number, texts):
         recognition_state = "not_read"
 
@@ -177,7 +183,7 @@ def get_page_details(entry_id: UUID, page_number: int, db: DbSession) -> PageDet
         text_source=text_source,
         recognised_text=texts.get("ocr"),
         recognition_state=recognition_state,
-        has_picture=service.find_page_picture(db, document.content_id, page_number) is not None,
+        has_picture=has_picture,
     )
 
 
@@ -192,6 +198,7 @@ def get_page_picture(entry_id: UUID, page_number: int, db: DbSession) -> FileRes
     path = service.find_page_picture(db, document.content_id, page_number)
 
     if path is None:
+        _draw_again(db, entry)
         raise NotFound("There is no picture of this page.", code="page_picture_not_found")
 
     return FileResponse(path, media_type="image/webp", headers=SAFETY_HEADERS)
@@ -202,9 +209,18 @@ def retry_file(entry_id: UUID, db: DbSession) -> None:
     service.retry_reading(db, service.find_entry(db, entry_id))
 
 
+def _draw_again(db: Session, entry: Entry) -> None:
+    service.draw_lost_pictures(db, entry)
+    # The error that follows would roll the request back, and with it the work that was just queued.
+    db.commit()
+
+
 def _basic_details(db: Session, entry: Entry) -> FileDetails:
     readable_kind = entry.media_kind in ("image", "pdf")
     has_thumbnail = bool(entry.content_id and service.find_thumbnail(db, entry.content_id))
+
+    if not has_thumbnail:
+        service.draw_lost_pictures(db, entry)
 
     return FileDetails(
         entry_id=entry.id,

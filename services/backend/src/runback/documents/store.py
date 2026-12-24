@@ -23,11 +23,13 @@ from runback.media.models import AssetKind, DerivedAsset
 
 PICTURE_MIME_TYPE = "image/webp"
 
-THUMBNAIL_KEY = "documents-480"
+# Tells these pictures apart from those of videos.
+KEY_PREFIX = "documents-"
+THUMBNAIL_KEY = f"{KEY_PREFIX}480"
 
 
 def page_key(page_number: int) -> str:
-    return f"documents-page-{page_number}"
+    return f"{KEY_PREFIX}page-{page_number}"
 
 
 def save_picture(db: Session, content_id: UUID, kind: AssetKind, config_key: str, image: Image.Image) -> None:
@@ -75,6 +77,32 @@ def find_picture(db: Session, content_id: UUID, kind: AssetKind, config_key: str
     path = resolve_inside(get_settings().derived_dir, asset.relative_path)
 
     return path if path.is_file() else None
+
+
+def is_made(db: Session, content_id: UUID, kind: AssetKind, config_key: str) -> bool:
+    """Whether the records hold a good picture, also when its file is gone."""
+    query = select(DerivedAsset.id).where(
+        DerivedAsset.content_id == content_id,
+        DerivedAsset.kind == kind,
+        DerivedAsset.config_key == config_key,
+        DerivedAsset.state == "ready",
+    )
+
+    return db.scalar(query) is not None
+
+
+def has_lost_picture(db: Session, content_id: UUID) -> bool:
+    """Whether a picture that was made has no file: the store was cleared, or a backup was put back."""
+    relative_paths = db.scalars(
+        select(DerivedAsset.relative_path).where(
+            DerivedAsset.content_id == content_id,
+            DerivedAsset.config_key.startswith(KEY_PREFIX),
+            DerivedAsset.state == "ready",
+        )
+    )
+    root = get_settings().derived_dir
+
+    return any(path is not None and not resolve_inside(root, path).is_file() for path in relative_paths)
 
 
 def _upsert(
