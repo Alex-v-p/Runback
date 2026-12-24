@@ -12,6 +12,7 @@ target. A decision that changes the game adds `earlier_games`, so that the chang
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -34,6 +35,9 @@ from runback.library.models import Bookmark, Note
 from runback.media.models import SavedFrame
 from runback.moments.models import Moment
 from runback.sources.models import ContentMatch, Dataset, Entry, Source
+
+# One query may hold at most 65,535 parameters, and a check can be about more files than that.
+MAX_IDS_AT_ONCE = 5_000
 
 # The type and id of an event's target.
 type Target = tuple[str, str]
@@ -60,7 +64,18 @@ def context_of(db: Session, target_type: str, target_id: str | None) -> Json | N
 
 
 def contexts_of(db: Session, targets: Iterable[Target]) -> dict[Target, Json]:
-    """For many events at once, with a fixed number of queries. Targets without a context are left out."""
+    """For many events at once, with a fixed number of queries per `MAX_IDS_AT_ONCE` of them. Targets without
+    a context are left out.
+    """
+    contexts: dict[Target, Json] = {}
+
+    for group in batched(dict.fromkeys(targets), MAX_IDS_AT_ONCE, strict=False):
+        contexts |= _contexts_of_group(db, group)
+
+    return contexts
+
+
+def _contexts_of_group(db: Session, targets: Iterable[Target]) -> dict[Target, Json]:
     subjects = _find_subjects(db, targets)
 
     if not subjects:
@@ -77,6 +92,15 @@ def contexts_of(db: Session, targets: Iterable[Target]) -> dict[Target, Json]:
 
 def recording_names(db: Session, recording_ids: Collection[UUID]) -> dict[UUID, str]:
     """The owner's title, or else the name of the original file."""
+    names: dict[UUID, str] = {}
+
+    for group in batched(recording_ids, MAX_IDS_AT_ONCE, strict=False):
+        names |= _recording_names_of_group(db, group)
+
+    return names
+
+
+def _recording_names_of_group(db: Session, recording_ids: Collection[UUID]) -> dict[UUID, str]:
     titles = dict(
         db.execute(select(Recording.id, Recording.title).where(Recording.id.in_(recording_ids))).all()
     )

@@ -1,8 +1,10 @@
 """Positions, copies on one timeline, continue watching, the next session and stable links."""
 
 import pytest
+from sqlalchemy import select
 
 from runback.core import clock
+from runback.games.models import Recording
 from runback.library.timeline import Length
 from runback.media.models import MediaProbe, ReadableRange
 
@@ -374,6 +376,47 @@ def test_an_excerpt_does_not_finish_a_session(api, share, build, watch, excerpt)
     watch(second, 32_000)
     [offer] = api.get("/next-sessions")
     assert offer["next"]["item"]["path"] == "2025/Terraria/Run B/Session 2.mp4"
+
+
+def test_a_recording_that_was_finished_once_stays_so(share, build, watch):
+    session = share[SESSION_2]
+    recording = build.recording(session)
+    watch(session, 20_000)
+    build.db.refresh(recording)
+    assert recording.ever_finished is False
+
+    watch(session, 32_000)
+    assert watch(session, 0)["finished"] is False
+
+    build.db.refresh(recording)
+    assert recording.ever_finished is True
+
+
+def test_the_end_of_an_excerpt_finishes_only_its_own_recording(share, build, watch, excerpt):
+    shown, version = build.recording(share[SESSION_10]), build.rendition(excerpt)
+    own = build.db.scalars(select(Recording).where(Recording.merged_into_id == shown.id)).one()
+    version.home_recording_id = own.id
+    build.db.flush()
+
+    watch(excerpt, 10_000)
+
+    for recording in (shown, own):
+        build.db.refresh(recording)
+
+    assert (shown.ever_finished, own.ever_finished) == (False, True)
+
+
+@pytest.mark.parametrize(("alignment", "is_finished"), [("verified", True), ("unverified", False)])
+def test_the_end_of_a_whole_copy_counts_when_it_was_compared(
+    share, build, watch, alignment: str, is_finished: bool
+):
+    build.pair(share[SESSION_10], share[MOBILE], alignment=alignment)
+    shown = build.recording(share[SESSION_10])
+
+    watch(share[MOBILE], 32_000)
+
+    build.db.refresh(shown)
+    assert shown.ever_finished is is_finished
 
 
 # ---------------------------------------------------------------- recordings and links

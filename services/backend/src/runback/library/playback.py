@@ -18,6 +18,7 @@ from runback.core.db import Json
 from runback.core.errors import InvalidRequest, NotFound
 from runback.core.pagination import Page
 from runback.games.models import Playthrough, Recording, Rendition
+from runback.games.watched import mark_finished
 from runback.library.availability import is_shown
 from runback.library.inputs import Milliseconds, PageNumber
 from runback.library.items import LibraryItem, load_items
@@ -129,10 +130,34 @@ def save_position(db: Session, content_id: UUID, given: PositionInput) -> Resume
     )
     _remember_opened(db, _playing_entry(db, content_id, given.entry_id), None)
 
+    if values["finished"]:
+        mark_finished(db, _recordings_that_ended(db, timeline, content_id))
+
     resume = find_resume(db, timeline, content_id)
     assert resume is not None
 
     return resume
+
+
+def _recordings_that_ended(db: Session, timeline: Timeline, content_id: UUID) -> set[UUID]:
+    """The one made for this file, which it is again after taking a copy apart. Also the one that shows it,
+    unless this is an excerpt that ends earlier or a copy of which nobody knows where it ends.
+    """
+    rendition = next(item for item in timeline.renditions if item.content_id == content_id)
+    found: set[UUID] = set()
+
+    if rendition.home_recording_id is not None:
+        found.add(rendition.home_recording_id)
+
+    if rendition.role == "original":
+        found.add(timeline.recording_id)
+    elif timeline.original_id in timeline.sharing_with(content_id):
+        place_in_original = find_resume(db, timeline, timeline.original_id)
+
+        if place_in_original is not None and place_in_original.finished:
+            found.add(timeline.recording_id)
+
+    return found
 
 
 def _playing_entry(db: Session, content_id: UUID, entry_id: UUID | None) -> UUID | None:

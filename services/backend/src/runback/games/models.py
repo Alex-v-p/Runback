@@ -221,6 +221,9 @@ class Recording(Base):
     # Set once 10 seconds were really played, and never cleared: not by finishing it, by starting again or
     # by removing the place. A limit on spoilers relies on it.
     ever_started: Mapped[bool] = mapped_column(default=False)
+    # Set once it was watched to its end, and never cleared either. The end of an excerpt does not count for
+    # the whole recording, only for the one that was made for that file.
+    ever_finished: Mapped[bool] = mapped_column(default=False)
     # Taken off "Pick up where you left off", also when there is no place in it.
     taken_off_list_at: Mapped[datetime | None]
     # The version, sound track and subtitles that the owner chose last.
@@ -333,6 +336,9 @@ class Rendition(Base):
     break_before_ms: Mapped[int | None] = mapped_column(BigInteger)
     # The owner keeps it as the same recording although the pictures differ.
     same_anyway_at: Mapped[datetime | None]
+    # How long this file was really played, all times together. That of a recording is the sum over its files,
+    # which stays right when files are joined or taken apart. Only ever added to, in SQL.
+    played_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     evidence: Mapped[Json | None]
 
     __table_args__ = (

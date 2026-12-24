@@ -19,8 +19,10 @@ down_revision = "b6_reader_warnings"
 branch_labels = None
 depends_on = None
 
-# Every recording with a place in it, and all that were joined with one: a doubt counts as started, because
-# that only hides a note, while the other mistake would spoil something.
+# Every recording with a place in it, and all that were joined with one. Also a place at 2 seconds, although
+# the column says 10: the owner may have watched for hours and then started again, and nothing here tells.
+# Neither mistake is harmless. Counted as started, it hides a note, and where nothing was finished it lets a
+# range reach up to that recording. Not counted, it would show a note too early.
 MARK_STARTED = """
     WITH RECURSIVE started(id) AS (
         SELECT unnest(ARRAY[rendition.recording_id, rendition.home_recording_id])
@@ -31,25 +33,32 @@ MARK_STARTED = """
     UPDATE recording SET ever_started = true WHERE id IN (SELECT id FROM started)
 """
 
+# The events are read once, not once per recording.
 KEEP_DATE_ANSWERS = """
     UPDATE recording
-    SET date_answer = 'chosen',
-        date_answered_at = (
-            SELECT max(occurred_at) FROM activity_event
-            WHERE action = 'recording.date_set' AND target_id = recording.id::text
-        )
-    WHERE recorded_origin = 'owner'
+    SET date_answer = 'chosen', date_answered_at = answered.at
+    FROM recording AS dated
+    LEFT JOIN (
+        SELECT target_id, max(occurred_at) AS at
+        FROM activity_event
+        WHERE action = 'recording.date_set'
+        GROUP BY target_id
+    ) AS answered ON answered.target_id = dated.id::text
+    WHERE dated.id = recording.id AND dated.recorded_origin = 'owner'
 """
 
 # Only the text of the review says that the owner accepted the suggestion. It ends in one of two words.
 FIND_CONFIRMED_GAMES = """
     UPDATE game_rule SET answer = 'confirmed'
-    WHERE scope = 'recording' AND EXISTS (
-        SELECT FROM activity_event
-        WHERE action = 'recordings.reviewed'
-          AND summary LIKE '%, confirmed.'
-          AND changes ? ('game_rule:' || game_rule.id || '.active')
-    )
+    FROM (
+        SELECT DISTINCT changed.name
+        FROM activity_event
+        CROSS JOIN LATERAL jsonb_object_keys(
+            CASE WHEN jsonb_typeof(changes) = 'object' THEN changes END
+        ) AS changed(name)
+        WHERE action = 'recordings.reviewed' AND summary LIKE '%, confirmed.'
+    ) AS reviewed
+    WHERE scope = 'recording' AND reviewed.name = 'game_rule:' || game_rule.id || '.active'
 """
 
 FILL_RULES = """

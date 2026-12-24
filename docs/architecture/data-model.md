@@ -57,8 +57,10 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - `recording.recorded_local` is the local date and time as written in the evidence, without a time zone. It is never converted to UTC. `recorded_precision` says how much of it is known. `image_info.taken_local` works the same way; `taken_utc_offset_minutes` is only set when the file states it.
 - `recording.game_origin` and `playthrough_origin` say who chose the value. `owner` also counts when the value is NULL: the owner took the recording out, and grouping must not put it back.
 - `recording.game_evidence` says why a recording has its game or none. `recording.reviewed_at` is set once the owner confirmed or dismissed it in the list of new recordings.
-- `game_rule.answer` and `recording.date_answer` say whether the owner accepted what Runback had found ("confirmed") or not ("chosen"). The server compares when the answer is given (`games/answers.py`); later the suggestion may be another one.
+- `game_rule.answer` and `recording.date_answer` say whether the owner accepted what Runback had found ("confirmed") or not ("chosen"). The server compares when the answer is given (`games/answers.py`); later the suggestion may be another one. `date_answer` and `date_answered_at` exist only with a date of the owner, and undo brings them back with it.
 - `recording.ever_started` is set once 10 seconds were really played and is never cleared, also not by finishing, starting again or removing the place. A joined recording was started when one of them was; after taking apart, a doubt counts as started.
+- `recording.ever_finished` is set once it was watched to its end and is never cleared either. The end of an excerpt counts only for the recording that was made for that file, which shows again after taking the two apart.
+- `rendition.played_ms` is how long that file was really played, all times together. That of a recording is the sum over its renditions, so it stays right after a join and after taking apart. It is only added to in SQL, never replaced by a total from the page.
 - `recording.suggested_playthrough_id` is a suggestion, apart from the grouping in `playthrough_id`. After a no it stays, with `suggestion_refused_at`.
 - `playthrough.order_mode` says whether `recording.position` counts. `playthrough.version` and `game.playthroughs_version` only go up with a save of the owner, never with new files or suggestions.
 - `playthrough.closed_reason` and `forwards_to_id` tell an old link why it went and where to go.
@@ -66,6 +68,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason and pair of entries, in either order. A rejected pair therefore stays rejected.
 - `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
 - `media_probe.duration_source` says whether the length comes from the picture or the container. `chapters` are facts of the file, apart from the owner's bookmarks. `full_checked_at` is set once the whole video was read; `full_check_job_id` is the latest request for that.
+- A `derived_asset` has one row per content, kind and `config_key`, except a preview: a new one that holds less than the one before stands beside it with the next `number`. `is_chosen` says which one plays, at most one per key. `detail` holds its sound track, how far it goes and what is left out. `made_at` is when the present file was ready; `created_at` is the first request.
 - A `saved_frame` with `kept` is in the saved store and stays; `deleted_at` marks one the owner removed, which can be put back. The others were only downloaded and go at `expires_at`.
 - `dismissed_suggestion` holds the questions the owner does not want to see again, by key.
 - A page has at most one `document_page` per `text_source`: embedded text and recognised text (`ocr`) live side by side and neither replaces the other. An image is page 1.
@@ -73,7 +76,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - Of a long PDF, text is read up to page 2000, and pictures and text recognition stop at page 500 (`document_info.recognition_read_to`). The API reports the pages that were left out.
 - A `moment` is stored once and reused by bookmarks, search and recaps. Its positions are on the timeline of its `content_id`.
 - A `bookmark` points to a moment, to a whole file (`entry_id`), or to one page of a PDF (`entry_id`, `content_id` and `page_number`). Each target has at most one live bookmark, for a whole file one per version of it. The title and note of a bookmarked moment are on the moment. A page bookmark stays with the version it was made in when the file changes. Carrying the owner's work over to the new version (`runback.sources.versions`) moves it, unless the owner marked that page there as well: then both bookmarks stay as they are, each with its own version.
-- `copied_from_id` and `left_behind_at` are for carrying work over by copying it: the copy keeps the first `created_at` and names the earlier one, which is then in no list and no count. A row with `left_behind_at` was not removed.
+- `copied_from_id` and `left_behind_at` are for carrying work over by copying it: the copy keeps the first `created_at` and names the earlier one, which is then in no list and no count. It does not count for the limit of one live bookmark either, so a version that comes back can be marked again. A row with `left_behind_at` was not removed.
 - While the owner types a note, `note.body_before` and `edit_started_at` keep what one history entry for the whole edit needs, with the browser it was done in.
 - `bookmark.deleted_at`, `note.deleted_at` and `saved_search.deleted_at` mark what the owner removed. The rows stay, so a removal can be undone.
 - `rendition.offset_ms` is where that copy starts on the timeline of its recording. Copies share the playback position, bookmarks and links only through a `verified` alignment.
@@ -97,10 +100,14 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 ## Data from before these records
 
-Revisions `0003_facts_to_keep` and `0004_design_records` filled existing rows as far as the old data told. What it could not tell:
+Revisions `0003_facts_to_keep`, `0004_design_records` and `0005_watching_and_previews` filled existing rows as far as the old data told. What it could not tell:
 
 - An answer about a game or date is "chosen", except a review whose history says that the suggestion was confirmed.
-- A recording with a place in it, however short, counts as ever started, and so does one that was joined with it.
+- A recording with a place in it at the time of 0003 counts as ever started, also at 2 seconds, and so does one that was joined with it. A short place can be a look at the start or a second time from the start; nothing tells which. So where nothing was finished, "the furthest recording ever started" can lie too far. A place written after 0003 counts from 10 seconds.
+- `ever_finished` comes from the present places. A recording that was finished and then started again before the upgrade counts as not finished.
+- `played_ms` starts at 0 for everything: it was never kept.
+- `made_at` is known only for previews whose job is still there.
+- An undo of "back to automatic" that was done before 0005 can have turned a "confirmed" date into "chosen".
 - Every file that was present is not new. Only files the owner had answered have a `new_file` row.
 - A playthrough with an order saved by the owner is "by hand". `place_by_owner` is false everywhere.
 - A name rule without `*` or `?` is "contains". One with them has no `match` and is compared as before.

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from runback.activity.context import contexts_of, recording_names
 from runback.activity.models import ActivityEvent
 from runback.activity.service import (
     APP,
@@ -129,3 +130,18 @@ def test_a_request_names_its_browser_and_page(
     assert event.device_label == "test browser"
     assert event.auth_session_id is not None
     assert event.marks == marks
+
+
+def test_more_targets_than_one_query_can_hold(library: Library, db: Session):
+    """PostgreSQL takes at most 65,535 parameters."""
+    first, last = library.file("2024/Terraria/a.mp4"), library.file("2024/Terraria/b.mp4")
+    library.refresh()
+    unknown = [("entry", str(uuid4())) for _ in range(66_000)]
+
+    contexts = contexts_of(db, [("entry", str(first.id)), *unknown, ("entry", str(last.id))])
+
+    assert [context["file"]["name"] for context in contexts.values()] == ["a.mp4", "b.mp4"]
+
+    recordings = [library.recording(item).id for item in (first, last)]
+    names = recording_names(db, [recordings[0], *(uuid4() for _ in range(66_000)), recordings[1]])
+    assert set(names) == set(recordings)
