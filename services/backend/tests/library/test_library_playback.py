@@ -375,6 +375,16 @@ def test_a_short_look_at_the_next_session_keeps_it_offered(api, share, build, wa
     assert len(api.get("/continue-watching")["items"]) == 1
 
 
+def test_a_short_look_at_the_finished_session_keeps_the_offer(api, share, build, watch):
+    build.playthrough(share.games["Terraria"], share[SESSION_2], share[SESSION_10])
+    watch(share[SESSION_2], 32_000)
+
+    watch(share[SESSION_2], 3_000)
+
+    [offer] = api.get("/next-sessions")
+    assert offer["next"]["item"]["name"] == "Session 10.mp4"
+
+
 def test_an_excerpt_does_not_finish_a_session(api, share, build, watch, excerpt):
     first, second = share[SESSION_2], share[SESSION_10]
     last = share["Recordings/2025/Terraria/Run B/Session 2.mp4"]
