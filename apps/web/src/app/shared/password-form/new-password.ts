@@ -43,8 +43,7 @@ export function createNewPassword(): NewPassword {
     }
   };
 
-  const followAgain = () =>
-    follow(againError, again(), () => repeatProblem(password(), again()));
+  const followAgain = () => follow(againError, again(), () => repeatProblem(password(), again()));
 
   const judgeAgain = () => {
     if (again() !== '') {

@@ -62,7 +62,11 @@ export type PasswordKind = 'current-password' | 'new-password';
     </span>
 
     @if (error()) {
-      <span class="flex items-start gap-1.5 text-small text-danger" role="alert" [id]="id + '-note'">
+      <span
+        class="flex items-start gap-1.5 text-small text-danger"
+        role="alert"
+        [id]="id + '-note'"
+      >
         <app-icon name="alert" [size]="15" />
 
         <span>{{ error() }}</span>

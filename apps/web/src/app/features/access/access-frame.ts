@@ -57,6 +57,11 @@ const INSECURE = {
       </span>
     </ng-template>
 
+    <!-- One slot for both layouts: a second one would stay empty. -->
+    <ng-template #content>
+      <ng-content />
+    </ng-template>
+
     @if (stepsShown()) {
       <div class="flex min-h-dvh phone:flex-col desktop:-mx-8 desktop:-my-5 wide:-mx-10">
         <div class="flex items-center justify-between gap-3 desktop:hidden">
@@ -127,7 +132,7 @@ const INSECURE = {
           </div>
 
           <div class="desktop:max-w-244">
-            <ng-content />
+            <ng-container *ngTemplateOutlet="content" />
           </div>
         </div>
       </div>
@@ -144,7 +149,9 @@ const INSECURE = {
 
         @if (backShown()) {
           @if (backOff()) {
-            <span class="inline-flex min-h-11 items-center gap-1.5 self-start text-action text-text/60">
+            <span
+              class="inline-flex min-h-11 items-center gap-1.5 self-start text-action text-text/60"
+            >
               <app-icon name="left" [size]="18" />
               Sign in
             </span>
@@ -177,7 +184,7 @@ const INSECURE = {
             <p class="m-0 text-muted">{{ intro() }}</p>
           }
 
-          <ng-content />
+          <ng-container *ngTemplateOutlet="content" />
         }
       </div>
     }
@@ -231,6 +238,8 @@ export class AccessFrame {
       return 'border-ok text-ok';
     }
 
-    return number === current ? 'border-accent bg-accentsoft text-accent' : 'border-edge text-muted';
+    return number === current
+      ? 'border-accent bg-accentsoft text-accent'
+      : 'border-edge text-muted';
   }
 }

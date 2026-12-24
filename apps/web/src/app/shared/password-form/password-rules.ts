@@ -58,7 +58,11 @@ export function resetCodeCharacters(code: string): string {
 
 /** In four groups of four, as the server shows it. */
 export function groupResetCode(code: string): string {
-  return resetCodeCharacters(code).match(/.{1,4}/g)?.join('-') ?? '';
+  return (
+    resetCodeCharacters(code)
+      .match(/.{1,4}/g)
+      ?.join('-') ?? ''
+  );
 }
 
 export function resetCodeProblem(code: string): string {
