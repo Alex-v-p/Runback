@@ -87,6 +87,6 @@ export class ServerTrouble {
   }
 
   protected tryNow(): void {
-    this.serverStatus.check();
+    this.serverStatus.tryNow();
   }
 }

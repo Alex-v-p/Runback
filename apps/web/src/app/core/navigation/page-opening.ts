@@ -13,6 +13,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   Event as RouterEvent,
+  GuardsCheckEnd,
   NavigationCancel,
   NavigationCancellationCode,
   NavigationEnd,
@@ -24,6 +25,7 @@ import {
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
 import { GIVE_UP_AFTER_MS, LoadPhase, SHAPES_AFTER_MS, SLOW_AFTER_MS } from '../api/load';
+import { PageData, pageData } from './page-data';
 
 /** A page that was asked for and isn't there: still on its way, or failed. */
 interface Opening {
@@ -66,6 +68,14 @@ export class PageOpening {
 
   /** Something else stands in place of the page. */
   readonly covers = computed(() => isCover(this.opening()));
+
+  private readonly asked = signal<PageData | null>(null);
+
+  /**
+   * What the page that is asked for says about its frame, once it may be opened. So the menu and
+   * the search are there while its code is on the way, and when that fails.
+   */
+  readonly askedData = this.asked.asReadonly();
 
   /** The first page of this visit is still to come. */
   readonly first = computed(() => this.shownPath() === null);
@@ -151,6 +161,11 @@ export class PageOpening {
   private follow(event: RouterEvent): void {
     if (event instanceof NavigationStart) {
       this.start(event);
+    } else if (event instanceof GuardsCheckEnd) {
+      // Not before: without a sign-in there is no menu to show.
+      if (event.shouldActivate) {
+        this.asked.set(pageData(event.state.root));
+      }
     } else if (event instanceof NavigationEnd) {
       this.arrive(pathOf(event.urlAfterRedirects));
     } else if (event instanceof NavigationSkipped) {

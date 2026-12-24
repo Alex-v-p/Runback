@@ -3,7 +3,7 @@ import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, NavigationStart, Router } from '@angular/router';
 
-import { BARE_PAGE, PageData } from './page-data';
+import { BARE_PAGE, PageData, pageData } from './page-data';
 import { PageHead } from './page-head';
 import { PageOpening } from './page-opening';
 
@@ -259,16 +259,6 @@ function lineFor(
   const name = left.data.backTo === 'title' ? left.title : left.data.backTo;
 
   return { ...start, text: `Back to ${name}`, beside: left.beside };
-}
-
-function pageData(root: ActivatedRouteSnapshot): PageData {
-  let route = root;
-
-  while (route.firstChild) {
-    route = route.firstChild;
-  }
-
-  return 'frame' in route.data ? (route.data as PageData) : BARE_PAGE;
 }
 
 function pathOf(url: string): string {

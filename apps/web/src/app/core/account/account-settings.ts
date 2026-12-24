@@ -125,16 +125,19 @@ export class AccountSettings {
     const earlier = this.queued;
     const body = { ...earlier?.body, ...next.body };
 
-    this.queued = this.batch(
-      body,
-      { ...earlier?.chosenAt, ...next.chosenAt },
-      [...(earlier?.waiting ?? []), ...next.waiting],
-    );
+    this.queued = this.batch(body, { ...earlier?.chosenAt, ...next.chosenAt }, [
+      ...(earlier?.waiting ?? []),
+      ...next.waiting,
+    ]);
     this.apply();
     this.pump();
   }
 
-  private batch(body: PreferenceChange, chosenAt: Batch['chosenAt'], waiting: Batch['waiting']): Batch {
+  private batch(
+    body: PreferenceChange,
+    chosenAt: Batch['chosenAt'],
+    waiting: Batch['waiting'],
+  ): Batch {
     const change = createChange((context) =>
       // No other part shows these settings, so nothing else needs a new look.
       this.api.put<Preferences>('/preferences', body, context.set(QUIET_CHANGE, true)),

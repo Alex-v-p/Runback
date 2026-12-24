@@ -81,6 +81,8 @@ export class Shell {
 
   private readonly wayBack = inject(WayBack);
 
+  protected readonly opening = inject(PageOpening);
+
   private readonly menuFacts = inject(MenuFacts);
 
   private readonly windowSize = inject(WindowSize);
@@ -110,7 +112,13 @@ export class Shell {
 
   protected readonly phone = this.windowSize.phone;
 
-  protected readonly data = computed(() => this.wayBack.arrival().data);
+  /** Of the page on screen; before the first one arrived, of the one that is asked for. */
+  protected readonly data = computed(() => {
+    const arrival = this.wayBack.arrival();
+    const asked = arrival.number === 0 ? this.opening.askedData() : null;
+
+    return asked ?? arrival.data;
+  });
 
   protected readonly framed = computed(() => this.data().frame !== 'bare');
 
@@ -131,8 +139,6 @@ export class Shell {
   protected readonly brokenText = ERROR_TEXT.pageFailedRest;
 
   protected readonly pageFailed = 'This page couldn’t be loaded';
-
-  protected readonly opening = inject(PageOpening);
 
   /** The page that was asked for couldn't be fetched, or not in time. */
   protected readonly failed = computed(() => this.opening.phase() === 'failed');
@@ -343,7 +349,10 @@ export class Shell {
 
   /** The title that takes the focus is read out by that; otherwise the words are. */
   private sayFailed(): void {
-    if (this.focusedWithin('[data-page]') || this.focusedWithin('[data-opening]')) {
+    // On a page that was opened directly nothing has the focus yet.
+    const hasNoFocus = this.document.activeElement === this.document.body;
+
+    if (hasNoFocus || this.focusedWithin('[data-page]') || this.focusedWithin('[data-opening]')) {
       this.focusTitleAfterRender();
     } else {
       this.announcer.alert(this.pageFailed);
