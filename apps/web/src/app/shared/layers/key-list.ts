@@ -25,18 +25,21 @@ const EVERYWHERE: KeyRow[] = [
       <div class="grid gap-x-8 gap-y-4 desktop:grid-cols-2">
         @for (group of groups(); track group.title) {
           <section>
-            <h3 class="text-small text-muted">{{ group.title }}</h3>
+            <h3 class="text-small font-semibold text-muted">{{ group.title }}</h3>
 
             <dl>
               @for (row of group.rows; track row.words) {
-                <div class="flex min-h-9 items-center justify-between gap-4 border-b border-line">
+                <div
+                  class="flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line py-1"
+                >
                   <dt>{{ row.words }}</dt>
 
-                  <dd class="flex gap-1">
+                  <dd class="ml-auto flex flex-wrap gap-1">
                     @for (key of row.keys; track key) {
-                      <kbd class="rounded-length border border-edge px-1.5 text-small">{{
-                        key
-                      }}</kbd>
+                      <kbd
+                        class="rounded-length border border-edge px-1.5 text-small font-semibold"
+                        >{{ key }}</kbd
+                      >
                     }
                   </dd>
                 </div>

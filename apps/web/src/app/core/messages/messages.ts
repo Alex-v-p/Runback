@@ -14,6 +14,8 @@ export interface MessageAction {
   run: () => void;
   /** An action that is ticked in place and keeps the message, such as Funny. */
   pressed?: boolean;
+  /** The message stays, as for See details. */
+  keeps?: boolean;
   /** Ctrl Z does this one. */
   isUndo?: boolean;
 }
@@ -104,7 +106,7 @@ export class Messages {
     }
 
     if (seeDetails) {
-      all.push({ label: 'See details', run: seeDetails });
+      all.push({ label: 'See details', run: seeDetails, keeps: true });
     }
 
     this.announcer.alert(text);
@@ -146,6 +148,12 @@ export class Messages {
     const action = message?.actions.find((each) => each.label === label);
 
     if (!message || !action) {
+      return;
+    }
+
+    if (action.keeps) {
+      action.run();
+
       return;
     }
 
@@ -217,6 +225,11 @@ export class Messages {
     this.lastId += 1;
 
     const message = { ...content, id: this.lastId };
+    // One situation never shows two messages: the same words replace themselves.
+    this.shown()
+      .filter((each) => each.kind === message.kind && each.text === message.text)
+      .forEach((each) => this.close(each.id));
+
     const sameKind = this.shown().filter((each) => each.kind === message.kind);
 
     // The oldest of its kind makes room; a good one never replaces a failed one.

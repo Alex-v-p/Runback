@@ -1,70 +1,93 @@
-<!-- Catches the click outside, and on the phone dims the page. -->
-<div class="fixed inset-0 z-40 phone:bg-scrim" (click)="leave(null)" aria-hidden="true"></div>
+@if (phone()) {
+  <dialog
+    #sheet
+    class="fixed inset-0 m-0 size-full max-h-none max-w-none border-0 bg-transparent p-0 backdrop:bg-transparent"
+    data-menu-sheet
+    [attr.aria-label]="menu().title"
+    (cancel)="onCancel($event)"
+  >
+    <ng-container *ngTemplateOutlet="content" />
+  </dialog>
+} @else {
+  <ng-container *ngTemplateOutlet="content" />
+}
 
-<!-- A press between the entries leaves the focus on them, so Esc and the arrows go on working. -->
-<div
-  class="fixed left-(--menu-x) top-(--menu-y) z-50 flex max-h-[80vh] w-75 max-w-[calc(100vw-(--spacing(4)))] flex-col overflow-y-auto rounded-panel border border-line bg-raised p-1.5 text-text shadow-overlay phone:inset-x-0 phone:bottom-0 phone:top-auto phone:w-auto phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet phone:p-2 phone:pb-5"
-  data-panel
-  [style.--menu-x.px]="place().x"
-  [style.--menu-y.px]="place().y"
-  (mousedown)="$event.preventDefault()"
->
-  <div class="hidden items-center gap-2 pl-3 phone:flex">
-    <h2 class="min-w-0 flex-1 text-heading wrap-anywhere">{{ menu().title }}</h2>
+<ng-template #content>
+  <!-- Catches the click outside, and on the phone dims the page. -->
+  <div class="fixed inset-0 z-40 phone:bg-scrim" (click)="leave(null)" aria-hidden="true"></div>
 
-    <button
-      type="button"
-      class="inline-flex size-11 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
-      aria-label="Close"
-      (click)="leave(null)"
+  <!-- A press between the entries leaves the focus on them, so Esc and the arrows go on working. -->
+  <div
+    class="fixed left-(--menu-x) top-(--menu-y) z-50 flex max-h-[80vh] w-75 max-w-[calc(100vw-(--spacing(4)))] flex-col overflow-y-auto rounded-panel border border-line bg-raised p-1.5 text-text shadow-overlay phone:inset-x-0 phone:bottom-0 phone:top-auto phone:w-auto phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet phone:p-2 phone:pb-5"
+    data-panel
+    [style.--menu-x.px]="place().x"
+    [style.--menu-y.px]="place().y"
+    (mousedown)="$event.preventDefault()"
+  >
+    <span
+      class="mx-auto my-1 hidden h-1 w-9 shrink-0 rounded-full bg-edge phone:block"
+      aria-hidden="true"
     >
-      <app-icon name="x" />
-    </button>
-  </div>
+    </span>
 
-  <div class="flex flex-col" role="menu" [attr.aria-label]="menu().title">
-    @for (item of menu().items; track $index) {
-      @if (item === 'divider') {
-        <div class="mx-2 my-1.5 h-px shrink-0 bg-line" role="separator"></div>
-      } @else {
-        <button
-          type="button"
-          class="flex min-h-10 w-full items-center gap-3 rounded-control border-0 bg-transparent px-3 py-2 text-left text-action font-medium phone:min-h-12"
-          [class]="
-            item.reason || item.blocked
-              ? 'cursor-default text-subtle'
-              : 'cursor-pointer hover:bg-accentsoft ' + (item.danger ? 'text-danger' : 'text-text')
-          "
-          [attr.role]="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
-          [attr.aria-checked]="item.checked ?? null"
-          [attr.aria-disabled]="item.reason || item.blocked ? 'true' : null"
-          [attr.data-label]="item.label"
-          tabindex="-1"
-          (click)="choose(item)"
-        >
-          @if (item.icon) {
-            <app-icon class="text-muted" [name]="item.icon" [size]="18" />
-          }
+    <div class="hidden items-center gap-2 pl-3 phone:mb-2 phone:flex">
+      <h2 class="min-w-0 flex-1 text-heading wrap-anywhere">{{ menu().title }}</h2>
 
-          <span class="min-w-0 flex-1">
-            <span class="block">{{ item.label }}</span>
+      <button
+        type="button"
+        class="inline-flex size-11 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+        aria-label="Close"
+        (click)="leave(null)"
+      >
+        <app-icon name="x" />
+      </button>
+    </div>
 
-            @if (item.reason) {
-              <span class="block text-small text-muted">{{ item.reason }}</span>
+    <div class="flex flex-col" role="menu" [attr.aria-label]="menu().title">
+      @for (item of menu().items; track $index) {
+        @if (item === 'divider') {
+          <div class="mx-2 my-1.5 h-px shrink-0 bg-line" role="separator"></div>
+        } @else {
+          <button
+            type="button"
+            class="flex min-h-10 w-full items-center gap-3 rounded-control border-0 bg-transparent px-3 py-2 text-left text-action font-medium phone:min-h-12"
+            [class]="
+              item.reason || item.blocked
+                ? 'cursor-default text-subtle'
+                : 'cursor-pointer hover:bg-accentsoft ' +
+                  (item.danger ? 'text-danger' : 'text-text')
+            "
+            [attr.role]="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
+            [attr.aria-checked]="item.checked ?? null"
+            [attr.aria-disabled]="item.reason || item.blocked ? 'true' : null"
+            [attr.data-label]="item.label"
+            tabindex="-1"
+            (click)="choose(item)"
+          >
+            @if (item.icon) {
+              <app-icon class="text-muted" [name]="item.icon" [size]="18" />
             }
-          </span>
 
-          @if (item.checked) {
-            <app-icon name="check" [size]="16" />
-          }
+            <span class="min-w-0 flex-1">
+              <span class="block">{{ item.label }}</span>
 
-          @if (item.key) {
-            <span class="text-small text-subtle phone:hidden" aria-hidden="true">
-              {{ item.key }}
+              @if (item.reason) {
+                <span class="block text-small text-muted">{{ item.reason }}</span>
+              }
             </span>
-          }
-        </button>
+
+            @if (item.checked) {
+              <app-icon name="check" [size]="16" />
+            }
+
+            @if (item.key) {
+              <span class="text-small text-subtle phone:hidden" aria-hidden="true">
+                {{ item.key }}
+              </span>
+            }
+          </button>
+        }
       }
-    }
+    </div>
   </div>
-</div>
+</ng-template>

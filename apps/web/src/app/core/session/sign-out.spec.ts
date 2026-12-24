@@ -8,6 +8,7 @@ import { UnsavedChanges } from '../../shared/layers/unsaved';
 import { apiInterceptors } from '../api/interceptors';
 import { ERROR_TEXT } from '../format/errors';
 import { Messages } from '../messages/messages';
+import { SharedLook } from '../refresh/shared-look';
 import { ServerReachability, ServerStatus } from '../server/server-status';
 import { SignOut } from './sign-out';
 
@@ -22,7 +23,10 @@ describe('SignOut', () => {
         provideRouter([]),
         provideHttpClient(withInterceptors(apiInterceptors)),
         provideHttpClientTesting(),
-        { provide: ServerStatus, useValue: { reachability, check: () => undefined } },
+        {
+          provide: ServerStatus,
+          useValue: { reachability, isAway: () => false, check: () => undefined },
+        },
       ],
     });
   }
@@ -52,6 +56,16 @@ describe('SignOut', () => {
     request.flush(null);
 
     expect(navigate).toHaveBeenCalled();
+  });
+
+  it('asks for no new look at the library once it worked', async () => {
+    const look = vi.spyOn(TestBed.inject(SharedLook), 'lookNow');
+
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    (await run()).flush(null);
+
+    expect(look).not.toHaveBeenCalled();
   });
 
   it('says that the owner is still signed in when Runback refuses', async () => {

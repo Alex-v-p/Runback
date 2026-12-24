@@ -1,25 +1,29 @@
-<a
-  class="flex items-center gap-2.5 px-6 pb-5 pt-8 text-section text-text no-underline"
-  [class.justify-center]="narrow()"
-  [routerLink]="addresses.home().commands"
-  [state]="mark"
+<nav
+  class="flex flex-1 flex-col"
+  [class]="narrow() ? 'items-center gap-4 px-2 py-4' : 'gap-6 px-3 py-5'"
+  aria-label="Main menu"
 >
-  <app-logo />
+  <a
+    class="flex items-center gap-2.5 rounded-control text-brand text-text no-underline"
+    [class]="narrow() ? 'size-11 shrink-0 justify-center' : 'min-h-10 px-3'"
+    [routerLink]="addresses.home().commands"
+    [state]="mark"
+  >
+    <app-logo [size]="narrow() ? 26 : 24" />
 
-  <span [class.sr-only]="narrow()">Runback</span>
-</a>
+    <span [class.sr-only]="narrow()">Runback</span>
+  </a>
 
-<nav class="flex flex-1 flex-col px-3 pb-4" aria-label="Main menu">
   @for (links of groups; track $index) {
-    <ul class="flex flex-col gap-0.5" [class.mt-auto]="$last">
+    <ul class="flex flex-col" [class]="narrow() ? 'gap-1' : 'gap-0.5'" [class.mt-auto]="$last">
       @for (link of links; track link.name) {
         <li>
           <a
-            class="group relative flex items-center rounded-control border border-transparent font-medium text-muted no-underline aria-[current=page]:border-edge aria-[current=page]:bg-surface aria-[current=page]:font-semibold aria-[current=page]:text-text"
+            class="group relative flex items-center rounded-control border border-transparent font-medium text-muted no-underline aria-[current=page]:border-edge aria-[current=page]:bg-raised aria-[current=page]:font-semibold aria-[current=page]:text-text forced-colors:border-[Canvas] forced-colors:aria-[current=page]:border-[Highlight]"
             [class]="
               narrow()
-                ? 'min-h-14 flex-col justify-center gap-1 text-center text-tab wrap-anywhere'
-                : 'min-h-11 gap-3 px-3 py-1 text-body'
+                ? 'min-h-14 w-18 flex-col justify-center gap-0.75 text-center text-tab wrap-anywhere'
+                : 'min-h-11 gap-3 px-3 py-1 text-action'
             "
             [routerLink]="link.address.commands"
             [state]="mark"
@@ -35,18 +39,19 @@
             <app-icon
               class="group-aria-[current=page]:text-accent"
               [name]="link.icon"
-              [size]="18"
+              [size]="narrow() ? 22 : 20"
             />
 
             <span [class.flex-1]="!narrow()">{{ link.name }}</span>
 
             <!-- Nothing while the number isn't known, and nothing when it is 0. -->
             @if (link.name === 'Check-up' && toDecide(); as count) {
+              <!-- Beside the sign in the narrow menu; a long number has no room there. -->
               <span
-                class="rounded-full border border-edge px-1.5 text-tab text-text"
-                [class]="narrow() ? 'absolute right-1 top-0.5 bg-side' : ''"
+                class="rounded-full border border-edge bg-raised px-2 text-plate text-text"
+                [class]="narrow() && count < 100 ? 'absolute left-10 top-0.5' : ''"
               >
-                {{ count }}
+                {{ formatCount(count) }}
 
                 <span class="sr-only">to decide</span>
               </span>
@@ -58,47 +63,55 @@
 
     @if ($first && !narrow() && sources(); as list) {
       @if (list.length === 0) {
-        <p class="px-3 pt-6 text-small text-muted">No sources yet</p>
+        <p class="px-3 text-small text-subtle">No sources yet</p>
       } @else {
-        <h2 class="px-3 pb-1 pt-6 text-small font-semibold text-muted">Your sources</h2>
+        <div class="flex flex-col gap-1">
+          <h2 class="px-3 text-small font-semibold text-subtle">Your sources</h2>
 
-        <ul class="mb-4 flex flex-col gap-0.5">
-          @for (source of list; track source.id) {
-            <li
-              class="flex items-center"
-              [appMenuFor]="sourceMenu?.items(source) ?? []"
-              [menuTitle]="source.name"
-              (menuChosen)="sourceMenu?.chosen(source, $event)"
-            >
-              <a
-                class="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-control px-3 py-1 text-control text-text no-underline"
-                [routerLink]="addresses.folder(source.key).commands"
-                [state]="mark"
+          <ul class="flex flex-col">
+            @for (source of list; track source.id) {
+              <li
+                class="flex items-center"
+                [appMenuFor]="sourceMenu?.items(source) ?? []"
+                [menuTitle]="source.name"
+                (menuChosen)="sourceMenu?.chosen(source, $event)"
               >
-                <app-icon class="text-muted" name="folder" [size]="18" />
-
-                <span class="min-w-0 wrap-anywhere">
-                  <span class="block">{{ source.name }}</span>
-
-                  <span class="block text-small" [class]="toneText[source.line.tone]">
-                    {{ source.line.text }}
-                  </span>
-                </span>
-              </a>
-
-              @if (source.line.needsWarning) {
                 <a
-                  class="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-warn"
-                  [attr.aria-label]="'What is wrong with ' + source.name"
-                  [routerLink]="addresses.sources(source.key).commands"
+                  class="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-control py-1 pl-3 text-control text-text no-underline"
+                  [class.pr-3]="!source.line.needsWarning"
+                  [routerLink]="addresses.folder(source.key).commands"
                   [state]="mark"
                 >
-                  <app-icon name="alert" [size]="18" />
+                  <app-icon class="text-muted" name="folder" />
+
+                  <span class="min-w-0 wrap-anywhere">
+                    <span class="block">{{ source.name }}</span>
+
+                    <span
+                      class="block text-small"
+                      [class]="
+                        source.line.tone === 'muted' ? 'text-subtle' : toneText[source.line.tone]
+                      "
+                    >
+                      {{ source.line.text }}
+                    </span>
+                  </span>
                 </a>
-              }
-            </li>
-          }
-        </ul>
+
+                @if (source.line.needsWarning) {
+                  <a
+                    class="-ml-1 inline-flex h-11 w-8 shrink-0 items-center justify-center rounded-control pl-1 text-warn"
+                    [attr.aria-label]="'What is wrong with ' + source.name"
+                    [routerLink]="addresses.sources(source.key).commands"
+                    [state]="mark"
+                  >
+                    <app-icon name="alert" [size]="16" />
+                  </a>
+                }
+              </li>
+            }
+          </ul>
+        </div>
       }
     }
   }

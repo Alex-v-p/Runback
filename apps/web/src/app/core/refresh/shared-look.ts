@@ -114,6 +114,11 @@ export class SharedLook {
   }
 
   private lookAtAll(afterChange: boolean): void {
+    // Without a session there is nothing to see; signing in looks again.
+    if (untracked(this.session.signedOut)) {
+      return;
+    }
+
     untracked(() => this.parts().forEach((part) => part.look(afterChange)));
   }
 

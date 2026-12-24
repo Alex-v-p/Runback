@@ -214,6 +214,12 @@
   --text-form--line-height: 1.625rem;
   --text-form--font-weight: 650;
 
+  /* 19/26: the name of Runback in the menu. */
+  --text-brand: 1.1875rem;
+  --text-brand--line-height: 1.625rem;
+  --text-brand--font-weight: 700;
+  --text-brand--letter-spacing: -0.01em;
+
   /* 17/24: title of a state panel. */
   --text-panel: 1.0625rem;
   --text-panel--line-height: 1.5rem;
@@ -263,6 +269,9 @@
   --spacing: 0.25rem;
 
   /* Widths of the frame and of layers. */
+  /* A sign on the phone, in px: it stays this size with large text (rule 175). */
+  --spacing-touch: 44px;
+
   --spacing-menu: 14.5rem;
   --spacing-rail: 5.5rem;
   --spacing-search: 35rem;

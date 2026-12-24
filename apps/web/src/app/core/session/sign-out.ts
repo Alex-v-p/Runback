@@ -6,6 +6,7 @@ import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
 import { ApiError } from '../api/api-error';
 import { Change, createChange } from '../api/change';
+import { QUIET_CHANGE } from '../api/request-number';
 import { ERROR_TEXT } from '../format/errors';
 import { Messages } from '../messages/messages';
 import { ProblemReport } from '../messages/report';
@@ -34,7 +35,10 @@ export class SignOut {
   private busy = false;
 
   run(): void {
-    const change = createChange((context) => this.api.post('/auth/sign-out', null, context));
+    // Quiet: a new look at the library would be asked for without a session.
+    const change = createChange((context) =>
+      this.api.post('/auth/sign-out', null, context.set(QUIET_CHANGE, true)),
+    );
 
     void this.attempt(change);
   }

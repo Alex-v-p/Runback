@@ -8,22 +8,25 @@ import {
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
-import { DOCUMENT } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 
 import { returnFocus } from '../../core/keyboard/focus';
+import { WindowSize } from '../../core/navigation/window-size';
 import { Icon } from '../ui/icon';
 import type { MenuEntry, MenuRequest } from './menus';
 
 const EDGE = 8;
 
 /**
- * The menu itself: beside what was clicked on desktop, a sheet on the phone. Arrows, Home and End
- * move, a letter moves to the next entry that starts with it and never runs one.
+ * The menu itself: beside what was clicked on desktop, a sheet on the phone, which is a modal
+ * dialog: the page behind can't be used or read. Arrows, Home and End move, a letter moves to the
+ * next entry that starts with it and never runs one.
  */
 @Component({
   selector: 'app-menu',
-  imports: [Icon],
+  imports: [Icon, NgTemplateOutlet],
   templateUrl: './menu.html',
   host: {
     class: 'contents',
@@ -42,11 +45,16 @@ export class Menu {
 
   protected readonly place = signal({ x: 0, y: 0 });
 
+  protected readonly phone = inject(WindowSize).phone;
+
+  private readonly sheet = viewChild<ElementRef<HTMLDialogElement>>('sheet');
+
   constructor() {
     let anchor: HTMLElement | null = null;
 
     afterNextRender(() => {
       anchor = this.menu().anchor;
+      this.showSheet();
       this.position();
       this.entries()[0]?.focus();
     });
@@ -64,11 +72,36 @@ export class Menu {
    * and can still be opened from there.
    */
   protected leave(chosen: string | null): void {
-    if (this.hasFocus()) {
+    const hadFocus = this.hasFocus();
+
+    // While the sheet is modal, nothing outside it can take the focus.
+    this.sheet()?.nativeElement.close?.();
+
+    if (hadFocus) {
       returnFocus(this.menu().anchor, this.document);
     }
 
     this.chosen.emit(chosen);
+  }
+
+  /** The browser asks to close the sheet, as with Back on Android. */
+  protected onCancel(event: Event): void {
+    event.preventDefault();
+    this.leave(null);
+  }
+
+  private showSheet(): void {
+    const sheet = this.sheet()?.nativeElement;
+
+    if (!sheet) {
+      return;
+    }
+
+    if (typeof sheet.showModal === 'function') {
+      sheet.showModal();
+    } else {
+      sheet.setAttribute('open', '');
+    }
   }
 
   protected choose(entry: MenuEntry): void {

@@ -13,7 +13,7 @@
 >
   <div class="mx-auto flex min-h-dvh w-full flex-col" [class]="width()">
     @if (framed() && phone()) {
-      <app-top-bar [brand]="data().top === 'brand'" />
+      <app-top-bar [brand]="data().top === 'brand'" [untitled]="replaced()" />
     }
 
     <div class="flex flex-1">
@@ -22,26 +22,32 @@
       }
 
       <div
-        class="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 desktop:px-8 desktop:py-5 wide:px-10"
+        class="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 desktop:gap-8 desktop:px-8 desktop:py-5 wide:px-10"
         [class.phone:pb-20]="framed()"
       >
-        @if (hasSearchBox() || demoMode()) {
-          <div class="flex flex-wrap items-center gap-3 empty:hidden">
+        <ng-template #demoMark>
+          <span
+            class="ml-auto inline-flex min-h-7.5 items-center gap-1.5 rounded-full border border-warn px-3 text-small font-semibold text-warn"
+            data-testid="demo-label"
+          >
+            <app-icon name="info" [size]="15" />
+
+            Demo library
+          </span>
+        </ng-template>
+
+        @if (hasSearchBox() || (demoMode() && !phone())) {
+          <header class="flex flex-wrap items-center gap-3" aria-label="Top bar">
             @if (hasSearchBox()) {
               <app-search-box />
             }
-            @if (demoMode()) {
-              <span
-                class="ml-auto inline-flex min-h-7 items-center gap-1.5 rounded-full border border-warn px-3 text-small text-warn"
-                data-testid="demo-label"
-              >
-                <app-icon name="info" [size]="14" />
 
-                Demo library
-              </span>
+            @if (demoMode()) {
+              <ng-container *ngTemplateOutlet="demoMark" />
             }
-          </div>
+          </header>
         }
+
         @if (line(); as back) {
           <div class="flex flex-wrap items-center gap-x-3">
             <a
@@ -59,13 +65,27 @@
             }
           </div>
         }
+
         @if (away() && !neverReached()) {
           <app-server-trouble />
         }
 
         <main #main id="main" tabindex="-1" class="flex-1" aria-label="Main">
+          <!-- On the phone the mark is part of the page, under the top bar. -->
+          @if (demoMode() && phone()) {
+            <div class="mb-4 flex">
+              <ng-container *ngTemplateOutlet="demoMark" />
+            </div>
+          }
+
+          @if (needsTitle()) {
+            <h1 class="sr-only" data-page-title tabindex="-1">Runback</h1>
+          }
+
           @if (neverReached()) {
-            <app-server-trouble whole />
+            <app-server-trouble whole [titled]="titleInBar()" />
+          } @else if (covering()) {
+            <app-loading [load]="opening" />
           } @else if (brokenPage(); as address) {
             <app-state-panel
               asTitle
@@ -73,7 +93,12 @@
               heading="This page couldn’t be loaded"
               [text]="brokenText"
             >
-              <button appButton type="button" (click)="loadAgain(address)">Try again</button>
+              <button appButton type="button" (click)="loadAgain(address)">
+                <app-icon name="refresh" [size]="18" />
+                Try again
+              </button>
+
+              <button appButton="quiet" type="button" (click)="seeDetails()">See details</button>
 
               @if (hasPageUnderneath()) {
                 <button appButton="quiet" type="button" (click)="showPageUnderneath()">
@@ -84,7 +109,7 @@
           }
 
           <!-- Hidden, not removed: the page stays and loads by itself when Runback answers. -->
-          <div [hidden]="neverReached() || brokenPage() !== null">
+          <div data-page [hidden]="neverReached() || replaced()">
             <router-outlet />
           </div>
         </main>
