@@ -5323,6 +5323,18 @@
       },
       "JobSummary": {
         "properties": {
+          "ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Jobs of the same resource that run or start first, 1000 at most. Null: not in line.",
+            "title": "Ahead"
+          },
           "attempts": {
             "title": "Attempts",
             "type": "integer"
@@ -5550,6 +5562,18 @@
               }
             ],
             "title": "Target Type"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a queued job does not start, such as source_offline. Null: its turn.",
+            "title": "Waiting Reason"
           }
         },
         "required": [
@@ -5561,6 +5585,7 @@
           "progress_total",
           "progress_unit",
           "priority",
+          "waiting_reason",
           "attempts",
           "run_after",
           "error_code",
@@ -7094,6 +7119,19 @@
           "into_id"
         ],
         "title": "MergeIn",
+        "type": "object"
+      },
+      "MovedJobs": {
+        "properties": {
+          "jobs": {
+            "title": "Jobs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "MovedJobs",
         "type": "object"
       },
       "NewLines": {
@@ -11620,6 +11658,26 @@
         "title": "VideoRange",
         "type": "object"
       },
+      "VisibleFiles": {
+        "properties": {
+          "target_ids": {
+            "description": "Ids of the files on screen without a picture: content ids, and entry ids.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 400,
+            "minItems": 1,
+            "title": "Target Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target_ids"
+        ],
+        "title": "VisibleFiles",
+        "type": "object"
+      },
       "WorkOut": {
         "description": "`kind` is the job kind, such as `sources.scan`. The screen names it.",
         "properties": {
@@ -15192,6 +15250,37 @@
             }
           },
           {
+            "description": "Only work the owner asked for.",
+            "in": "query",
+            "name": "asked_by_owner",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only work the owner asked for.",
+              "title": "Asked By Owner",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs that ended after this moment.",
+            "in": "query",
+            "name": "ended_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only jobs that ended after this moment.",
+              "title": "Ended After"
+            }
+          },
+          {
             "description": "`next_cursor` of the last page.",
             "in": "query",
             "name": "cursor",
@@ -15253,6 +15342,53 @@
           }
         ],
         "summary": "List Jobs",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/go-first": {
+      "post": {
+        "description": "Makes the pictures of the files on screen before those of other files.",
+        "operationId": "move_visible_files_first",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisibleFiles"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovedJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Move Visible Files First",
         "tags": [
           "jobs"
         ]
