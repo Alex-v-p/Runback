@@ -11,6 +11,8 @@ import { Messages } from '../../core/messages/messages';
 export interface UndoWords {
   /** The whole sentence when the Undo didn't get through. */
   failed: string;
+  /** Names the thing when it was changed again, for example "the bookmark at 1:12:36". */
+  what: string;
   /** Where a newer bookmark would be in the way, as `placeWords` writes it. */
   place?: string;
 }
@@ -49,18 +51,19 @@ export class LibraryUndo {
     attempt();
   }
 
-  private refused(code: string, { place }: UndoWords, undone?: () => void): void {
+  private refused(code: string, { what, place }: UndoWords, undone?: () => void): void {
     if (code === 'already_undone') {
       undone?.();
 
       return;
     }
 
-    // ASSUMPTION(D67): the API gives no time of the other change, so not the words of S-5.
+    // ASSUMPTION(D67): the API gives no time of the other change, so S-5 without its time.
+    // ASSUMPTION(see-history): See history comes with the history page.
     this.messages.failed(
       code === 'already_bookmarked' && place
         ? `This can’t be undone any more, because there is a new bookmark ${place}.`
-        : ERROR_TEXT.changedElsewhere,
+        : ERROR_TEXT.undoGone(what),
     );
   }
 }

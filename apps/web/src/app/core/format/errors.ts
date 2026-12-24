@@ -31,8 +31,8 @@ export const ERROR_TEXT = {
   /** S-4 in an open dialog, after the sentence above. */
   isNow: (value: string) => `It is ${value} now.`,
   /** S-5 */
-  undoGone: (what: string, at: string) =>
-    `This can’t be undone any more, because ${what} was changed again at ${at}.`,
+  undoGone: (what: string, at?: string) =>
+    `This can’t be undone any more, because ${what} was changed again${at ? ` at ${at}` : ''}.`,
   /** S-6 */
   nothingHere: 'This link leads to something Runback doesn’t know, or it was removed.',
   /** S-7 */

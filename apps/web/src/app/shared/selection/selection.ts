@@ -173,7 +173,7 @@ export function createSelection<Item extends SelectableItem>({
       },
       error: () => {
         selectingAll.set(false);
-        messages.failed(ERROR_TEXT.partFailed('The list'), {
+        messages.failed(ERROR_TEXT.partFailed('The rest of the list'), {
           retry: () => active() && selectAll(),
         });
       },
@@ -226,7 +226,7 @@ export function createSelection<Item extends SelectableItem>({
     anchor = null;
     stops.forEach((stop) => stop());
     stops = [];
-    void backHandle?.release();
+    backHandle?.release();
     backHandle = null;
   }
 

@@ -65,7 +65,10 @@ describe('BookmarkActions', () => {
       code: 'already_bookmarked',
       text: 'This can’t be undone any more, because there is a new bookmark at 1:12:36.',
     },
-    { code: 'changed_since', text: 'This changed on another device. Nothing was saved over it.' },
+    {
+      code: 'changed_since',
+      text: 'This can’t be undone any more, because the bookmark at 1:12:36 was changed again.',
+    },
   ])('offers no second try when Undo is refused as $code', ({ code, text }) => {
     TestBed.inject(BookmarkActions).remove(second);
     requests().expectOne('/api/library/bookmarks/b1').flush({ event_id: 'e1' });

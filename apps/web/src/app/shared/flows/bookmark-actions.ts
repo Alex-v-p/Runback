@@ -61,7 +61,10 @@ export class BookmarkActions {
               ? () =>
                   this.undo.run(
                     event_id,
-                    { failed: `The bookmark on ${fileName} wasn’t removed.` },
+                    {
+                      failed: `The bookmark on ${fileName} wasn’t removed.`,
+                      what: `the bookmark on ${fileName}`,
+                    },
                     changed,
                   )
               : undefined,
@@ -87,7 +90,11 @@ export class BookmarkActions {
       this.api.delete<BookmarkRemoval>(`/library/bookmarks/${id}`, context),
     );
     const done = (eventId: string | null) => {
-      const words = { failed: `The bookmark ${place} wasn’t brought back.`, place };
+      const words = {
+        failed: `The bookmark ${place} wasn’t brought back.`,
+        what: `the bookmark ${place}`,
+        place,
+      };
 
       removed?.();
       this.messages.worked(removedText(bookmark), {
