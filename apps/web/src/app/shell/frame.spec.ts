@@ -219,6 +219,52 @@ describe('Frame', () => {
     expect(element.querySelector<HTMLElement>('main > div')!.hidden).toBe(false);
   });
 
+  it('leads back to the page under one that failed, with its button or Back on the phone', async () => {
+    const { element, settle } = await open('/', { phone: true });
+    const router = TestBed.inject(Router);
+    const page = element.querySelector<HTMLElement>('main > div')!;
+    const fail = async () => {
+      await router.navigateByUrl('/broken').catch(() => undefined);
+      await settle();
+      expect(page.hidden).toBe(true);
+    };
+
+    await fail();
+    [...element.querySelectorAll('main button')]
+      .find((button) => button.textContent?.trim() === 'Go back')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(page.hidden).toBe(false);
+    expect(document.activeElement?.tagName).toBe('H1');
+
+    await fail();
+    history.back();
+    await settle();
+    await settle();
+
+    expect(page.hidden).toBe(false);
+    expect(router.url).toBe('/');
+  });
+
+  it('goes to Sign in again after signing out, Back and no answer', async () => {
+    const { go, settle } = await open('/saved');
+    const session = TestBed.inject(SessionState);
+
+    session.end();
+    await go('/sign-in');
+    void TestBed.inject(Router).navigateByUrl('/saved');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    TestBed.inject(HttpTestingController)
+      .match('/api/app-info')
+      .filter((request) => !request.cancelled)
+      .forEach((request) => request.flush('', { status: 502, statusText: 'Bad Gateway' }));
+    await settle();
+    await settle();
+
+    expect(TestBed.inject(Location).path()).toBe('/sign-in');
+  });
+
   it('asks for the mode of the library again after signing in', async () => {
     const { settle } = await open('/sign-in');
     const server = TestBed.inject(HttpTestingController);
