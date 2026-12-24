@@ -62,8 +62,8 @@ RETRY_WHEN_SLOW = timedelta(minutes=10)
 # What a probe says about a file that FFprobe could not make a video of.
 NOT_A_VIDEO_CODES = ("not_a_video", "no_video_stream")
 # How much of each end of a file is read directly before believing that. An index at the end of a long
-# recording is some megabytes.
-PROBE_READ_BYTES = 16 * 1024**2
+# recording can be tens of megabytes.
+PROBE_READ_BYTES = 64 * 1024**2
 
 # A made version may differ this much in length from what was asked.
 LENGTH_TOLERANCE_MS = 1000
