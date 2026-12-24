@@ -404,7 +404,11 @@ def _playback(db: Session, probe: MediaProbe) -> Playback:
     streams = service.get_streams(probe)
     default_track = playback.default_audio_track(streams)
     other_tracks = [track.index for track in playback.audio_streams(streams) if track.index != default_track]
-    previews = {asset.config_key: asset for asset in service.get_assets(db, probe.content_id, "preview")}
+    previews = {
+        asset.config_key: asset
+        for asset in service.get_assets(db, probe.content_id, "preview")
+        if asset.is_chosen
+    }
     original_bytes = service.get_size(db, probe.content_id)
 
     def describe(version: playback.Version) -> PlaybackVersion:

@@ -776,6 +776,52 @@
         "title": "AlignmentIn",
         "type": "object"
       },
+      "AnsweredAlready": {
+        "description": "What stands there already, when a save came too late.",
+        "properties": {
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "label",
+          "device",
+          "answered_at"
+        ],
+        "title": "AnsweredAlready",
+        "type": "object"
+      },
       "AppInfo": {
         "properties": {
           "mode": {
@@ -864,31 +910,95 @@
         "type": "object"
       },
       "AuthStatus": {
+        "description": "All a page may know before signing in (D43): nothing about the library.",
         "properties": {
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
           "secure_cookies": {
             "title": "Secure Cookies",
             "type": "boolean"
           },
-          "setup_problem": {
+          "session_idle_days": {
+            "title": "Session Idle Days",
+            "type": "integer"
+          },
+          "session_max_days": {
+            "title": "Session Max Days",
+            "type": "integer"
+          },
+          "setup_code": {
             "anyOf": [
               {
+                "enum": [
+                  "usable",
+                  "missing",
+                  "example",
+                  "too_short"
+                ],
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Setup Problem"
+            "title": "Setup Code"
+          },
+          "setup_finished": {
+            "title": "Setup Finished",
+            "type": "boolean"
           },
           "setup_required": {
             "title": "Setup Required",
             "type": "boolean"
+          },
+          "sign_in_pause_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Pause Seconds"
+          },
+          "signed_out_because": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sign_out",
+                  "other_device",
+                  "password_changed",
+                  "password_reset"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "not_used",
+                  "too_old"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed Out Because"
           }
         },
         "required": [
           "setup_required",
-          "setup_problem",
-          "secure_cookies"
+          "setup_code",
+          "setup_finished",
+          "demo",
+          "secure_cookies",
+          "session_idle_days",
+          "session_max_days",
+          "sign_in_pause_seconds",
+          "signed_out_because"
         ],
         "title": "AuthStatus",
         "type": "object"
@@ -2435,6 +2545,48 @@
           "in_another_place"
         ],
         "title": "EarlierVersion",
+        "type": "object"
+      },
+      "EndedDevice": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "EndedDevice",
+        "type": "object"
+      },
+      "EndedDevices": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EndedDevice"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EndedDevices",
         "type": "object"
       },
       "FailedJobOut": {
@@ -7726,8 +7878,32 @@
       },
       "Preferences": {
         "properties": {
+          "keep_messages": {
+            "default": false,
+            "title": "Keep Messages",
+            "type": "boolean"
+          },
+          "pdf_fit": {
+            "default": "width",
+            "enum": [
+              "width",
+              "page"
+            ],
+            "title": "Pdf Fit",
+            "type": "string"
+          },
+          "pdf_page_list": {
+            "default": true,
+            "title": "Pdf Page List",
+            "type": "boolean"
+          },
+          "single_keys": {
+            "default": true,
+            "title": "Single Keys",
+            "type": "boolean"
+          },
           "theme": {
-            "default": "system",
+            "default": "dark",
             "enum": [
               "dark",
               "light",
@@ -7735,6 +7911,16 @@
             ],
             "title": "Theme",
             "type": "string"
+          },
+          "viewer_details": {
+            "default": true,
+            "title": "Viewer Details",
+            "type": "boolean"
+          },
+          "viewer_outline": {
+            "default": false,
+            "title": "Viewer Outline",
+            "type": "boolean"
           }
         },
         "title": "Preferences",
@@ -7742,21 +7928,95 @@
       },
       "PreferencesUpdate": {
         "additionalProperties": false,
-        "description": "What a browser sends. Stricter than what is read back from storage: a request that leaves a\nsetting out or misspells it is refused instead of resetting that setting.",
+        "description": "What a browser sends: only the settings it changes. A misspelled or empty one is refused, so that\na request never looks saved while it changed nothing.",
         "properties": {
-          "theme": {
-            "enum": [
-              "dark",
-              "light",
-              "system"
+          "keep_messages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Theme",
-            "type": "string"
+            "title": "Keep Messages"
+          },
+          "pdf_fit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "width",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Fit"
+          },
+          "pdf_page_list": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Page List"
+          },
+          "single_keys": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Single Keys"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dark",
+                  "light",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "viewer_details": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Details"
+          },
+          "viewer_outline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Outline"
           }
         },
-        "required": [
-          "theme"
-        ],
         "title": "PreferencesUpdate",
         "type": "object"
       },
@@ -7805,6 +8065,28 @@
       "Problem": {
         "description": "What every failed request returns. `code` is stable; `detail` is written for the owner.",
         "properties": {
+          "activity_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity Event Id"
+          },
+          "answered": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnsweredAlready"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -7824,6 +8106,20 @@
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
           },
           "status": {
             "title": "Status",
@@ -11131,6 +11427,45 @@
         ]
       }
     },
+    "/api/auth/password/check": {
+      "post": {
+        "operationId": "check_password_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Check Password Change",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/reset-password": {
       "post": {
         "operationId": "reset_password",
@@ -11196,6 +11531,42 @@
           }
         ],
         "summary": "List Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions/sign-out-others": {
+      "post": {
+        "operationId": "end_other_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedDevices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "End Other Sessions",
         "tags": [
           "auth"
         ]

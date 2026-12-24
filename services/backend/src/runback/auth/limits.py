@@ -80,13 +80,24 @@ def begin_attempt(purpose: AttemptPurpose, client_key: str) -> UUID:
 
         _record_blocked(db, purpose, now)
 
+    # No time to wait is named for these: the right secret works at once, and the form must stay usable.
+    if purpose in WRONG_SECRET_DETAILS:
+        raise TooManyAttempts(WRONG_SECRET_DETAILS[purpose])
+
     seconds = math.ceil(wait.total_seconds())
     minutes = math.ceil(seconds / 60)
 
     raise TooManyAttempts(
-        WRONG_SECRET_DETAILS.get(purpose, f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."),
+        f"Try again in {minutes} minute{'' if minutes == 1 else 's'}.",
         headers={"Retry-After": str(seconds)},
     )
+
+
+def pause_seconds(db: Session, purpose: AttemptPurpose, client_key: str) -> int | None:
+    """How long this client has to wait before its next try, without counting one."""
+    wait = _waiting_time(db, purpose, client_key, clock.now())
+
+    return None if wait is None else math.ceil(wait.total_seconds())
 
 
 def attempt_succeeded(db: Session, attempt_id: UUID) -> None:

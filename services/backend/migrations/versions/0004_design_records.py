@@ -38,14 +38,15 @@ KEEP_OFF_THE_LIST = """
 """
 
 KEEP_TITLE_DATES = """
-    UPDATE game SET title_set_at = coalesce(
-        (
-            SELECT max(occurred_at) FROM activity_event
-            WHERE action = 'game.renamed' AND target_id = game.id::text
-        ),
-        created_at
-    )
-    WHERE origin = 'owner'
+    UPDATE game SET title_set_at = coalesce(renamed.at, game.created_at)
+    FROM game AS titled
+    LEFT JOIN (
+        SELECT target_id, max(occurred_at) AS at
+        FROM activity_event
+        WHERE action = 'game.renamed'
+        GROUP BY target_id
+    ) AS renamed ON renamed.target_id = titled.id::text
+    WHERE titled.id = game.id AND titled.origin = 'owner'
 """
 
 FILL = (

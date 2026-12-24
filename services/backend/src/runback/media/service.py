@@ -392,7 +392,7 @@ def get_size(db: Session, content_id: UUID) -> int:
 def get_assets(db: Session, content_id: UUID, kind: AssetKind) -> list[DerivedAsset]:
     statement = select(DerivedAsset).where(DerivedAsset.content_id == content_id, DerivedAsset.kind == kind)
 
-    return list(db.scalars(statement.order_by(DerivedAsset.config_key)))
+    return list(db.scalars(statement.order_by(DerivedAsset.config_key, DerivedAsset.number)))
 
 
 def get_availability(db: Session, content_id: UUID) -> Literal["available"] | UnavailableReason:
@@ -920,7 +920,10 @@ def _is_active(db: Session, job_id: UUID | None) -> bool:
 
 
 def lock_asset(db: Session, content_id: UUID, kind: AssetKind, config_key: str) -> DerivedAsset:
-    """The record of a made file, added when it is new. Locked until the transaction ends."""
+    """The record of a made file, added when it is new. Locked until the transaction ends.
+
+    Of two previews with the same key, the chosen one.
+    """
     db.execute(
         insert(DerivedAsset)
         .values(
@@ -934,15 +937,26 @@ def lock_asset(db: Session, content_id: UUID, kind: AssetKind, config_key: str) 
         .on_conflict_do_nothing()
     )
 
-    return db.scalars(
+    # All with this key, and the choice is only made after the wait: another transaction may just be choosing
+    # the other one.
+    assets = db.scalars(
         select(DerivedAsset)
         .where(
             DerivedAsset.content_id == content_id,
             DerivedAsset.kind == kind,
             DerivedAsset.config_key == config_key,
         )
+        .order_by(DerivedAsset.number)
         .with_for_update()
-    ).one()
+        .execution_options(populate_existing=True)
+    ).all()
+
+    return next(asset for asset in assets if asset.is_chosen)
+
+
+def lock_asset_by_id(db: Session, asset_id: UUID) -> DerivedAsset:
+    """For work on one certain preview, whether it is the chosen one or not."""
+    return db.scalars(select(DerivedAsset).where(DerivedAsset.id == asset_id).with_for_update()).one()
 
 
 def _lock_kept_frame(db: Session, frame_id: UUID) -> SavedFrame:

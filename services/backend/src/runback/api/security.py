@@ -8,9 +8,10 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from runback.api.problems import app_error_response
+from runback.api.problems import app_error_response, database_error_response
 from runback.auth import service as auth_service
 from runback.auth.models import AuthSession
 from runback.core.browser import Browser, acting_in
@@ -92,6 +93,12 @@ class SessionBeforeBodyMiddleware:
             except AppError as error:
                 await app_error_response(request, error)(scope, receive, send)
                 return
+            except SQLAlchemyError as error:
+                await database_error_response(request, error)(scope, receive, send)
+                return
+
+            # For the request numbers, which are kept per session.
+            scope.setdefault("state", {})["auth_session_id"] = session.id
 
             browser = Browser(session.client_label, session.id)
 

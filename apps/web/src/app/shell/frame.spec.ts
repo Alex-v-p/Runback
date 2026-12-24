@@ -1,6 +1,7 @@
 import { Location } from '@angular/common';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
@@ -12,16 +13,35 @@ import { WindowSize } from '../core/navigation/window-size';
 import { ServerStatus } from '../core/server/server-status';
 import { takeAskedPage } from '../core/session/require-session';
 import { SessionState } from '../core/session/session-state';
+import { UnsavedChanges } from '../shared/layers/unsaved';
 import { Shell } from './shell';
 
+@Component({ template: '<h1>Slow page</h1>' })
+class SlowPage {}
+
 describe('Frame', () => {
-  async function open(url: string, { phone = false, wide = true, session = true } = {}) {
+  /** Ends the wait for the page at /slow. */
+  let slowPage: { arrive: () => void; fail: () => void };
+
+  async function open(
+    url: string,
+    { phone = false, wide = true, session = true, visit = true } = {},
+  ) {
     TestBed.configureTestingModule({
       providers: [
         // A page whose code can't be fetched.
         provideRouter([
           // A page whose code is still on its way.
-          { path: 'slow', loadComponent: () => new Promise<never>(() => undefined) },
+          {
+            path: 'slow',
+            loadComponent: () =>
+              new Promise<typeof SlowPage>((resolve, reject) => {
+                slowPage = {
+                  arrive: () => resolve(SlowPage),
+                  fail: () => reject(new Error('gone')),
+                };
+              }),
+          },
           { path: 'broken', loadComponent: () => Promise.reject(new Error('gone')) },
           ...routes,
         ]),
@@ -68,7 +88,9 @@ describe('Frame', () => {
       await settle();
     };
 
-    await go(url);
+    if (visit) {
+      await go(url);
+    }
 
     // Without those of a hidden page, which nobody sees or hears.
     const titles = () =>
@@ -79,8 +101,33 @@ describe('Frame', () => {
     return { element, go, settle, titles };
   }
 
+  /** Starts for /slow, with a clock that only moves by `pass`. */
+  function openSlowPage() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const opened = TestBed.inject(Router)
+      .navigateByUrl('/slow')
+      .catch(() => false);
+    const pass = async (milliseconds: number) => {
+      await vi.advanceTimersByTimeAsync(milliseconds);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(20);
+      TestBed.tick();
+    };
+
+    return { opened, pass };
+  }
+
+  function buttonNamed(element: HTMLElement, name: string): HTMLButtonElement | undefined {
+    return [...element.querySelectorAll<HTMLButtonElement>('main button')].find(
+      (button) => button.textContent?.trim() === name,
+    );
+  }
+
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     document.body.innerHTML = '';
   });
 
@@ -312,36 +359,185 @@ describe('Frame', () => {
   it.each([false, true])(
     'stands in for a page whose code is on its way, phone: %s',
     async (phone) => {
-      const { element, settle, titles } = await open('/games', { phone });
+      const { element, titles } = await open('/games', { phone });
       const page = element.querySelector<HTMLElement>('[data-page]')!;
-      const after = async (milliseconds: number) => {
-        await vi.advanceTimersByTimeAsync(milliseconds);
-        await settle();
-      };
+      const { pass } = openSlowPage();
 
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      void TestBed.inject(Router).navigateByUrl('/slow');
-
-      const settleFaked = async (milliseconds: number) => {
-        await vi.advanceTimersByTimeAsync(milliseconds);
-        TestBed.tick();
-      };
-
-      await settleFaked(200);
+      await pass(200);
       expect(page.hidden).toBe(false);
 
-      await settleFaked(200);
+      await pass(200);
       expect(page.hidden).toBe(true);
       expect(element.querySelector('app-shapes')).not.toBeNull();
       expect(titles()).toEqual(['Runback']);
 
-      await settleFaked(10_000);
+      await pass(10_000);
       expect(element.querySelector('main button')?.textContent).toContain('Try again');
 
-      await settleFaked(50_000);
+      await pass(50_000);
       expect(titles()).toEqual(['This page couldn’t be loaded']);
     },
   );
+
+  it('still opens a page that arrives after the error', async () => {
+    const { titles } = await open('/games');
+    const { pass } = openSlowPage();
+
+    await pass(60_000);
+    slowPage.arrive();
+    await pass(0);
+
+    expect(titles()).toEqual(['Slow page']);
+  });
+
+  it.each(['arrive', 'fail'] as const)(
+    'keeps the page that the owner went back to when the other one does %s later',
+    async (ending) => {
+      const { element, titles } = await open('/games');
+      const { opened, pass } = openSlowPage();
+
+      await pass(60_000);
+      buttonNamed(element, 'Go back')!.click();
+      await pass(0);
+      slowPage[ending]();
+      await pass(0);
+
+      expect(await opened).toBe(false);
+      expect(titles()).toEqual(['Games']);
+      expect(TestBed.inject(Router).url).toBe('/games');
+    },
+  );
+
+  it('stays on a page with text that was typed after another page was asked for', async () => {
+    const { element, titles } = await open('/games');
+    const { opened, pass } = openSlowPage();
+
+    await pass(100);
+    TestBed.inject(UnsavedChanges).register(() => ({
+      line: 'The name is not saved.',
+      discard: () => undefined,
+    }));
+    element.querySelector('h1')!.dispatchEvent(new Event('input', { bubbles: true }));
+    slowPage.arrive();
+    await pass(400);
+
+    expect(await opened).toBe(false);
+    expect(titles()).toEqual(['Games']);
+  });
+
+  it('brings the page back at its height', async () => {
+    const { element } = await open('/games');
+    const scrollTo = vi.fn();
+    const { pass } = openSlowPage();
+
+    vi.stubGlobal('scrollTo', scrollTo);
+    vi.stubGlobal('scrollY', 3000);
+    await pass(400);
+
+    // What the browser makes of it once the page is hidden.
+    vi.stubGlobal('scrollY', 0);
+    await pass(60_000);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    buttonNamed(element, 'Go back')!.click();
+    await pass(0);
+
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ top: 3000 }));
+  });
+
+  it('does not show the page in between when another one is chosen instead', async () => {
+    const { element, titles } = await open('/games');
+    const page = element.querySelector<HTMLElement>('[data-page]')!;
+    const { pass } = openSlowPage();
+
+    await pass(400);
+
+    void TestBed.inject(Router).navigateByUrl('/slow?other');
+    await pass(100);
+    expect(page.hidden).toBe(true);
+
+    await TestBed.inject(Router).navigateByUrl('/games');
+    await pass(0);
+    expect(page.hidden).toBe(false);
+    expect(titles()).toEqual(['Games']);
+  });
+
+  it('waits as long as ever for the page after a first one that failed', async () => {
+    const { element, titles } = await open('/broken');
+
+    vi.spyOn(performance, 'now').mockReturnValue(120_000);
+
+    const { pass } = openSlowPage();
+
+    await pass(400);
+    expect(titles()).toEqual(['Runback']);
+    expect(element.querySelector('app-shapes')).not.toBeNull();
+    expect(buttonNamed(element, 'Try again')).toBeUndefined();
+
+    await pass(10_000);
+    expect(buttonNamed(element, 'Try again')).toBeDefined();
+  });
+
+  it('counts the wait for the first page from the start of the visit', async () => {
+    const { element } = await open('/games', { visit: false });
+
+    vi.spyOn(performance, 'now').mockReturnValue(9_000);
+
+    const { pass } = openSlowPage();
+
+    await pass(1_100);
+
+    expect(buttonNamed(element, 'Try again')).toBeDefined();
+  });
+
+  it('moves the focus to the title of the error from the line that goes', async () => {
+    const { element } = await open('/games');
+    const { pass } = openSlowPage();
+
+    await pass(10_000);
+    buttonNamed(element, 'Try again')!.focus();
+    await pass(50_000);
+
+    expect(document.activeElement?.tagName).toBe('H1');
+    expect(document.activeElement?.textContent).toContain('This page couldn’t be loaded');
+  });
+
+  it('reads the error out when the focus is somewhere else', async () => {
+    const { element } = await open('/games');
+    const link = element.querySelector<HTMLElement>('app-side-menu a[href="/saved"]')!;
+    const { pass } = openSlowPage();
+
+    link.focus();
+    await pass(60_000);
+
+    expect(document.activeElement).toBe(link);
+    expect(element.querySelector('app-message-outlet [role="alert"]')?.textContent).toContain(
+      'This page couldn’t be loaded',
+    );
+  });
+
+  it.each(['the arrow', 'Back'])('leads from the grey shapes to the page with %s', async (way) => {
+    const { element, titles } = await open('/activity', { phone: true });
+    const { pass } = openSlowPage();
+
+    await pass(400);
+    expect(titles()).toEqual(['Runback']);
+
+    if (way === 'Back') {
+      history.back();
+      // The step of the browser takes real time.
+      vi.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      TestBed.tick();
+    } else {
+      element.querySelector<HTMLButtonElement>('app-top-bar [aria-label="Back"]')!.click();
+      await pass(0);
+    }
+
+    expect(titles()).toEqual(['Activity']);
+    expect(TestBed.inject(Router).url).toBe('/activity');
+    expect(TestBed.inject(Router).currentNavigation()).toBeNull();
+  });
 
   it('has one title when another page fails to load', async () => {
     const { element, settle, titles } = await open('/settings', { phone: true });
@@ -365,6 +561,20 @@ describe('Frame', () => {
     // The page itself is hidden, so only the top bar says a title.
     expect(titles()).toEqual(['Activity']);
     expect(element.querySelector('app-server-trouble')).not.toBeNull();
+  });
+
+  it('has one title when Runback was never reached and another page fails', async () => {
+    const { settle, titles } = await open('/activity', { phone: true });
+
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/health')
+      .error(new ProgressEvent('error'));
+    await TestBed.inject(Router)
+      .navigateByUrl('/broken')
+      .catch(() => undefined);
+    await settle();
+
+    expect(titles()).toEqual(['Runback']);
   });
 
   it('moves the focus to the title when Try now brings Runback back', async () => {

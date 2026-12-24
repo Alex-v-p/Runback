@@ -5,6 +5,7 @@ import { ActivatedRouteSnapshot, NavigationEnd, NavigationStart, Router } from '
 
 import { BARE_PAGE, PageData } from './page-data';
 import { PageHead } from './page-head';
+import { PageOpening } from './page-opening';
 
 /** Where the owner was on a page: the link that was used and how far it had scrolled. */
 export interface Spot {
@@ -63,6 +64,8 @@ export class WayBack {
   private readonly location = inject(Location);
 
   private readonly pageHead = inject(PageHead);
+
+  private readonly opening = inject(PageOpening);
 
   private readonly document = inject(DOCUMENT);
 
@@ -153,7 +156,7 @@ export class WayBack {
     const heading = this.pageHead.heading();
     const spot: Spot = {
       ...this.lastUsed,
-      scrollY: this.document.defaultView?.scrollY ?? 0,
+      scrollY: this.opening.scrollY(),
     };
 
     this.left = {
