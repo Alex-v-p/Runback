@@ -74,6 +74,12 @@
               [text]="brokenText"
             >
               <button appButton type="button" (click)="loadAgain(address)">Try again</button>
+
+              @if (hasPageUnderneath()) {
+                <button appButton="quiet" type="button" (click)="showPageUnderneath()">
+                  Go back
+                </button>
+              }
             </app-state-panel>
           }
 

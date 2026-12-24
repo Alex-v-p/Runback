@@ -39,6 +39,8 @@ export interface Arrival {
   newPage: boolean;
   /** The item the owner comes back to. */
   spot: Spot | null;
+  /** False when this entry was last on screen before a reload, or before Runback was left. */
+  sameLoad: boolean;
 }
 
 interface Left {
@@ -77,6 +79,7 @@ export class WayBack {
     number: 0,
     newPage: false,
     spot: null,
+    sameLoad: true,
   });
 
   readonly line = this.shown.asReadonly();
@@ -84,6 +87,9 @@ export class WayBack {
   readonly arrival = this.arrived.asReadonly();
 
   readonly hasEarlier = computed(() => this.depth() > 0);
+
+  /** The router counts from the start again after a reload; this tells its numbers apart. */
+  private readonly load = Math.random().toString(36).slice(2);
 
   private left: Left | null = null;
 
@@ -174,6 +180,7 @@ export class WayBack {
       wayBack?: WayBackLine;
       spot?: Spot;
       depth?: number;
+      load?: string;
     };
     const left = this.left;
 
@@ -186,17 +193,23 @@ export class WayBack {
 
     this.depth.set(depth);
     this.shown.set(line);
-    this.keep({ wayBack: line, depth });
+    this.keep({ wayBack: line, depth, load: this.load });
 
     this.arrived.set({
       data,
       number: this.arrived().number + 1,
       newPage: left !== null && pathOf(left.url) !== pathOf(url),
       spot: this.popped ? (stored.spot ?? null) : (mark.returning ?? null),
+      sameLoad: !this.popped || stored.load === this.load,
     });
   }
 
-  private keep(more: { wayBack?: WayBackLine | null; spot?: Spot; depth?: number }): void {
+  private keep(more: {
+    wayBack?: WayBackLine | null;
+    spot?: Spot;
+    depth?: number;
+    load?: string;
+  }): void {
     const state = (this.location.getState() ?? {}) as object;
 
     this.location.replaceState(this.location.path(true), '', {

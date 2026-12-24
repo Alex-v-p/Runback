@@ -4,6 +4,8 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -23,7 +25,9 @@ import {
 import { addresses } from '../core/addresses/addresses';
 import { AppInfo } from '../core/app-info/app-info';
 import { ERROR_TEXT } from '../core/format/errors';
+import { focusPageTitle } from '../core/keyboard/focus';
 import { Shortcuts } from '../core/keyboard/shortcuts';
+import { BackCloses } from '../core/navigation/back-closes';
 import { focusArrival } from '../core/navigation/focus-arrival';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { QuickOpen } from '../core/navigation/quick-open';
@@ -84,6 +88,8 @@ export class Shell {
 
   private readonly document = inject(DOCUMENT);
 
+  private readonly injector = inject(Injector);
+
   protected readonly selecting = inject(Selecting);
 
   private readonly main = viewChild.required<ElementRef<HTMLElement>>('main');
@@ -121,6 +127,9 @@ export class Shell {
 
   protected readonly brokenText = ERROR_TEXT.pageFailed;
 
+  /** The page the owner was on, which the panel about the other one covers. */
+  protected readonly hasPageUnderneath = computed(() => this.wayBack.arrival().number > 0);
+
   protected readonly signInAgain = computed(() =>
     this.framed() && this.session.hadSession() && this.session.signedOut()
       ? this.signInAgainDialog
@@ -134,6 +143,7 @@ export class Shell {
     const router = inject(Router);
     const shortcuts = inject(Shortcuts);
     const quickOpen = inject(QuickOpen);
+    const backCloses = inject(BackCloses);
     const destroyRef = inject(DestroyRef);
 
     this.appInfo.load();
@@ -167,6 +177,21 @@ export class Shell {
       }
     });
 
+    // The address is that of the page underneath, so on the phone Back shows that one again.
+    effect((onCleanup) => {
+      if (this.failedPage() === null || !this.hasPageUnderneath()) {
+        return;
+      }
+
+      const backHandle = backCloses.register(() => {
+        this.showPageUnderneath();
+
+        return true;
+      });
+
+      onCleanup(() => backHandle.release());
+    });
+
     // A request may have failed while the server was still starting, before or after a good check.
     effect(() => {
       if (this.serverStatus.successfulChecks() > 0) {
@@ -191,6 +216,12 @@ export class Shell {
       }
 
       wasSignedOut = signedOut;
+    });
+
+    effect(() => {
+      if (!this.framed() && this.session.endedByOwner()) {
+        untracked(() => this.session.signInShown());
+      }
     });
 
     // Without any session on this visit there is nothing to sign in "again" over: the page was
@@ -242,6 +273,11 @@ export class Shell {
   protected goBack(event: Event): void {
     event.preventDefault();
     this.wayBack.follow();
+  }
+
+  protected showPageUnderneath(): void {
+    this.failedPage.set(null);
+    afterNextRender(() => focusPageTitle(this.document), { injector: this.injector });
   }
 
   protected loadAgain(address: string): void {

@@ -27,6 +27,11 @@ export class SessionState {
     this.endedByOwnerState.set(false);
   }
 
+  /** Sign in is on screen, so from here a page without a session leads there again. */
+  signInShown(): void {
+    this.endedByOwnerState.set(false);
+  }
+
   /** The owner signed out: the next page goes to Sign in. */
   end(): void {
     this.signedOutState.set(true);

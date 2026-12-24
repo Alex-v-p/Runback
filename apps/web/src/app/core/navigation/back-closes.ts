@@ -14,15 +14,21 @@ export interface BackHandle {
 
 interface Layer {
   back: BackPress;
-  /** Opened while the router worked on a step of the browser, so without an entry. */
-  duringStep: boolean;
 }
 
-/** On the way back to the page on screen, after the owner didn't want to leave it. */
+/** On the way back to the page on screen, after a step to another page was refused or failed. */
 interface Return {
-  /** The router's number of that page. */
+  /** The router's number of the page on screen. */
   page: number | undefined;
+  /** The number of the page the step went to. */
+  from: number | undefined;
   direction: number;
+}
+
+/** What a refused step asks once the page on screen is back. */
+interface Question {
+  ask: () => Promise<boolean>;
+  openPage: () => void;
 }
 
 /** What an entry of the browser's history says about layers. */
@@ -50,9 +56,10 @@ const NOTHING_TO_UNDO: BackHandle = { release: () => undefined };
  * navigation or remove the entry of the next layer. The spare entry is used again by the next
  * layer, replaced by the next page, or passed over when the owner goes back.
  *
- * Back can also be refused, when the owner keeps editing. The browser then stands on the earlier page
- * already, and the router asks to step to the page on screen. A new entry would cut that page off,
- * so a question that is asked meanwhile gets none.
+ * Back can also be refused, because of text that isn't saved. The browser then stands on the earlier
+ * page already, where a new entry would cut off the page on screen. So a guard refuses at once, the
+ * router steps to the page on screen, and only there the question is asked, as a layer like any
+ * other. After "Leave" the step is taken again.
  *
  * `PageLocation` sends the router's own changes of the history through here, and keeps the steps
  * between entries of one page from the router.
@@ -72,6 +79,11 @@ export class BackCloses {
 
   private returning: Return | null = null;
 
+  private question: Question | null = null;
+
+  /** The router's number of the page to step back to, over the entries between. */
+  private leavingFor: number | null = null;
+
   private readonly ownSteps = new WeakSet<object>();
 
   constructor() {
@@ -86,15 +98,26 @@ export class BackCloses {
       return NOTHING_TO_UNDO;
     }
 
-    const layer = { back, duringStep: this.isRouterStepping() };
+    const layer = { back };
 
     this.layers.push(layer);
 
-    if (!layer.duringStep) {
+    // Not on the entry of another page: it would cut off the page on screen, which gets the entries
+    // when the browser is back there.
+    if (!this.returning && !this.isRouterStepping()) {
       this.addEntries();
     }
 
     return { release: () => this.remove(layer) };
+  }
+
+  /**
+   * For a guard that refuses a step of the browser: `ask` runs once the page on screen is back, and
+   * after a yes the step is taken again. `openPage` opens that page as a link would, for a step
+   * forward: the entry of the question took the place of the pages after this one.
+   */
+  askAfterReturn(ask: () => Promise<boolean>, openPage: () => void): void {
+    this.question = { ask, openPage };
   }
 
   /** Whether this step of the browser only concerned layers, so the page stays. */
@@ -128,13 +151,14 @@ export class BackCloses {
     this.keepPage();
   }
 
-  /** The router refused a step of the browser and wants the page on screen back. */
+  /** The router refused a step of the browser, or it failed: back to the page on screen. */
   returnToPage(steps: number): void {
     const { history } = this.view!;
     const from = pageNumber(history.state);
 
     this.returning = {
       page: from === undefined ? undefined : from + steps,
+      from,
       direction: Math.sign(steps),
     };
     history.go(steps);
@@ -180,17 +204,19 @@ export class BackCloses {
       return;
     }
 
-    const top = this.layers.at(-1);
-
-    if (top?.duringStep && this.isRouterStepping()) {
+    if (this.leavingFor !== null && this.isBefore(this.leavingFor)) {
       this.ownSteps.add(event);
-      this.closeDuringStep(top);
+      this.view!.history.go(-1);
 
       return;
     }
 
+    this.leavingFor = null;
+
     // Another page: the router's work.
     if (now.page === undefined || now.page !== before.page) {
+      this.question = null;
+
       return;
     }
 
@@ -200,9 +226,12 @@ export class BackCloses {
       return;
     }
 
+    const top = this.layers.at(-1);
+
     if (!top) {
-      // Only spare entries were left, so the owner means the page before this one.
-      this.view!.history.go(-(now.depth + 1));
+      // Only spare entries were left, so the owner means the page before this one. First to the page
+      // itself: the browser ignores a step past the first entry of the tab, however many there are.
+      this.view!.history.go(-(now.depth || 1));
 
       return;
     }
@@ -215,8 +244,9 @@ export class BackCloses {
   }
 
   /** The router counts pages, so spare entries between them take more steps. */
-  private continueReturn({ page, direction }: Return): void {
+  private continueReturn(step: Return): void {
     const { history } = this.view!;
+    const { page, direction } = step;
 
     if (page !== undefined && pageNumber(history.state) !== page) {
       history.go(direction);
@@ -224,22 +254,45 @@ export class BackCloses {
       return;
     }
 
+    const { question } = this;
+
     this.returning = null;
+    this.question = null;
     this.addEntries();
+
+    if (question) {
+      void this.askAgain(question, step);
+    }
   }
 
-  /** Back while the router still works on the Back before it: only the layer closes. */
-  private closeDuringStep(top: Layer): void {
-    if (top.back()) {
-      this.remove(top);
+  private async askAgain({ ask, openPage }: Question, { from, direction }: Return): Promise<void> {
+    if (!(await ask())) {
+      return;
     }
 
-    // A question answered with "Keep editing" makes the router return by itself, before this.
-    setTimeout(() => {
-      if (!this.returning && this.isRouterStepping()) {
-        this.returnToPage(1);
-      }
-    });
+    const wasBack = direction > 0;
+
+    if (from !== undefined && wasBack && this.isBefore(from)) {
+      this.stepBackTo(from);
+    } else {
+      openPage();
+    }
+  }
+
+  /** At least this many entries lie between; `onPop` goes on over spare ones of other pages. */
+  private stepBackTo(page: number): void {
+    const { history } = this.view!;
+    const pages = pageNumber(history.state)! - page;
+
+    this.leavingFor = page;
+    history.go(-(this.marks().depth + pages));
+  }
+
+  /** Whether the page with this number lies before the entry on screen. */
+  private isBefore(page: number): boolean {
+    const present = pageNumber(this.view!.history.state);
+
+    return present !== undefined && present > page;
   }
 
   private isRouterStepping(): boolean {

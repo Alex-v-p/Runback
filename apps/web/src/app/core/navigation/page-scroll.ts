@@ -1,9 +1,9 @@
 import { ViewportScroller } from '@angular/common';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationSkipped, Router, Scroll } from '@angular/router';
 
-import { WayBack } from './way-back';
+import { NavigationMark, WayBack } from './way-back';
 
 /**
  * The scroll height after a navigation: a new page starts at the top, Back and the line on top come
@@ -21,16 +21,25 @@ export class PageScroll {
 
   private readonly owners = new Set<() => boolean>();
 
+  /** The menu entry of the page on screen was used. */
+  private menuAgain: NavigationSkipped | null = null;
+
   constructor() {
     this.scroller.setHistoryScrollRestoration('manual');
 
-    inject(Router)
-      .events.pipe(takeUntilDestroyed())
-      .subscribe((event) => {
-        if (event instanceof Scroll) {
-          this.scroll(event);
-        }
-      });
+    const router = inject(Router);
+
+    router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event instanceof Scroll) {
+        this.scroll(event);
+      } else if (event instanceof NavigationSkipped) {
+        // Read now: when the router asks to scroll, the navigation is over.
+        const mark = untracked(router.currentNavigation)?.extras.state as
+          NavigationMark | undefined;
+
+        this.menuAgain = mark?.mainMenu ? event : null;
+      }
+    });
   }
 
   /**
@@ -44,27 +53,34 @@ export class PageScroll {
   }
 
   private scroll({ position, routerEvent }: Scroll): void {
-    // The menu entry of the page that is on screen goes to the top, whoever owns the height.
-    const isOwned =
-      !(routerEvent instanceof NavigationSkipped) && [...this.owners].some((owns) => owns());
+    if (routerEvent instanceof NavigationSkipped) {
+      // The same address, such as the same filters again, stays where it is. The menu entry of the
+      // page on screen goes to the top, whoever owns the height.
+      if (routerEvent === this.menuAgain) {
+        this.scrollTo(0);
+      }
 
-    if (isOwned) {
       return;
     }
 
-    const height = position?.[1] ?? this.heightWithoutMemory(routerEvent);
+    if ([...this.owners].some((owns) => owns())) {
+      return;
+    }
+
+    // From before a reload, the router's number of this entry now belongs to another page.
+    const remembered = this.wayBack.arrival().sameLoad ? position?.[1] : undefined;
+    const height = remembered ?? this.heightWithoutMemory();
 
     if (height !== null) {
-      this.scroller.scrollToPosition([0, height], { behavior: 'instant' });
+      this.scrollTo(height);
     }
   }
 
-  private heightWithoutMemory(routerEvent: Scroll['routerEvent']): number | null {
-    // The menu entry of the page that is on screen.
-    if (routerEvent instanceof NavigationSkipped) {
-      return 0;
-    }
+  private scrollTo(height: number): void {
+    this.scroller.scrollToPosition([0, height], { behavior: 'instant' });
+  }
 
+  private heightWithoutMemory(): number | null {
     const { newPage, number, spot } = this.wayBack.arrival();
 
     // After a reload a long list comes back to its height by itself.

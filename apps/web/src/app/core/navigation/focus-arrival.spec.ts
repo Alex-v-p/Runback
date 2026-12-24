@@ -13,7 +13,7 @@ describe('coming back to an item', () => {
     </div>`;
 
   const comeBack = (spot: Omit<Spot, 'scrollY'>) => {
-    const arrival = { data: BARE_PAGE, number: 2, newPage: true };
+    const arrival = { data: BARE_PAGE, number: 2, newPage: true, sameLoad: true };
 
     stop = focusArrival({ ...arrival, spot: { ...spot, scrollY: 0 } }, document);
   };

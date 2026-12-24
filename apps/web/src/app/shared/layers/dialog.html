@@ -10,7 +10,9 @@
   [style.--keyboard.px]="keyboard()"
   [attr.aria-labelledby]="id"
   (keydown.escape)="onEscape($event)"
-  (cancel)="onEscape($event)"
+  (cancel)="onCancel($event)"
+  (close)="onBrowserClosed()"
+  (focusin)="onFocusIn($event)"
   (mousedown)="onPress($event)"
   (click)="onClick($event)"
 >
@@ -57,12 +59,13 @@
     }
 
     <!-- Hidden, not removed, so what was typed stays while it asks. -->
-    <div class="empty:hidden" [hidden]="asking()">
+    <div class="empty:hidden" [hidden]="asking() || !hasRoomForPinned()">
       <ng-content select="[pinned]" />
     </div>
 
     <!-- Out to the edges, so the focus rings of the fields aren't cut off. -->
     <div
+      #body
       class="relative -mx-6 -my-1 flex min-h-0 flex-auto flex-col gap-4 overflow-y-auto px-6 py-1 phone:-mx-4 phone:px-4"
       [class.phone:min-h-32]="fill()"
       data-body

@@ -1,6 +1,8 @@
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
-import { CanDeactivateFn } from '@angular/router';
+import { CanDeactivateFn, Router } from '@angular/router';
+
+import { BackCloses } from '../../core/navigation/back-closes';
 
 export interface UnsavedText {
   /** For example "The name “First coal train” is not saved." */
@@ -47,6 +49,11 @@ export class UnsavedChanges {
     inject(DestroyRef).onDestroy(() => view?.removeEventListener('beforeunload', warn));
   }
 
+  /** Whether leaving would ask. */
+  hasText(): boolean {
+    return this.changed().length > 0;
+  }
+
   /** Returns how to stop. */
   register(source: UnsavedSource): () => void {
     this.sources.add(source);
@@ -91,4 +98,21 @@ export class UnsavedChanges {
 }
 
 /** For the routes of pages that hold such names. */
-export const keepUnsaved: CanDeactivateFn<unknown> = () => inject(UnsavedChanges).mayLeave();
+export const keepUnsaved: CanDeactivateFn<unknown> = (_page, _route, _state, next) => {
+  const unsaved = inject(UnsavedChanges);
+  const router = inject(Router);
+  const isBrowserStep = router.currentNavigation()?.trigger === 'popstate';
+
+  if (!isBrowserStep || !unsaved.hasText()) {
+    return unsaved.mayLeave();
+  }
+
+  // Back or forward: the browser stands on the other page already. Asked there, one more Back could
+  // leave Runback without a warning.
+  inject(BackCloses).askAfterReturn(
+    () => unsaved.mayLeave(),
+    () => void router.navigateByUrl(next.url),
+  );
+
+  return false;
+};
