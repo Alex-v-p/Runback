@@ -1,9 +1,12 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
+  afterNextRender,
   afterRenderEffect,
   computed,
+  inject,
   input,
   model,
   signal,
@@ -176,6 +179,31 @@ export class Field {
         this.fitHeight(limit);
       }
     });
+
+    const destroyRef = inject(DestroyRef);
+
+    afterNextRender(() => {
+      const element = this.control().nativeElement;
+      const view = element.ownerDocument.defaultView;
+
+      if (this.growTo() === null || this.lines() === 1 || !view?.ResizeObserver) {
+        return;
+      }
+
+      // Narrower, for example when a phone is turned, the same text needs more lines.
+      let width = element.offsetWidth;
+      const observer = new view.ResizeObserver(() => {
+        const limit = this.growTo();
+
+        if (limit !== null && element.offsetWidth !== width) {
+          width = element.offsetWidth;
+          this.fitHeight(limit);
+        }
+      });
+
+      observer.observe(element);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
   }
 
   focus(): void {
@@ -188,6 +216,12 @@ export class Field {
 
   private fitHeight(limit: number): void {
     const element = this.control().nativeElement;
+    const wrapper = element.parentElement;
+
+    // Holds the height of the page meanwhile: a shorter one would move what is scrolled to.
+    if (wrapper) {
+      wrapper.style.height = `${wrapper.offsetHeight}px`;
+    }
 
     // Back to its lines first, so that it also gets smaller.
     element.style.height = 'auto';
@@ -195,5 +229,9 @@ export class Field {
     const borders = element.offsetHeight - element.clientHeight;
 
     element.style.height = `${Math.min(element.scrollHeight + borders, limit)}px`;
+
+    if (wrapper) {
+      wrapper.style.height = '';
+    }
   }
 }
