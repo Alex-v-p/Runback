@@ -58,8 +58,13 @@ export class MenuFacts {
   );
 
   // ASSUMPTION(BE15): the sum of the counts that /check-up gives now.
+  /** Undefined while it isn't known. */
   readonly toDecide = computed(() => {
-    const counts = this.loads()?.checkUp.value()?.counts ?? {};
+    const counts = this.loads()?.checkUp.value()?.counts;
+
+    if (!counts) {
+      return undefined;
+    }
 
     return Object.values(counts).reduce((sum: number, count) => sum + Number(count), 0);
   });

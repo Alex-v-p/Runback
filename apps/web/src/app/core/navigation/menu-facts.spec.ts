@@ -1,5 +1,9 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+
 import { sourceLine } from '../availability/source-line';
-import { sourceFacts } from './menu-facts';
+import { MenuFacts, sourceFacts } from './menu-facts';
 
 type Source = Parameters<typeof sourceFacts>[0];
 
@@ -39,5 +43,24 @@ describe('sourceFacts', () => {
     ],
   ])('gives the line under the source', (given, line) => {
     expect(sourceLine(sourceFacts(given)).text).toBe(line);
+  });
+});
+
+describe('MenuFacts', () => {
+  it('has no number to decide until it is known', () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+
+    const facts = TestBed.inject(MenuFacts);
+
+    facts.start();
+    expect(facts.toDecide()).toBeUndefined();
+
+    TestBed.inject(HttpTestingController)
+      .expectOne((request) => request.url === '/api/check-up')
+      .flush({ counts: {} });
+
+    expect(facts.toDecide()).toBe(0);
   });
 });
