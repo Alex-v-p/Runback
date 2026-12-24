@@ -121,9 +121,7 @@ def _is_drawing_held_back(db: Session, payload: DrawPayload) -> bool:
     """
     of_this_file = (Job.kind == DRAW_KIND, Job.dedupe_key == f"{payload.content_id}:{payload.kind}")
     latest = db.execute(
-        select(Job.state, Job.finished_at)
-        .where(*of_this_file)
-        .order_by(Job.finished_at.desc().nulls_first())
+        select(Job.state, Job.finished_at).where(*of_this_file).order_by(Job.finished_at.desc().nulls_first())
     ).first()
 
     if latest is None or latest.state == "succeeded":
