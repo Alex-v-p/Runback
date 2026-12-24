@@ -18,7 +18,7 @@ export interface PageKeys {
 
 interface KeyHandler {
   run: () => void;
-  oncePerPress: boolean;
+  repeats: boolean;
 }
 
 /**
@@ -57,10 +57,10 @@ export class Shortcuts {
 
   /**
    * Returns how to stop. The latest one for a key wins, and the one before works again when it
-   * stops. With `oncePerPress` a held key runs it only once, for what saves or changes something.
+   * stops. A held key runs it once, unless it `repeats`, as stepping and seeking do.
    */
-  on(key: string, run: () => void, { oncePerPress = false } = {}): () => void {
-    const handler = { run, oncePerPress };
+  on(key: string, run: () => void, { repeats = false } = {}): () => void {
+    const handler = { run, repeats };
 
     this.handlers.set(key, [...(this.handlers.get(key) ?? []), handler]);
 
@@ -123,7 +123,7 @@ export class Shortcuts {
     // Also for a repeat that does nothing, so the browser doesn't get the key.
     event.preventDefault();
 
-    if (!event.repeat || !handler.oncePerPress) {
+    if (!event.repeat || handler.repeats) {
       handler.run();
     }
   }

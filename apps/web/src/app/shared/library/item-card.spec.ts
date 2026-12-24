@@ -11,6 +11,7 @@ describe('ItemCard', () => {
 
     const fixture = TestBed.createComponent(ItemCard);
 
+    fixture.componentRef.setInput('itemId', 'r10');
     fixture.componentRef.setInput('words', { title: 'Session 10.mp4', lines: [] });
     fixture.componentRef.setInput('picture', { src: '/still.jpg', kind: 'video' });
     fixture.componentRef.setInput('link', addresses.home());

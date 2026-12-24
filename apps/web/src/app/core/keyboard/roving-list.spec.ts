@@ -18,7 +18,33 @@ import { RovingList } from './roving-list';
 })
 class Host {}
 
+@Component({
+  imports: [RovingList],
+  template: `
+    <ul appRovingList>
+      @for (name of ['a', 'b']; track name) {
+        <li data-roving-item>
+          <a data-roving tabindex="0">{{ name }}</a>
+        </li>
+      }
+    </ul>
+  `,
+})
+class Selecting {}
+
 describe('RovingList', () => {
+  it('counts a main control without an address, as a card has while selecting', async () => {
+    const fixture = TestBed.createComponent(Selecting);
+
+    document.body.append(fixture.nativeElement);
+    await fixture.whenStable();
+
+    const links = [...(fixture.nativeElement as HTMLElement).querySelectorAll('a')];
+
+    expect(links.map((link) => link.tabIndex)).toEqual([0, -1]);
+    fixture.nativeElement.remove();
+  });
+
   it('is one Tab stop on the item used last, with its parts', async () => {
     const fixture = TestBed.createComponent(Host);
     const element = fixture.nativeElement as HTMLElement;

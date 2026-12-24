@@ -40,18 +40,21 @@ export interface CardFolder {
 
 /**
  * A recording, bookmark, picture, PDF or other file as a card or a row. Picture and title open it,
- * the folder line is its own link, and the menu opens from the three dots or anywhere on it. In a
- * list of them put `appRovingList` on the list and `data-roving-item` on each card. While
- * `selecting`, a press anywhere on it ticks, and its links, menu and moving preview are gone.
+ * the folder line is its own link, and the menu opens from the three dots or anywhere on it. For a
+ * list of them put `appRovingList` on the list. While `selecting`, a press anywhere on it ticks, and
+ * its links, menu and moving preview are gone.
  */
 @Component({
   selector: 'app-item-card',
   imports: [FileName, FolderLine, Icon, MenuFor, RouterLink, Still, TickBox],
   templateUrl: './item-card.html',
-  host: { class: 'block min-w-0' },
+  host: { class: 'block min-w-0', '[attr.data-roving-item]': 'itemId()' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ItemCard {
+  /** Tells Back which card to return to, also when two have the same link. */
+  readonly itemId = input.required<string>();
+
   readonly words = input.required<CardWords>();
 
   readonly picture = input.required<CardPicture>();

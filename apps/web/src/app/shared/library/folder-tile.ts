@@ -94,10 +94,13 @@ import { folderPictureLook } from './folder-picture';
       }
     </article>
   `,
-  host: { class: 'block min-w-0' },
+  host: { class: 'block min-w-0', '[attr.data-roving-item]': 'itemId()' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FolderTile {
+  /** Tells Back which card to return to, also when two have the same link. */
+  readonly itemId = input.required<string>();
+
   readonly name = input.required<string>();
 
   readonly line = input('');

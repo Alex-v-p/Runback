@@ -57,12 +57,12 @@ describe('Shortcuts', () => {
     expect(ran).toEqual(['panel', 'b']);
   });
 
-  it('runs once for a held key where asked, and every time elsewhere', () => {
-    shortcuts.on('m', () => ran.push('m'), { oncePerPress: true });
-    press('m');
-    press('m', { repeat: true });
+  it('runs once for a held key, and again only where it may repeat', () => {
+    shortcuts.on('j', () => ran.push('j'), { repeats: true });
+    press('b');
     press('b', { repeat: true });
+    press('j', { repeat: true });
 
-    expect(ran).toEqual(['m', 'b']);
+    expect(ran).toEqual(['b', 'j']);
   });
 });

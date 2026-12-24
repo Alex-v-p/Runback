@@ -5,7 +5,8 @@ import { isTyping } from './typing';
 
 const ITEM = '[data-roving-item]';
 
-const PARTS = 'a[href], button, input';
+// `[data-roving]`: the main control of a card has no address while selecting.
+const PARTS = 'a[href], button, input, [data-roving]';
 
 /**
  * A list, grid, row of cards or years strip as one Tab stop (rule 157): the item used last, else the

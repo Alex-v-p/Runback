@@ -50,10 +50,13 @@ import { Still } from './still';
       }
     </article>
   `,
-  host: { class: 'block min-w-0' },
+  host: { class: 'block min-w-0', '[attr.data-roving-item]': 'itemId()' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GameTile {
+  /** Tells Back which card to return to, also when two have the same link. */
+  readonly itemId = input.required<string>();
+
   readonly title = input.required<string>();
 
   readonly line = input('');
