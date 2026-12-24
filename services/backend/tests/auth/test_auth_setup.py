@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent
 from runback.auth import limits
 from runback.auth.models import Owner
-from runback.auth.service import MIN_SETUP_TOKEN_LENGTH, PLACEHOLDER_SETUP_TOKEN, setup_problem
+from runback.auth.service import MIN_SETUP_TOKEN_LENGTH, PLACEHOLDER_SETUP_TOKEN, setup_code_state
 from runback.core.config import get_settings
 from runback.core.db import session_scope
 from tests.auth.conftest import PASSWORD, SETUP_TOKEN
@@ -37,28 +37,28 @@ def test_setup_needs_the_setup_token(client: TestClient, db: Session, token: str
 
 
 @pytest.mark.parametrize(
-    ("mode", "token", "open_for_setup"),
+    ("mode", "token", "state"),
     [
-        ("demo", "", False),
-        ("demo", PLACEHOLDER_SETUP_TOKEN, True),
-        ("real", "", False),
-        ("demo", "short", True),
-        ("real", " " * MIN_SETUP_TOKEN_LENGTH, False),
-        ("real", PLACEHOLDER_SETUP_TOKEN, False),
-        ("real", f" {PLACEHOLDER_SETUP_TOKEN} ", False),
-        ("real", "x" * (MIN_SETUP_TOKEN_LENGTH - 1), False),
-        ("real", "x" * MIN_SETUP_TOKEN_LENGTH, True),
-        ("real", SETUP_TOKEN, True),
+        ("demo", "", "missing"),
+        ("demo", PLACEHOLDER_SETUP_TOKEN, "usable"),
+        ("real", "", "missing"),
+        ("demo", "short", "usable"),
+        ("real", " " * MIN_SETUP_TOKEN_LENGTH, "missing"),
+        ("real", PLACEHOLDER_SETUP_TOKEN, "example"),
+        ("real", f" {PLACEHOLDER_SETUP_TOKEN} ", "example"),
+        ("real", "x" * (MIN_SETUP_TOKEN_LENGTH - 1), "too_short"),
+        ("real", "x" * MIN_SETUP_TOKEN_LENGTH, "usable"),
+        ("real", SETUP_TOKEN, "usable"),
     ],
 )
 def test_which_configured_tokens_open_setup(
-    monkeypatch: pytest.MonkeyPatch, mode: str, token: str, open_for_setup: bool
+    monkeypatch: pytest.MonkeyPatch, mode: str, token: str, state: str
 ):
     monkeypatch.setenv("RUNBACK_MODE", mode)
     monkeypatch.setenv("RUNBACK_SETUP_TOKEN", token)
     get_settings.cache_clear()
 
-    assert (setup_problem() is None) == open_for_setup
+    assert setup_code_state() == state
 
 
 def test_a_real_library_refuses_setup_with_the_example_token(
@@ -68,7 +68,7 @@ def test_a_real_library_refuses_setup_with_the_example_token(
     monkeypatch.setenv("RUNBACK_SETUP_TOKEN", PLACEHOLDER_SETUP_TOKEN)
     get_settings.cache_clear()
 
-    assert client.get("/api/auth/status").json()["setup_problem"]
+    assert client.get("/api/auth/status").json()["setup_code"] == "example"
     assert set_up(client, token=PLACEHOLDER_SETUP_TOKEN).json()["code"] == "setup_unavailable"
     assert db.scalar(select(func.count()).select_from(Owner)) == 0
 

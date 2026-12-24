@@ -5,6 +5,7 @@ import hmac
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, select, update
@@ -12,12 +13,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from runback.activity import service as activity
-from runback.auth import known_devices, limits, passwords
+from runback.activity.models import ActivityEvent
+from runback.auth import known_devices, limits, passwords, preferences
 from runback.auth.models import OWNER_ID, AuthSession, EndReason, Owner
 from runback.core import clock
 from runback.core.browser import Browser, current_browser
 from runback.core.config import get_settings
-from runback.core.db import Json, session_scope
+from runback.core.db import Json, about_to_save, session_scope
 from runback.core.errors import AppError, Conflict, Forbidden, InvalidRequest, NotFound
 from runback.core.models import AppSetting
 
@@ -29,6 +31,13 @@ SEEN_INTERVAL = timedelta(minutes=5)
 # The value in `.env.example`, which anyone can read.
 PLACEHOLDER_SETUP_TOKEN = "demo-placeholder-setup-token"
 
+SETUP_FINISHED_KEY = "setup_finished"
+
+SetupCodeState = Literal["usable", "missing", "example", "too_short"]
+
+# What the signed-out pages may tell about the sign-in that a browser still has a cookie of.
+EndedBecause = EndReason | Literal["not_used", "too_old"]
+
 # Outside demo mode. A right token works whatever the limits say, so its length has to stop guessing.
 MIN_SETUP_TOKEN_LENGTH = 20
 
@@ -37,6 +46,19 @@ RESET_CODE_LIFETIME = timedelta(minutes=15)
 # No 0, 1, I or O: the owner copies the code by hand.
 RESET_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 RESET_CODE_LENGTH = 16
+
+
+SETUP_UNAVAILABLE_DETAILS: dict[SetupCodeState, str] = {
+    "missing": "Set RUNBACK_SETUP_TOKEN to a long random value on the server, then restart Runback.",
+    "example": (
+        "RUNBACK_SETUP_TOKEN still holds the example value. Set a long random value on the server, "
+        "then restart Runback."
+    ),
+    "too_short": (
+        f"RUNBACK_SETUP_TOKEN is too short. Set a random value of at least {MIN_SETUP_TOKEN_LENGTH} "
+        "characters on the server, then restart Runback."
+    ),
+}
 
 
 class SignInFailed(AppError):
@@ -96,6 +118,26 @@ def find_active_session(db: Session, token: str) -> AuthSession | None:
     return session
 
 
+def why_signed_out(db: Session, token: str) -> EndedBecause | None:
+    """None when the sign-in of this token still works, or is not known."""
+    session = db.scalars(select(AuthSession).where(AuthSession.token_hash == hash_token(token))).one_or_none()
+
+    if session is None:
+        return None
+
+    if session.revoked_at is not None:
+        return session.end_reason
+
+    if db.scalar(select(AuthSession.id).where(AuthSession.id == session.id, *_still_active())) is not None:
+        return None
+
+    # The limit that was reached first is what ended it, however late the browser comes back.
+    idle_end = session.last_seen_at + timedelta(days=get_settings().session_idle_days)
+    age_end = session.created_at + timedelta(days=get_settings().session_max_days)
+
+    return "too_old" if age_end <= idle_end else "not_used"
+
+
 def list_sessions(db: Session) -> list[AuthSession]:
     statement = select(AuthSession).where(*_still_active()).order_by(AuthSession.last_seen_at.desc())
 
@@ -110,12 +152,16 @@ def sign_out(db: Session, session: AuthSession) -> None:
 
 
 def end_session(db: Session, session_id: UUID) -> None:
+    """Signing out a device that is signed out already counts as done."""
     session = db.scalars(
-        select(AuthSession).where(AuthSession.id == session_id, *_still_active())
+        select(AuthSession).where(AuthSession.id == session_id, *_still_active()).with_for_update()
     ).one_or_none()
 
     if session is None:
-        raise NotFound("That device is already signed out.")
+        if db.get(AuthSession, session_id) is None:
+            raise NotFound("That device is not known.")
+
+        return
 
     session.revoked_at = clock.now()
     session.end_reason = "other_device"
@@ -123,6 +169,41 @@ def end_session(db: Session, session_id: UUID) -> None:
     _record(
         db, "auth.session_ended", "Signed out a device.", facts={"signed_out": [_device_of_then(session)]}
     )
+
+
+def end_other_sessions(db: Session, current: AuthSession) -> list[AuthSession]:
+    """Signs out every device but this one, all or none, and returns those that were signed in."""
+    # A sign-in holds a shared lock on the owner until it is saved, so none can slip past this.
+    db.get_one(Owner, OWNER_ID, with_for_update=True)
+    ended = [session for session in list_sessions(db) if session.id != current.id]
+
+    # Also those that ran out: a longer setting later on must not bring one of them back.
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.revoked_at.is_(None), AuthSession.id != current.id)
+        .values(revoked_at=clock.now(), end_reason="other_device")
+    )
+
+    if not ended:
+        return []
+
+    parent = _record(
+        db,
+        "auth.other_sessions_ended",
+        "Signed out all other devices.",
+        facts={"signed_out": [_device_of_then(session) for session in ended]},
+    )
+
+    for session in ended:
+        _record(
+            db,
+            "auth.session_ended",
+            "Signed out a device.",
+            facts={"signed_out": [_device_of_then(session)]},
+            parent_event_id=parent.id,
+        )
+
+    return ended
 
 
 def csrf_token_matches(session: AuthSession, csrf_token: str) -> bool:
@@ -142,6 +223,8 @@ def _still_active() -> tuple[ColumnElement[bool], ...]:
     return (
         AuthSession.revoked_at.is_(None),
         AuthSession.expires_at > now,
+        # Also checked here, so that a shorter setting holds at once.
+        AuthSession.last_seen_at > now - timedelta(days=get_settings().session_idle_days),
         AuthSession.created_at > oldest_allowed,
     )
 
@@ -197,31 +280,38 @@ def is_set_up(db: Session) -> bool:
     return db.scalar(select(Owner.id)) is not None
 
 
-def setup_problem() -> str | None:
-    """Why the deployment's settings do not allow a first setup, in words for the owner."""
+def setup_code_state() -> SetupCodeState:
+    """Whether the deployment's settings allow a first setup."""
     settings = get_settings()
     # Spaces alone are no secret, and spaces around the example value do not make it one.
     token = settings.setup_token.get_secret_value().strip() if settings.setup_token else ""
 
     if token == "":
-        return "Set RUNBACK_SETUP_TOKEN to a long random value on the server, then restart Runback."
+        return "missing"
 
     if settings.mode == "demo":
-        return None
+        return "usable"
 
     if token == PLACEHOLDER_SETUP_TOKEN:
-        return (
-            "RUNBACK_SETUP_TOKEN still holds the example value. Set a long random value on the server, "
-            "then restart Runback."
-        )
+        return "example"
 
-    if len(token) < MIN_SETUP_TOKEN_LENGTH:
-        return (
-            f"RUNBACK_SETUP_TOKEN is too short. Set a random value of at least {MIN_SETUP_TOKEN_LENGTH} "
-            "characters on the server, then restart Runback."
-        )
+    return "too_short" if len(token) < MIN_SETUP_TOKEN_LENGTH else "usable"
 
-    return None
+
+def is_setup_finished(db: Session) -> bool:
+    """Whether the folders were chosen, or put off. Accounts from before this was kept are finished."""
+    stored = db.get(AppSetting, SETUP_FINISHED_KEY)
+
+    return stored is None or stored.value is True
+
+
+def mark_setup_finished(db: Session) -> None:
+    """For the call that saves the folder choice, "Choose folders later" and "Open the demo library"."""
+    db.execute(
+        insert(AppSetting)
+        .values(key=SETUP_FINISHED_KEY, value=True)
+        .on_conflict_do_update(index_elements=[AppSetting.key], set_={"value": True})
+    )
 
 
 def set_up(
@@ -237,10 +327,8 @@ def set_up(
         if is_set_up(db):
             raise _already_set_up()
 
-    problem = setup_problem()
-
-    if problem is not None:
-        raise Forbidden(problem, code="setup_unavailable")
+    if setup_code_state() != "usable":
+        raise Forbidden(SETUP_UNAVAILABLE_DETAILS[setup_code_state()], code="setup_unavailable")
 
     passwords.require_acceptable(password)
     expected = get_settings().setup_token
@@ -270,7 +358,10 @@ def set_up(
             raise _already_set_up()
 
         signed_in = _sign_in_browser(db, client_label, device_token)
+        preferences.start_preferences(db)
+        db.add(AppSetting(key=SETUP_FINISHED_KEY, value=False))
         _record(db, "auth.setup", "Set up Runback and chose a password.", session=signed_in.issued.session)
+        about_to_save(db)
 
         return signed_in
 
@@ -283,8 +374,17 @@ def _already_set_up() -> Conflict:
 
 
 def sign_in(
-    *, password: str, client_key: str, client_label: str | None, device_token: str | None = None
+    *,
+    password: str,
+    client_key: str,
+    client_label: str | None,
+    device_token: str | None = None,
+    replaces: UUID | None = None,
 ) -> SignedIn:
+    """`replaces`: the sign-in of a first try with the same request number, whose answer got lost. Its
+    cookie cannot be sent again, so it ends and this one takes its place, without a new line in the
+    history. When it was not signed in any more, somebody ended it, and this one gets its own line. The
+    password is checked and counted like any other."""
     with session_scope() as db:
         password_hash = db.scalar(select(Owner.password_hash))
         device_id = known_devices.find(db, device_token) if device_token else None
@@ -304,7 +404,11 @@ def sign_in(
             if current_hash == password_hash:
                 limits.attempt_succeeded(db, attempt_id)
                 signed_in = _sign_in_browser(db, client_label, device_token)
-                _record(db, "auth.sign_in", "Signed in.", session=signed_in.issued.session)
+
+                if replaces is None or not _end_replaced_session(db, replaces):
+                    _record(db, "auth.sign_in", "Signed in.", session=signed_in.issued.session)
+
+                about_to_save(db)
 
                 return signed_in
 
@@ -316,21 +420,25 @@ def sign_in(
 # ---------------------------------------------------------------- password
 
 
+def check_password_change(db: Session, *, current_password: str, new_password: str, client_key: str) -> None:
+    """Says whether a change would work, before the page asks "Change your password?". Changes nothing,
+    but counts as a try like the change itself."""
+    passwords.require_acceptable(new_password)
+
+    owner = db.get_one(Owner, OWNER_ID)
+    _require_current_password(owner, current_password, new_password, client_key)
+
+
 def change_password(db: Session, *, current_password: str, new_password: str, client_key: str) -> None:
     """Ends every session, the caller's included."""
     passwords.require_acceptable(new_password)
 
-    # A stolen session must not allow unlimited guessing of the password.
-    attempt_id = limits.begin_attempt("password_change", client_key)
+    # The reset code before the owner, the order in which a reset locks them: two at once then wait for
+    # each other instead of ending in a deadlock.
+    db.get(AppSetting, RESET_CODE_KEY, with_for_update=True)
     owner = db.get_one(Owner, OWNER_ID, with_for_update=True)
+    _require_current_password(owner, current_password, new_password, client_key)
 
-    if not passwords.password_matches(owner.password_hash, current_password):
-        _record_refusal("auth.password_changed", "A password change with a wrong password was refused.")
-
-        # Not a 401: the session is still good.
-        raise InvalidRequest("Your current password is not right.", code="wrong_password")
-
-    limits.attempt_succeeded(db, attempt_id)
     ended = _replace_password(db, owner, new_password, "password_changed")
     _record(
         db,
@@ -338,6 +446,27 @@ def change_password(db: Session, *, current_password: str, new_password: str, cl
         "Changed the password and signed out all devices.",
         facts={"signed_out": [_device_of_then(session) for session in ended]},
     )
+
+
+def _require_current_password(
+    owner: Owner, current_password: str, new_password: str, client_key: str
+) -> None:
+    # A stolen session must not allow unlimited guessing of the password.
+    attempt_id = limits.begin_attempt("password_change", client_key)
+
+    if not passwords.password_matches(owner.password_hash, current_password):
+        _record_refusal("auth.password_changed", "A password change with a wrong password was refused.")
+
+        # Not a 401: the session is still good.
+        raise InvalidRequest("Your current password is not right.", code="wrong_password")
+
+    # Its own transaction: the try was right also when the request is refused after this.
+    with session_scope() as db:
+        limits.attempt_succeeded(db, attempt_id)
+
+    # Only said to somebody who knows the current password.
+    if passwords.is_same_password(current_password, new_password):
+        raise InvalidRequest("This is already your password. Choose a different one.", code="same_password")
 
 
 def create_reset_code(db: Session) -> str:
@@ -394,6 +523,7 @@ def reset_password(
                 session=signed_in.issued.session,
                 facts={"signed_out": [_device_of_then(session) for session in ended]},
             )
+            about_to_save(db)
 
             return signed_in
 
@@ -429,6 +559,18 @@ def _replace_password(db: Session, owner: Owner, new_password: str, reason: EndR
 # ---------------------------------------------------------------- helpers
 
 
+def _end_replaced_session(db: Session, session_id: UUID) -> bool:
+    """False when it was not signed in any more."""
+    ended = db.execute(
+        update(AuthSession)
+        .where(AuthSession.id == session_id, *_still_active())
+        .values(revoked_at=clock.now(), end_reason="sign_out")
+        .returning(AuthSession.id)
+    ).one_or_none()
+
+    return ended is not None
+
+
 def _same_secret(given: str, expected: str) -> bool:
     # Hashes have one length, so the comparison does not reveal how long the secret is.
     return hmac.compare_digest(hash_token(given), hash_token(expected))
@@ -442,9 +584,10 @@ def _record(
     source: str = "api",
     session: AuthSession | None = None,
     facts: Json | None = None,
-) -> None:
+    parent_event_id: UUID | None = None,
+) -> ActivityEvent:
     """`session`: the sign-in that this event is about, when the request did not come with it."""
-    activity.record(
+    return activity.record(
         db,
         actor=activity.OWNER,
         action=action,
@@ -452,6 +595,7 @@ def _record(
         summary=summary,
         source=source,
         facts=facts,
+        parent_event_id=parent_event_id,
         browser=None if session is None else Browser(session.client_label, session.id),
     )
 
