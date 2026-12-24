@@ -99,9 +99,12 @@ describe('the two new password fields', () => {
     fields.check();
     fields.clear();
 
-    expect([fields.password(), fields.again(), fields.passwordError(), fields.againError()]).toEqual(
-      ['', '', '', ''],
-    );
+    expect([
+      fields.password(),
+      fields.again(),
+      fields.passwordError(),
+      fields.againError(),
+    ]).toEqual(['', '', '', '']);
   });
 
   it('counts an emoji and both ways of writing an accent as one sign each', () => {

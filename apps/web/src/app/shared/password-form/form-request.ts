@@ -1,5 +1,13 @@
 import { HttpContext } from '@angular/common/http';
-import { DestroyRef, Signal, computed, inject, linkedSignal, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Signal,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+  untracked,
+} from '@angular/core';
 import { Observable, catchError, map, of, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
@@ -160,7 +168,8 @@ export function createFormRequest<Result>(
   const pauseLeft = computed(() => (paused() ? formatCountdown(secondsLeft()) : ''));
 
   const pauseSpoken = linkedSignal({
-    source: () => Math.ceil(secondsLeft() / 60),
+    // A computed source: only a new minute, not every second, takes a new text.
+    source: computed(() => Math.ceil(secondsLeft() / 60)),
     computation: () => untracked(pauseLeft),
   });
 
