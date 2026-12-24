@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from runback.activity.service import APP, OWNER
 from runback.core.db import session_scope
 from runback.jobs import hanging, leases, runner, service, watch
+from runback.jobs.answering import sources_answer
 from runback.jobs.contracts import JobContext, JobHandler
 from runback.jobs.leases import ClaimedJob, claim_next
 from runback.jobs.models import Job, JobAttempt
@@ -227,25 +228,26 @@ def claim(db: Session) -> ClaimedJob | None:
     return claimed
 
 
-def stall(db: Session, job: Job) -> bool:
+def stall(db: Session, job: Job, *, source_answers: bool = False) -> bool:
     db.execute(update(Job).where(Job.id == job.id).values(run_after=None))
     claimed = claim(db)
     assert claimed and claimed.id == job.id
-    is_held = leases.finish_stalled(db, claimed)
+    is_held = leases.finish_stalled(db, claimed, source_answers=source_answers).is_held
     db.commit()
     db.refresh(job)
 
     return is_held
 
 
-def test_after_a_few_times_only_the_work_of_that_source_waits(db: Session, handler):
+def test_only_the_work_of_that_source_waits(db: Session, handler):
     hanging_source, other_source = add_source(db, "hanging"), add_source(db, "other")
     job = add_job(db, hanging_source, "a")
 
-    assert [stall(db, job) for _ in range(3)] == [False, False, True]
+    assert stall(db, job)
 
     assert (job.state, job.waiting_reason) == ("queued", "source_not_answering")
     tries = job.max_attempts - job.attempts
+    assert tries == 3
     # However often it looks, it costs no try and adds no attempt.
     attempts = len(service.attempts_of(db, job.id))
     assert stall(db, job)
@@ -315,3 +317,55 @@ def test_the_owner_can_make_it_look_right_now(db: Session, handler):
 
     claimed = claim(db)
     assert claimed and claimed.is_trying_source
+
+
+def test_a_source_is_asked_with_a_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "there").mkdir()
+
+    assert sources_answer(tmp_path, [])
+    assert sources_answer(tmp_path, ["there"])
+    assert not sources_answer(tmp_path, ["there", "gone"])
+    assert not sources_answer(tmp_path, ["there"], limit=0)
+
+
+def test_a_file_that_hangs_on_a_source_that_answers_only_costs_itself(
+    committed_database: Engine, add_job_handler, quick_verdict, stores: Path, tmp_path: Path
+):
+    """With the real question to the folder of the source."""
+    noticed: list[leases.Stall] = []
+    given_up = threading.Event()
+
+    def note(stall: leases.Stall) -> None:
+        noticed.append(stall)
+        given_up.set()
+
+    def hang(_context: JobContext, _work: Work) -> None:
+        assert given_up.wait(PATIENCE_SECONDS * 3)
+
+    lease = timedelta(seconds=30)
+    add_job_handler(JobHandler(kind="test.work", payload=Work, resource="cpu", run=hang))
+
+    for name, is_there in (("there", True), ("gone", False)):
+        given_up.clear()
+
+        if is_there:
+            (stores / "sources" / name).mkdir()
+
+        with session_scope() as session:
+            source = add_source(session, name)
+            service.enqueue(
+                session, "test.work", Work(), dedupe_key=name, requested_by=OWNER, source_id=source.id
+            )
+
+        with session_scope() as session:
+            claimed = claim_next(session, worker="test", resources=["cpu"], lease=lease)
+
+        assert claimed
+        # The lease is long, but the watch looks often.
+        run_claimed_job(claimed, scratch_root=tmp_path, lease=timedelta(seconds=3), on_stalled=note)
+
+        with session_scope() as session:
+            job = session.get_one(Job, claimed.id)
+            assert (job.error_code, job.max_attempts - job.attempts) == ("stalled", 2 if is_there else 3)
+
+    assert [stall.is_held for stall in noticed] == [False, True]

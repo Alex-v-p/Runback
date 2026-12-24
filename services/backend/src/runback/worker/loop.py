@@ -17,7 +17,7 @@ from runback.core.config import JobResource
 from runback.core.db import session_scope
 from runback.jobs import hanging
 from runback.jobs.contracts import LeaseLost
-from runback.jobs.leases import ClaimedJob, claim_next, finish_stopped, recover_lost_jobs
+from runback.jobs.leases import ClaimedJob, Stall, claim_next, finish_stopped, recover_lost_jobs
 from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.runner import limit_lock_wait, remove_abandoned_scratch, run_claimed_job
 from runback.worker.health import HEARTBEAT_FILE, beat
@@ -108,7 +108,7 @@ class WorkerLoop:
                 scratch_root=self._scratch_root,
                 lease=self._lease,
                 worker_stopping=self._stop,
-                on_stalled=lambda is_source_held: self._lose(claimed, is_source_held),
+                on_stalled=lambda stall: self._lose(claimed, stall),
             )
         finally:
             self._current = None
@@ -126,11 +126,11 @@ class WorkerLoop:
             on_stalled=self._on_stalled,
         )
 
-    def _lose(self, claimed: ClaimedJob, is_source_held: bool) -> None:
+    def _lose(self, claimed: ClaimedJob, stall: Stall) -> None:
         self._is_lost = True
 
         if self._on_stalled is not None:
-            self._on_stalled(LostSlot(self, claimed, is_source_held))
+            self._on_stalled(LostSlot(self, claimed, stall))
 
 
 @dataclass(frozen=True)
@@ -139,8 +139,7 @@ class LostSlot:
 
     slot: WorkerLoop
     claimed: ClaimedJob
-    # Its source counts as not answering, so nothing else hangs on it for now.
-    is_source_held: bool
+    stall: Stall
     since: float = field(default_factory=time.monotonic)
 
     def has_had_time(self) -> bool:
@@ -149,7 +148,7 @@ class LostSlot:
     def tells_about_its_source(self) -> bool:
         age = time.monotonic() - self.since
 
-        return self.is_source_held and self.has_had_time() and age < THREAD_TELLS_FOR.total_seconds()
+        return self.stall.is_held and self.has_had_time() and age < THREAD_TELLS_FOR.total_seconds()
 
 
 class Worker:
@@ -254,9 +253,12 @@ class Worker:
     def _must_restart(self) -> bool:
         """Only to get rid of a hanging thread, while there is nothing to break off.
 
-        Not for a source that counts as not answering: it would hang again after every start.
+        Not when its source does not answer or it hangs often: it would hang again after every start.
         """
-        cannot_be_freed = any(not lost.is_source_held and lost.has_had_time() for lost in self._hanging)
+        cannot_be_freed = any(
+            not lost.stall.is_held and not lost.stall.happens_often and lost.has_had_time()
+            for lost in self._hanging
+        )
 
         return cannot_be_freed and all(slot.current is None for slot in self._slots)
 

@@ -4,8 +4,10 @@ Time is not waited for: `Life.pass_time` moves every saved moment into the past.
 """
 
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import pytest
 from pydantic import BaseModel
@@ -22,7 +24,8 @@ from runback.jobs.models import Job, JobAttempt
 from runback.sources.models import Source
 
 LEASE = timedelta(minutes=1)
-LONGEST_PAUSE = timedelta(hours=1)
+# An hour, and the turns after a source did not answer.
+LONGEST_PAUSE = timedelta(hours=1.5)
 MOST_TRIES = 4
 ENDINGS = {"succeeded": "work.finished", "failed": "work.failed", "cancelled": "work.cancelled"}
 
@@ -34,16 +37,17 @@ class Work(BaseModel):
 class Life:
     """One job, with what really happened to it."""
 
-    def __init__(self, db: Session, chance: random.Random) -> None:
+    def __init__(self, db: Session, chance: random.Random, *, has_more_tries: bool) -> None:
         self.db = db
         self.chance = chance
         self.claimed: ClaimedJob | None = None
         self.has_saved = False
-        # How often the work broke off while its result was there already.
-        self.broken_after_save = 0
+        # How often the work broke off since the owner asked for it or tried it again.
+        self.times_broken_off = 0
         self.is_removed = False
         self.endings: list[str] = []
         self.tries_before = 0
+        self.has_more_tries = has_more_tries
 
         self.source = Source(
             key="nas", display_name="NAS", root_path="nas", origin="configured", health="healthy"
@@ -132,7 +136,12 @@ class Life:
         )
 
     def hang(self) -> None:
-        self.break_off(lambda claimed: leases.finish_stalled(self.db, claimed))
+        source_answers = self.chance.random() < 0.5
+        self.break_off(lambda claimed: leases.finish_stalled(self.db, claimed, source_answers=source_answers))
+
+        if not source_answers and self.has_more_tries:
+            self.assert_no_try_was_used(hanging.NOT_ANSWERING)
+            self.times_broken_off -= 1
 
     def kill(self) -> None:
         def disappear(_claimed: ClaimedJob) -> None:
@@ -180,7 +189,7 @@ class Life:
 
     def try_again(self) -> None:
         service.retry(self.db, self.job.id)
-        self.broken_after_save = 0
+        self.times_broken_off = 0
 
     # ------------------------------------------------------------ helpers
 
@@ -190,7 +199,7 @@ class Life:
         )
 
     def break_off(self, end: Callable[[ClaimedJob], object]) -> None:
-        self.broken_after_save += self.has_saved
+        self.times_broken_off += 1
         self.end_attempt(end)
 
     def end_attempt(self, end: Callable[[ClaimedJob], object]) -> None:
@@ -246,8 +255,9 @@ class Life:
         assert written == self.endings
 
         if self.job.state == "failed":
-            # One more look is all it gets.
-            assert not self.has_saved or self.broken_after_save >= 2
+            # Only after all its tries and one more look broke off.
+            tries = 3 if self.has_more_tries else 1
+            assert not self.has_saved or self.times_broken_off > tries
 
         if self.job.state == "queued" and self.job.run_after is not None:
             assert self.job.run_after - self.now() <= LONGEST_PAUSE
@@ -274,7 +284,7 @@ def test_the_rules_hold_whatever_happens(db: Session, add_job_handler, seed: int
         )
     )
     chance = random.Random(seed)
-    life = Life(db, chance)
+    life = Life(db, chance, has_more_tries=seed % 2 == 0)
 
     for _ in range(50):
         steps = life.steps()
@@ -304,3 +314,170 @@ def test_the_rules_hold_whatever_happens(db: Session, add_job_handler, seed: int
         life.check()
 
     assert life.job.state in ENDINGS
+
+
+# ---------------------------------------------------------------- many jobs on two sources
+
+
+@dataclass
+class Share:
+    source: Source
+    answers: bool = True
+
+
+class Queue:
+    """Hours of a worker on two shares. Some files hang by themselves, and a share can hang as a whole."""
+
+    def __init__(self, db: Session, chance: random.Random) -> None:
+        self.db = db
+        self.chance = chance
+        self.bad: set[UUID] = set()
+        self.jobs: list[Job] = []
+        self.shares: list[Share] = []
+
+        for key in ("first", "second"):
+            source = Source(key=key, display_name=key, root_path=key, origin="configured", health="healthy")
+            db.add(source)
+            db.flush()
+            self.shares.append(Share(source))
+
+    def ask(self, share: Share, *, is_bad: bool, priority: int = 100) -> Job:
+        job = service.enqueue(
+            self.db,
+            "test.work",
+            Work(),
+            dedupe_key=str(len(self.jobs)),
+            requested_by=OWNER,
+            source_id=share.source.id,
+            priority=priority,
+        )
+        self.db.commit()
+        self.jobs.append(job)
+
+        if is_bad:
+            self.bad.add(job.id)
+
+        return job
+
+    def work_for_an_hour(self) -> None:
+        while claimed := leases.claim_next(self.db, worker="test", resources=["cpu"], lease=LEASE):
+            job = self.db.get_one(Job, claimed.id)
+            share = next(share for share in self.shares if share.source.id == job.source_id)
+            tries_before = job.max_attempts - job.attempts + 1
+
+            if share.answers and claimed.id not in self.bad:
+                leases.finish_succeeded(self.db, claimed, None)
+            else:
+                leases.finish_stalled(self.db, claimed, source_answers=share.answers)
+
+            self.db.commit()
+            self.db.refresh(job)
+
+            if not share.answers:
+                assert job.state == "queued"
+                assert job.max_attempts - job.attempts == tries_before
+
+        self.db.execute(update(Job).values(run_after=Job.run_after - LONGEST_PAUSE))
+        self.db.execute(
+            update(JobAttempt).values(
+                started_at=JobAttempt.started_at - LONGEST_PAUSE,
+                finished_at=JobAttempt.finished_at - LONGEST_PAUSE,
+            )
+        )
+        self.db.commit()
+        self.db.expire_all()
+
+    def states(self, jobs: Iterable[Job]) -> set[str]:
+        return {self.db.get_one(Job, job.id, populate_existing=True).state for job in jobs}
+
+
+@pytest.fixture
+def queue(db: Session, add_job_handler) -> Queue:
+    add_job_handler(
+        JobHandler(kind="test.work", payload=Work, resource="cpu", run=lambda _context, _work: None)
+    )
+
+    return Queue(db, random.Random(0))
+
+
+@pytest.mark.parametrize("asked_after", [0, 1, 2, 3])
+def test_one_file_that_hangs_stops_nobody_else_and_ends(queue: Queue, asked_after: int):
+    share, other = queue.shares
+    bad = queue.ask(share, is_bad=True, priority=10)
+
+    for hour in range(48):
+        if hour >= asked_after:
+            new = [queue.ask(share, is_bad=False), queue.ask(other, is_bad=False)]
+
+        queue.work_for_an_hour()
+
+        if hour >= asked_after:
+            assert queue.states(new) == {"succeeded"}
+
+    assert queue.states([bad]) == {"failed"}
+
+
+def test_a_share_that_hangs_for_days_uses_up_no_tries_and_then_all_work_is_done(queue: Queue):
+    share, other = queue.shares
+    share.answers = False
+    waiting = [queue.ask(share, is_bad=number == 0) for number in range(4)]
+
+    for _ in range(36):
+        waiting.append(queue.ask(share, is_bad=False, priority=10))
+        elsewhere = queue.ask(other, is_bad=False)
+        queue.work_for_an_hour()
+        assert queue.states([elsewhere]) == {"succeeded"}
+
+    share.answers = True
+
+    for _ in range(5):
+        queue.work_for_an_hour()
+
+    assert queue.states(waiting[:1]) == {"failed"}
+    assert queue.states(waiting[1:]) == {"succeeded"}
+
+
+def test_the_job_that_hung_longest_ago_or_never_looks_next(queue: Queue):
+    """Also when the folder of the source wrongly seems to hang, the others get their turn."""
+    share = queue.shares[0]
+    bad = [queue.ask(share, is_bad=True, priority=10) for _ in range(2)]
+    good = queue.ask(share, is_bad=False)
+    looked: list[UUID] = []
+
+    for _ in range(3):
+        claimed = leases.claim_next(queue.db, worker="test", resources=["cpu"], lease=LEASE)
+        assert claimed
+        looked.append(claimed.id)
+        leases.finish_stalled(queue.db, claimed, source_answers=False)
+        queue.db.commit()
+        # Exactly until the first of them is due.
+        first = queue.db.scalars(select(func.min(Job.run_after) - func.clock_timestamp())).one()
+        queue.db.execute(update(Job).values(run_after=Job.run_after - first))
+        queue.db.commit()
+
+    assert looked[:2] == [bad[0].id, bad[1].id]
+    assert looked[2] == good.id
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_two_shares_come_and_go(queue: Queue, seed: int):
+    chance = random.Random(seed)
+
+    for _ in range(30):
+        for share in queue.shares:
+            if chance.random() < 0.15:
+                share.answers = not share.answers
+
+            for _ in range(chance.randrange(3)):
+                queue.ask(share, is_bad=chance.random() < 0.2, priority=chance.choice((10, 100)))
+
+        queue.work_for_an_hour()
+
+    for share in queue.shares:
+        share.answers = True
+
+    for _ in range(5):
+        queue.work_for_an_hour()
+
+    assert queue.states(job for job in queue.jobs if job.id in queue.bad) <= {"failed"}
+    assert queue.states(job for job in queue.jobs if job.id not in queue.bad) == {"succeeded"}

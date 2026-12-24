@@ -20,7 +20,7 @@ from runback.core.config import JobResource
 from runback.core.db import Json
 from runback.jobs import hanging
 from runback.jobs.contracts import LeaseLost
-from runback.jobs.hanging import NOT_ANSWERING, RETRY_AFTER_STALL, STALLED, STALLS_UNTIL_HELD
+from runback.jobs.hanging import MANY_STALLS, NOT_ANSWERING, RETRY_AFTER_STALL, STALLED
 from runback.jobs.models import AttemptOutcome, Job, JobAttempt, JobState
 from runback.jobs.registry import find_handler
 from runback.jobs.results import record_end
@@ -261,12 +261,22 @@ def _fail(
         _release(db, job, "failed", "failed", code, detail)
 
 
-def finish_stalled(db: Session, claimed: ClaimedJob) -> bool:
-    """Takes the job from a handler that hangs. True when its source now counts as not answering."""
-    job = lock_owned(db, claimed)
-    is_held = hanging.stalls_in_a_row(db, job) + 1 >= STALLS_UNTIL_HELD
+@dataclass(frozen=True)
+class Stall:
+    """What a handler that hung means for the rest."""
 
-    if is_held and job.cancel_requested_at is None and _has_more_tries(job):
+    # Its source, or the same work when it names none, waits from now on.
+    is_held: bool
+    # It is no accident any more.
+    happens_often: bool
+
+
+def finish_stalled(db: Session, claimed: ClaimedJob, *, source_answers: bool) -> Stall:
+    """Takes the job from a handler that hangs. It uses up no try when its source does not answer."""
+    job = lock_owned(db, claimed)
+    happens_often = hanging.stalls_in_a_row(db, job) + 1 >= MANY_STALLS
+
+    if not source_answers and job.cancel_requested_at is None and _has_more_tries(job):
         _wait_without_a_try(
             db,
             job,
@@ -288,15 +298,18 @@ def finish_stalled(db: Session, claimed: ClaimedJob) -> bool:
             may_have_saved=True,
         )
 
-    if is_held:
-        hanging.hold(db, job, RETRY_AFTER_STALL)
-
-    return is_held
+    return Stall(_hold_or_wake(db, job, source_answers, happens_often), happens_often)
 
 
-def note_stall(db: Session, claimed: ClaimedJob) -> bool:
+def note_stall(db: Session, claimed: ClaimedJob, *, source_answers: bool) -> Stall:
     """Like `finish_stalled`, for a handler that hangs and whose job was taken back already."""
-    db.execute(
+    job = db.scalars(
+        select(Job)
+        .where(Job.id == claimed.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+    noted = db.scalar(
         update(JobAttempt)
         .where(
             JobAttempt.job_id == claimed.id,
@@ -304,12 +317,29 @@ def note_stall(db: Session, claimed: ClaimedJob) -> bool:
             JobAttempt.outcome == "lost",
         )
         .values(error_code=STALLED)
+        .returning(JobAttempt.id)
     )
-    job = db.get_one(Job, claimed.id)
-    is_held = hanging.stalls_in_a_row(db, job) >= STALLS_UNTIL_HELD
+
+    if noted is not None and not source_answers and job.state == "queued" and _has_more_tries(job):
+        # Losing the lease took a try, but the share is to blame.
+        job.max_attempts += 1
+        db.flush()
+
+    happens_often = hanging.stalls_in_a_row(db, job) >= MANY_STALLS
+
+    return Stall(_hold_or_wake(db, job, source_answers, happens_often), happens_often)
+
+
+def _hold_or_wake(db: Session, job: Job, source_answers: bool, happens_often: bool) -> bool:
+    """A source that answers is never held. The same work without a source is, when it keeps hanging:
+    that keeps nobody else waiting, and each time costs a thread.
+    """
+    is_held = not source_answers or (job.source_id is None and happens_often)
 
     if is_held:
         hanging.hold(db, job, RETRY_AFTER_STALL)
+    else:
+        hanging.wake(db, job)
 
     return is_held
 

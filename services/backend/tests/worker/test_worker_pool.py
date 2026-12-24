@@ -22,7 +22,7 @@ from runback.core.config import JobResource, get_settings
 from runback.core.db import configure_database, session_scope
 from runback.jobs import runner, service
 from runback.jobs.contracts import JobContext, JobHandler, PeriodicJob, RetryableJobError
-from runback.jobs.leases import claim_next
+from runback.jobs.leases import Stall, claim_next
 from runback.jobs.models import Job, JobAttempt, JobCheckpoint
 from runback.sources.locks import scan_lock
 from runback.worker import __main__ as worker_process
@@ -420,16 +420,21 @@ def test_a_worker_only_restarts_for_a_hanging_thread_when_nothing_else_runs(
     )
     [slot] = worker._slots
     long_ago = time.monotonic() - 3600
+    first_time = Stall(is_held=False, happens_often=False)
 
-    worker._hanging = [LostSlot(slot, claimed, is_source_held=True, since=long_ago)]
+    worker._hanging = [LostSlot(slot, claimed, Stall(is_held=True, happens_often=False), since=long_ago)]
     assert not worker._must_restart()
 
-    worker._hanging = [LostSlot(slot, claimed, is_source_held=False)]
+    worker._hanging = [LostSlot(slot, claimed, first_time)]
     assert not worker._must_restart()
 
-    worker._hanging = [LostSlot(slot, claimed, is_source_held=False, since=long_ago)]
+    worker._hanging = [LostSlot(slot, claimed, first_time, since=long_ago)]
     assert worker._must_restart()
 
+    worker._hanging = [LostSlot(slot, claimed, Stall(is_held=False, happens_often=True), since=long_ago)]
+    assert not worker._must_restart()
+
+    worker._hanging = [LostSlot(slot, claimed, first_time, since=long_ago)]
     slot._current = claimed
     assert not worker._must_restart()
 

@@ -21,9 +21,11 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from runback.core import clock
 from runback.core.browser import acting_in
+from runback.core.config import get_settings
 from runback.core.correlation import correlation
 from runback.core.db import Json, new_session, session_scope
 from runback.jobs import leases
+from runback.jobs.answering import sources_answer
 from runback.jobs.contracts import (
     JobCancelled,
     JobError,
@@ -33,7 +35,8 @@ from runback.jobs.contracts import (
     PermanentJobError,
     RetryableJobError,
 )
-from runback.jobs.leases import ClaimedJob
+from runback.jobs.hanging import folders_to_ask
+from runback.jobs.leases import ClaimedJob, Stall
 from runback.jobs.models import Job, JobCheckpoint
 from runback.jobs.registry import find_handler
 from runback.jobs.watch import Watch, break_connections_of, database_works_for, give_sign, watch_this_thread
@@ -262,12 +265,12 @@ def run_claimed_job(
     scratch_root: Path,
     lease: timedelta,
     worker_stopping: threading.Event | None = None,
-    on_stalled: Callable[[bool], None] | None = None,
+    on_stalled: Callable[[Stall], None] | None = None,
 ) -> None:
     """Runs the job and saves how it ended. Only a database failure is raised.
 
     `on_stalled` is called when the handler hangs, from another thread. The job has then been taken
-    from it already. Its argument tells whether the source now counts as not answering.
+    from it already.
     """
     watch = Watch()
     watch_this_thread(watch)
@@ -431,7 +434,7 @@ def _finish_failed(
 
 @contextmanager
 def _keep_lease(
-    claimed: ClaimedJob, lease: timedelta, watch: Watch, on_stalled: Callable[[bool], None] | None
+    claimed: ClaimedJob, lease: timedelta, watch: Watch, on_stalled: Callable[[Stall], None] | None
 ) -> Iterator[None]:
     """Renews the lease in the background, so a handler may take longer than one lease.
 
@@ -448,16 +451,16 @@ def _keep_lease(
             wait_seconds = lease.total_seconds() / 3
 
             try:
-                is_source_held = keeper.keep()
+                stall = keeper.keep()
             except Exception:
                 logger.exception("Job %s: could not renew the lease, trying again", claimed.id)
                 # Soon: a lease that runs out lets another worker take the job from this one.
                 wait_seconds = min(wait_seconds, SAVE_AGAIN_SECONDS)
                 continue
 
-            if is_source_held is not None:
+            if stall is not None:
                 if on_stalled is not None:
-                    on_stalled(is_source_held)
+                    on_stalled(stall)
 
                 return
 
@@ -480,15 +483,19 @@ class _LeaseKeeper:
         self._is_trying_source = claimed.is_trying_source
         self._looks_with_progress = 0
 
-    def keep(self) -> bool | None:
-        """One round. Not None when the handler hangs: whether its source counts as not answering."""
+    def keep(self) -> Stall | None:
+        """One round. Not None when the handler hangs."""
         has_progress = self._watch.look()
 
         if self._watch.silent_seconds >= STALLED_AFTER.total_seconds():
-            if not database_works_for(self._watch.thread_id):
-                return self._give_up()
-
-            self._watch.excuse()
+            if database_works_for(self._watch.thread_id):
+                self._watch.excuse()
+            else:
+                try:
+                    return self._give_up()
+                except LeaseLost:
+                    # The next round gives up without it.
+                    self._has_lease = False
 
         if self._has_lease:
             try:
@@ -514,25 +521,30 @@ class _LeaseKeeper:
 
             self._is_trying_source = False
 
-    def _give_up(self) -> bool:
+    def _give_up(self) -> Stall:
         """Takes the job from the handler. Whatever that still tries to save is refused."""
         logger.error("Job %s (%s) hangs", self._claimed.id, self._claimed.kind)
+
+        with session_scope() as session:
+            if self._has_lease:
+                # Asking the source takes a while.
+                leases.renew(session, self._claimed, self._lease)
+
+            folders = folders_to_ask(session, self._claimed.id)
+
+        source_answers = sources_answer(get_settings().sources_root, folders)
         finish = leases.finish_stalled if self._has_lease else leases.note_stall
 
-        try:
-            with session_scope() as session:
-                limit_lock_wait(session, LONGEST_LOCK_WAIT)
-                is_source_held = finish(session, self._claimed)
-        except LeaseLost:
-            with session_scope() as session:
-                is_source_held = leases.note_stall(session, self._claimed)
+        with session_scope() as session:
+            limit_lock_wait(session, LONGEST_LOCK_WAIT)
+            stall = finish(session, self._claimed, source_answers=source_answers)
 
         try:
             break_connections_of(self._watch.thread_id)
         except Exception:
             logger.exception("Job %s: could not free what it holds in the database", self._claimed.id)
 
-        return is_source_held
+        return stall
 
 
 @contextmanager

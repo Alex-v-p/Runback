@@ -99,9 +99,7 @@ def test_a_handler_that_hangs_loses_its_job(
     lease = timedelta(seconds=0.3)
     claimed = claim_work(add_job_handler, hang, lease)
 
-    run_claimed_job(
-        claimed, scratch_root=tmp_path, lease=lease, on_stalled=lambda _is_source_held: given_up.set()
-    )
+    run_claimed_job(claimed, scratch_root=tmp_path, lease=lease, on_stalled=lambda _stall: given_up.set())
 
     job = saved_job()
     assert (job.state, job.error_code, job.lease_token) == ("queued", "stalled", None)
