@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core
 import { RouterLink, RouterLinkActive } from '@angular/router';
 
 import { addresses } from '../core/addresses/addresses';
+import { formatCount } from '../core/format/numbers';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { MenuFor } from '../shared/layers/menu-for';
 import { Icon } from '../shared/ui/icon';
@@ -31,6 +32,8 @@ export class SideMenu {
   protected readonly sources = this.facts.sources;
 
   protected readonly toDecide = this.facts.toDecide;
+
+  protected readonly formatCount = formatCount;
 
   protected readonly groups = [LIBRARY_LINKS, UPKEEP_LINKS];
 

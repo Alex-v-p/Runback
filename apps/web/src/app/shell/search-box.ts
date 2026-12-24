@@ -21,26 +21,39 @@ export const SEARCH_NAMES = new InjectionToken<Type<unknown> | null>('search nam
   template: `
     <search aria-label="Search">
       <form
-        class="flex min-h-11 items-center gap-3 rounded-field border border-edge bg-surface px-4"
+        class="@container flex min-h-11 items-center gap-3 rounded-field border border-edge bg-surface px-4"
+        data-search-form
         (submit)="submit($event)"
       >
         <app-icon class="text-muted" name="search" [size]="18" />
 
-        <input
-          #box
-          type="search"
-          class="min-w-0 flex-1 border-0 bg-transparent py-2 text-body text-text placeholder:text-subtle"
-          data-search-box
-          aria-label="Search"
-          aria-keyshortcuts="/"
-          placeholder="Search recordings, files and notes"
-          autocomplete="off"
-          [value]="words()"
-          (input)="words.set(box.value)"
-        />
+        <!-- The words are drawn here and not as a placeholder, so that large text can wrap. -->
+        <span class="grid min-w-0 flex-1">
+          @if (!words()) {
+            <span
+              class="pointer-events-none col-start-1 row-start-1 self-center py-2 text-body text-subtle"
+              aria-hidden="true"
+            >
+              {{ hint }}
+            </span>
+          }
+
+          <input
+            #box
+            type="search"
+            class="col-start-1 row-start-1 w-full min-w-0 border-0 bg-transparent py-2 text-body text-text"
+            data-search-box
+            aria-label="Search"
+            aria-keyshortcuts="/"
+            autocomplete="off"
+            [attr.aria-placeholder]="hint"
+            [value]="words()"
+            (input)="words.set(box.value)"
+          />
+        </span>
 
         <kbd
-          class="rounded-length border border-edge px-1.5 text-small text-muted"
+          class="rounded-length border border-edge px-1.5 text-small text-muted @max-[24rem]:hidden"
           aria-hidden="true"
         >
           Ctrl K
@@ -61,6 +74,8 @@ export class SearchBox {
   protected readonly names = inject(SEARCH_NAMES);
 
   private readonly searchWords = inject(SearchWords);
+
+  protected readonly hint = 'Search recordings, files and notes';
 
   protected readonly words = this.searchWords.words;
 

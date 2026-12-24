@@ -81,7 +81,7 @@ const PAGE_FAILED = 'This page couldn’t be loaded';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Loading {
-  readonly load = input.required<Load<unknown>>();
+  readonly load = input.required<Pick<Load<unknown>, 'phase' | 'reload'>>();
 
   readonly shapes = input<ShapeKind>('rows');
 
@@ -97,7 +97,7 @@ export class Loading {
 
   protected readonly pageFailed = PAGE_FAILED;
 
-  protected readonly pageText = 'Your files and everything you saved are fine.';
+  protected readonly pageText = ERROR_TEXT.pageFailedRest;
 
   protected readonly partText = computed(() => ERROR_TEXT.partFailed(this.part()));
 

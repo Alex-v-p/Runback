@@ -37,6 +37,8 @@ export const ERROR_TEXT = {
   nothingHere: 'This link leads to something Runback doesn’t know, or it was removed.',
   /** S-7 */
   pageFailed: 'This page couldn’t be loaded. Your files and everything you saved are fine.',
+  /** S-7 under a heading that says the first sentence. */
+  pageFailedRest: 'Your files and everything you saved are fine.',
   /** S-8 */
   partFailed: (part: string) => `${part} couldn’t be loaded.`,
   /** S-9; `things` for example "200 files". */

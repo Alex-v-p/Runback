@@ -1,4 +1,4 @@
-import { DOCUMENT, NgComponentOutlet } from '@angular/common';
+import { DOCUMENT, NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -25,11 +25,14 @@ import {
 import { addresses } from '../core/addresses/addresses';
 import { AppInfo } from '../core/app-info/app-info';
 import { ERROR_TEXT } from '../core/format/errors';
-import { focusPageTitle } from '../core/keyboard/focus';
+import { focusPageTitle, keepFocusIn } from '../core/keyboard/focus';
 import { Shortcuts } from '../core/keyboard/shortcuts';
+import { ProblemReport } from '../core/messages/report';
 import { BackCloses } from '../core/navigation/back-closes';
 import { focusArrival } from '../core/navigation/focus-arrival';
 import { MenuFacts } from '../core/navigation/menu-facts';
+import { PageHead } from '../core/navigation/page-head';
+import { createPageOpening } from '../core/navigation/page-opening';
 import { QuickOpen } from '../core/navigation/quick-open';
 import { Selecting } from '../core/navigation/selecting';
 import { WayBack } from '../core/navigation/way-back';
@@ -41,6 +44,7 @@ import { SIGN_IN_AGAIN } from '../core/session/sign-in-again';
 import { Overlays } from '../shared/layers/overlays';
 import { Button } from '../shared/ui/button';
 import { Icon } from '../shared/ui/icon';
+import { Loading } from '../shared/ui/loading';
 import { StatePanel } from '../shared/ui/state-panel';
 import { SearchBox } from './search-box';
 import { ServerTrouble } from './server-trouble';
@@ -60,7 +64,9 @@ const WIDTHS = {
   imports: [
     Button,
     Icon,
+    Loading,
     NgComponentOutlet,
+    NgTemplateOutlet,
     Overlays,
     RouterOutlet,
     SearchBox,
@@ -89,6 +95,12 @@ export class Shell {
   private readonly document = inject(DOCUMENT);
 
   private readonly injector = inject(Injector);
+
+  private readonly pageHead = inject(PageHead);
+
+  private readonly problems = inject(ProblemReport);
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly selecting = inject(Selecting);
 
@@ -125,7 +137,29 @@ export class Shell {
   /** The address of a page whose code couldn't be fetched. */
   protected readonly brokenPage = this.failedPage.asReadonly();
 
-  protected readonly brokenText = ERROR_TEXT.pageFailed;
+  protected readonly brokenText = ERROR_TEXT.pageFailedRest;
+
+  protected readonly opening = createPageOpening((url) => this.failedPage.set(url));
+
+  /** Grey shapes stand in place of the page. */
+  protected readonly covering = computed(
+    () => !this.neverReached() && ['shapes', 'slow'].includes(this.opening.phase()),
+  );
+
+  /** Something else stands in place of the page, so the top bar says nothing about it. */
+  protected readonly replaced = computed(() => this.covering() || this.brokenPage() !== null);
+
+  /** A title for the time without any other: before the first page and under grey shapes. */
+  protected readonly needsTitle = computed(
+    () =>
+      this.covering() ||
+      (this.opening.first() && !this.neverReached() && this.brokenPage() === null),
+  );
+
+  /** The top bar of the phone says the title already. */
+  protected readonly titleInBar = computed(
+    () => this.framed() && this.phone() && (this.pageHead.heading()?.inBar ?? false),
+  );
 
   /**
    * The page the owner was on, which the panel about the other one covers. There is none when the
@@ -267,6 +301,26 @@ export class Shell {
     });
 
     destroyRef.onDestroy(() => stopFocusing());
+
+    // Effects run before the view follows, so what is about to go still has the focus.
+    effect(() => {
+      if (this.covering()) {
+        keepFocusIn(this.focusedWithin('[data-page]') ? this.main().nativeElement : null);
+      }
+    });
+
+    let wasAway = false;
+
+    effect(() => {
+      const away = this.away();
+
+      // The line or panel with "Try now" goes; the focus goes to the title (rule 158).
+      if (wasAway && !away && this.focusedWithin('app-server-trouble')) {
+        this.focusTitleAfterRender();
+      }
+
+      wasAway = away;
+    });
   }
 
   protected skipToContent(event: Event): void {
@@ -282,7 +336,25 @@ export class Shell {
 
   protected showPageUnderneath(): void {
     this.failedPage.set(null);
+    this.focusTitleAfterRender();
+  }
+
+  protected seeDetails(): void {
+    this.problems.show({
+      sentence: 'Runback couldn’t load this page.',
+      when: new Date(),
+      reference: null,
+    });
+  }
+
+  private focusTitleAfterRender(): void {
     afterNextRender(() => focusPageTitle(this.document), { injector: this.injector });
+  }
+
+  private focusedWithin(selector: string): boolean {
+    const part = this.host.querySelector(selector);
+
+    return part?.contains(this.document.activeElement) ?? false;
   }
 
   protected loadAgain(address: string): void {

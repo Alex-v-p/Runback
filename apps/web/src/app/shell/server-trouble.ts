@@ -25,7 +25,9 @@ import { StatePanel } from '../shared/ui/state-panel';
   imports: [Button, PageLine, StatePanel],
   template: `
     @if (whole()) {
-      <h1 class="sr-only">Runback</h1>
+      @if (!titled()) {
+        <h1 class="sr-only">Runback</h1>
+      }
 
       <app-state-panel icon="offline" heading="Runback can’t be reached" [text]="wholeText()">
         <button appButton type="button" (click)="tryNow()">Try now</button>
@@ -43,6 +45,9 @@ export class ServerTrouble {
   /** Nothing was ever loaded, so there is no old page to show. */
   readonly whole = input(false, { transform: booleanAttribute });
 
+  /** The page has its title elsewhere, in the top bar of the phone. */
+  readonly titled = input(false);
+
   private readonly serverStatus = inject(ServerStatus);
 
   private readonly sharedLook = inject(SharedLook);
@@ -51,7 +56,10 @@ export class ServerTrouble {
 
   private readonly tryingIn = computed(() => {
     const next = this.serverStatus.nextTryAt()?.getTime();
-    const seconds = next === undefined ? 0 : Math.ceil((next - this.now()) / 1000);
+    // The signal only says when to count again: its last tick can be a second old.
+    this.now();
+
+    const seconds = next === undefined ? 0 : Math.ceil((next - Date.now()) / 1000);
 
     if (seconds <= 0) {
       return 'Trying again…';

@@ -20,6 +20,8 @@ describe('Frame', () => {
       providers: [
         // A page whose code can't be fetched.
         provideRouter([
+          // A page whose code is still on its way.
+          { path: 'slow', loadComponent: () => new Promise<never>(() => undefined) },
           { path: 'broken', loadComponent: () => Promise.reject(new Error('gone')) },
           ...routes,
         ]),
@@ -68,12 +70,19 @@ describe('Frame', () => {
 
     await go(url);
 
-    const titles = () => [...element.querySelectorAll('h1')].map((h1) => h1.textContent?.trim());
+    // Without those of a hidden page, which nobody sees or hears.
+    const titles = () =>
+      [...element.querySelectorAll('h1')]
+        .filter((h1) => !h1.closest('[hidden]'))
+        .map((h1) => h1.textContent?.trim());
 
     return { element, go, settle, titles };
   }
 
-  afterEach(() => (document.body.innerHTML = ''));
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
 
   it('shows the sources and the number of Check-up in the menu', async () => {
     const { element, settle } = await open('/games');
@@ -298,6 +307,108 @@ describe('Frame', () => {
     await settle();
 
     server.expectOne('/api/app-info');
+  });
+
+  it.each([false, true])(
+    'stands in for a page whose code is on its way, phone: %s',
+    async (phone) => {
+      const { element, settle, titles } = await open('/games', { phone });
+      const page = element.querySelector<HTMLElement>('[data-page]')!;
+      const after = async (milliseconds: number) => {
+        await vi.advanceTimersByTimeAsync(milliseconds);
+        await settle();
+      };
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      void TestBed.inject(Router).navigateByUrl('/slow');
+
+      const settleFaked = async (milliseconds: number) => {
+        await vi.advanceTimersByTimeAsync(milliseconds);
+        TestBed.tick();
+      };
+
+      await settleFaked(200);
+      expect(page.hidden).toBe(false);
+
+      await settleFaked(200);
+      expect(page.hidden).toBe(true);
+      expect(element.querySelector('app-shapes')).not.toBeNull();
+      expect(titles()).toEqual(['Runback']);
+
+      await settleFaked(10_000);
+      expect(element.querySelector('main button')?.textContent).toContain('Try again');
+
+      await settleFaked(50_000);
+      expect(titles()).toEqual(['This page couldn’t be loaded']);
+    },
+  );
+
+  it('has one title when another page fails to load', async () => {
+    const { element, settle, titles } = await open('/settings', { phone: true });
+
+    await TestBed.inject(Router)
+      .navigateByUrl('/broken')
+      .catch(() => undefined);
+    await settle();
+
+    expect(titles()).toEqual(['This page couldn’t be loaded']);
+  });
+
+  it('keeps one title while Runback was never reached', async () => {
+    const { element, settle, titles } = await open('/activity', { phone: true });
+
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/health')
+      .error(new ProgressEvent('error'));
+    await settle();
+
+    // The page itself is hidden, so only the top bar says a title.
+    expect(titles()).toEqual(['Activity']);
+    expect(element.querySelector('app-server-trouble')).not.toBeNull();
+  });
+
+  it('moves the focus to the title when Try now brings Runback back', async () => {
+    const { element, settle } = await open('/games');
+    const server = TestBed.inject(HttpTestingController);
+
+    server.expectOne('/api/health').error(new ProgressEvent('error'));
+    await settle();
+
+    const tryNow = element.querySelector<HTMLButtonElement>('app-server-trouble button')!;
+
+    tryNow.focus();
+    tryNow.click();
+    server.expectOne('/api/health').flush({ status: 'ok' });
+    await settle();
+    await settle();
+
+    expect(element.querySelector('app-server-trouble')).toBeNull();
+    expect(document.activeElement?.tagName).toBe('H1');
+  });
+
+  it('opens the menu of the phone as a dialog and says so on its button', async () => {
+    const { element, settle } = await open('/', { phone: true });
+    const button = element.querySelector<HTMLButtonElement>('[aria-label^="Menu"]')!;
+
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    button.click();
+    await settle();
+
+    const sheet = element.querySelector('dialog[aria-label="Menu"]')!;
+
+    expect(sheet.hasAttribute('open')).toBe(true);
+    expect(sheet.querySelector('[role="menu"]')).not.toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(element.querySelector('dialog[aria-label="Menu"]')).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
   });
 
   it('puts the cursor in the search box with "/"', async () => {

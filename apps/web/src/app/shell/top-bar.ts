@@ -18,12 +18,15 @@ import { UPKEEP_LINKS } from './menu-entries';
   selector: 'app-top-bar',
   imports: [Icon, Logo],
   templateUrl: './top-bar.html',
-  host: { class: 'sticky top-0 z-20 block border-b border-line bg-bg' },
+  host: { class: 'sticky top-0 z-20 block bg-bg' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TopBar {
   /** The name of Runback with search and menu, or an arrow back. */
   readonly brand = input.required<boolean>();
+
+  /** Something else stands in place of the page, so its title isn't said. */
+  readonly untitled = input(false);
 
   private readonly facts = inject(MenuFacts);
 
@@ -44,13 +47,17 @@ export class TopBar {
   protected readonly title = computed(() => {
     const heading = this.pageHead.heading();
 
-    return heading?.inBar ? heading.title : '';
+    return heading?.inBar && !this.untitled() ? heading.title : '';
   });
 
   protected readonly toDecide = this.facts.toDecide;
 
   /** The number is left out while it isn't known, as when it is 0. */
   protected readonly menuName = computed(() => this.withToDecide('Menu'));
+
+  protected menuOpen(button: HTMLElement): boolean {
+    return this.menus.current()?.anchor === button;
+  }
 
   protected search(): void {
     this.quickOpen.open();

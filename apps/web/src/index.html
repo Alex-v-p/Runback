@@ -7,9 +7,68 @@
     <title>Runback</title>
     <base href="/" />
     <link rel="icon" href="data:," />
+    <!-- Not inline: the Content-Security-Policy allows no script in the page. -->
+    <script src="boot.js"></script>
   </head>
   <body>
     <!-- nginx replaces the placeholder with a fresh nonce on every request (see nginx/). -->
-    <app-root ngCspNonce="__CSP_NONCE__"></app-root>
+    <app-root ngCspNonce="__CSP_NONCE__">
+      <!-- Stands here until the app has started, which replaces it. -->
+      <main class="boot p-4">
+        <h1 class="sr-only">Runback</h1>
+
+        <div class="boot-slow mb-4 flex-wrap items-center gap-3 text-muted" role="status">
+          <span class="flex-1">This takes longer than usual.</span>
+
+          <button
+            type="button"
+            class="min-h-11 cursor-pointer rounded-control border border-edge bg-transparent px-4 text-action text-text"
+            data-reload
+          >
+            Try again
+          </button>
+        </div>
+
+        <div class="boot-shapes flex-col" aria-hidden="true">
+          <div class="flex items-center gap-4 border-b border-line py-3">
+            <span class="block aspect-video w-24 shrink-0 rounded-control bg-shape"></span>
+
+            <span class="flex flex-1 flex-col gap-2">
+              <span class="h-3.5 w-2/5 rounded-length bg-shape"></span>
+              <span class="h-3 w-3/5 rounded-length bg-shape"></span>
+            </span>
+          </div>
+          <div class="flex items-center gap-4 border-b border-line py-3">
+            <span class="block aspect-video w-24 shrink-0 rounded-control bg-shape"></span>
+
+            <span class="flex flex-1 flex-col gap-2">
+              <span class="h-3.5 w-2/5 rounded-length bg-shape"></span>
+              <span class="h-3 w-3/5 rounded-length bg-shape"></span>
+            </span>
+          </div>
+          <div class="flex items-center gap-4 border-b border-line py-3">
+            <span class="block aspect-video w-24 shrink-0 rounded-control bg-shape"></span>
+
+            <span class="flex flex-1 flex-col gap-2">
+              <span class="h-3.5 w-2/5 rounded-length bg-shape"></span>
+              <span class="h-3 w-3/5 rounded-length bg-shape"></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="boot-failed flex-col items-start gap-3" role="alert">
+          <h2 class="text-panel">This page couldn’t be loaded</h2>
+          <p class="text-muted">Your files and everything you saved are fine.</p>
+
+          <button
+            type="button"
+            class="min-h-11 cursor-pointer rounded-control border border-edge bg-transparent px-4 text-action text-text"
+            data-reload
+          >
+            Try again
+          </button>
+        </div>
+      </main>
+    </app-root>
   </body>
 </html>

@@ -16,6 +16,10 @@
     font-variant-numeric: tabular-nums;
   }
 
+  kbd {
+    font-family: var(--font-sans);
+  }
+
   a {
     color: var(--accent);
     text-decoration: underline;
@@ -25,6 +29,21 @@
   [data-ringed] {
     outline: 3px solid var(--ring, var(--focus));
     outline-offset: 2px;
+  }
+
+  /* The search box has its ring around the whole box, not around the words in it. */
+  [data-search-box]:focus-visible {
+    outline: none;
+  }
+
+  [data-search-form]:has([data-search-box]:focus-visible) {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* The page behind a dialog or menu stays where it is. */
+  html:has(dialog[open], [role='menu']) {
+    overflow: hidden;
   }
 
   /* A title takes the focus when its page opens, without a ring. */
@@ -47,5 +66,30 @@
       scroll-behavior: auto !important;
       transition: none !important;
     }
+  }
+}
+
+/* ---- Before the app has started (rule 381); `public/boot.js` says how long it has been ---- */
+
+@layer components {
+  .boot > * {
+    display: none;
+  }
+
+  .boot > h1 {
+    display: block;
+  }
+
+  [data-boot] .boot-shapes {
+    display: flex;
+  }
+
+  [data-boot='slow'] .boot-slow,
+  [data-boot='failed'] .boot-failed {
+    display: flex;
+  }
+
+  [data-boot='failed'] .boot-shapes {
+    display: none;
   }
 }
