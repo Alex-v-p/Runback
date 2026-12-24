@@ -445,8 +445,7 @@ export class BookmarkForm implements OnInit {
     const stored = this.stored();
     const unsettled = this.unsettled();
     const isChanged = (field: keyof Text) =>
-      text[field] !== stored[field] ||
-      (unsettled !== null && unsettled[field] !== stored[field]);
+      text[field] !== stored[field] || (unsettled !== null && unsettled[field] !== stored[field]);
 
     return {
       ...(isChanged('title') && { title: text.title || null }),

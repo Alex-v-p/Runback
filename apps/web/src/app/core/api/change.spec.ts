@@ -130,10 +130,7 @@ describe('changes', () => {
     (code) => {
       const failures: unknown[] = [];
       const once = save();
-      const repeatable = createChange(
-        (context) => api.post('/thing', null, context),
-        REPEATABLE,
-      );
+      const repeatable = createChange((context) => api.post('/thing', null, context), REPEATABLE);
 
       refuse(send(once, failures).request, 409, code);
       once.run().subscribe({ error: (error: unknown) => failures.push(error) });
@@ -187,7 +184,6 @@ describe('changes', () => {
     let asked: string[];
 
     beforeEach(() => {
-      text = 'first';
       results = [];
       failures = [];
       asked = [];
@@ -195,6 +191,8 @@ describe('changes', () => {
 
     /** `goesOn` is what the form answers when the earlier try is or may be saved. */
     function form(goesOn: boolean) {
+      text = 'first';
+
       const beforeNew: BeforeNew<unknown> = (earlier) => {
         asked.push(earlier.kind);
 
@@ -266,7 +264,7 @@ describe('changes', () => {
         expect(next.number).not.toBe(first.number);
 
         next.request.flush('changed');
-        expect([results, failures]).toEqual([['changed'], []]);
+        expect([results, codes(failures)]).toEqual([['changed'], [NO_ANSWER]]);
       },
     );
 
