@@ -563,7 +563,11 @@ def list_next_sessions(db: Session, *, limit: int) -> list[NextSession]:
         )
         .join(Rendition, Rendition.recording_id == Recording.id)
         .join(PlaybackPosition, PlaybackPosition.content_id == Rendition.content_id)
-        .where(Recording.playthrough_id.is_not(None))
+        .where(
+            Recording.playthrough_id.is_not(None),
+            # A short look at the start does not count, as in "continue watching".
+            PlaybackPosition.finished | (PlaybackPosition.position_ms >= STARTED_MS),
+        )
         .ext(distinct_on(Recording.playthrough_id))
         .order_by(
             Recording.playthrough_id,
