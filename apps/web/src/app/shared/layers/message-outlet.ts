@@ -58,6 +58,9 @@ export class MessageOutlet {
   /** The last message that took the focus. */
   private withFocus: Message | null = null;
 
+  /** A button whose dialog takes the messages along; it gets the focus back afterwards. */
+  private comeBackTo: { id: number; label: string } | null = null;
+
   constructor() {
     inject(DestroyRef).onDestroy(this.outlets.add(this));
 
@@ -92,6 +95,10 @@ export class MessageOutlet {
 
       newest = Math.max(newest, id);
       shownList = list;
+
+      if (list && this.comeBackTo) {
+        this.focusAgain(list);
+      }
     });
   }
 
@@ -99,7 +106,10 @@ export class MessageOutlet {
   raise(): void {
     const list = this.list()?.nativeElement;
 
-    if (typeof list?.showPopover !== 'function') {
+    // The menu of the phone is on top of everything, also of a message that arrives now.
+    const underMenu = this.document.querySelector('dialog[data-menu-sheet][open]') !== null;
+
+    if (typeof list?.showPopover !== 'function' || underMenu) {
       return;
     }
 
@@ -112,6 +122,10 @@ export class MessageOutlet {
 
   protected press(message: Message, label: string): void {
     const hadFocus = this.hasFocus();
+
+    if (message.actions.some((action) => action.label === label && action.keeps)) {
+      this.comeBackTo = { id: message.id, label };
+    }
 
     this.messages.press(message.id, label);
 
@@ -195,6 +209,19 @@ export class MessageOutlet {
     }
 
     boxes[(current + 1) % boxes.length].focus();
+  }
+
+  private focusAgain(list: HTMLElement): void {
+    const { id, label } = this.comeBackTo!;
+    const buttons = list.querySelectorAll<HTMLElement>(`[data-message="${id}"] button`);
+    const button = [...buttons].find((each) => each.textContent?.trim() === label);
+
+    // Not while the dialog that the button opened is still there.
+    if (button && !this.document.querySelector('dialog[open]')) {
+      this.comeBackTo = null;
+      // After the closing dialog has looked for its opener, which was drawn anew.
+      setTimeout(() => button.focus());
+    }
   }
 
   private hasFocus(): boolean {

@@ -75,6 +75,25 @@ describe('MessageOutlet', () => {
     expect(said('app-message-outlet')).toBe('later');
   });
 
+  it('gives the focus back to See details when its dialog closes', async () => {
+    const { fixture, messages, open, buttons } = await shown();
+    const seeDetails = () =>
+      buttons().find((button) => button.textContent?.trim() === 'See details')!;
+
+    messages.failed('refused', { seeDetails: () => open.set(true) });
+    await fixture.whenStable();
+    seeDetails().focus();
+    seeDetails().click();
+    await fixture.whenStable();
+
+    open.set(false);
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(messages.messages()).toHaveLength(1);
+    expect(document.activeElement).toBe(seeDetails());
+  });
+
   it('closes the message with Esc, not the dialog it is in', async () => {
     const { fixture, element, messages, open, press } = await shown();
 

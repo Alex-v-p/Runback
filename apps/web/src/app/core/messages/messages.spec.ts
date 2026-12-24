@@ -65,6 +65,23 @@ describe('Messages', () => {
     expect(texts()).toEqual(['third failure', 'second', 'second failure']);
   });
 
+  it('never shows the same words twice', () => {
+    messages.failed('broken');
+    messages.failed('broken');
+
+    expect(texts()).toEqual(['broken']);
+  });
+
+  it('keeps a failed message while its details are looked at', () => {
+    const seeDetails = vi.fn();
+    const id = messages.failed('broken', { seeDetails });
+
+    messages.press(id, 'See details');
+
+    expect(seeDetails).toHaveBeenCalled();
+    expect(texts()).toEqual(['broken']);
+  });
+
   it('undoes the newest message that has an Undo', () => {
     const undone: string[] = [];
 
