@@ -213,7 +213,6 @@ export function createFormRequest<Result>(
   const succeed = (result: FormOutcome<Result>) => {
     startAnew();
     maybeSaved = false;
-    pressedWith = null;
 
     if (!left) {
       options.empty();
