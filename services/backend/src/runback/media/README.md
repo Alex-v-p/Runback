@@ -22,7 +22,7 @@ The result of each job lists its stages with seconds and bytes read from the rec
 - A complaint does not say which moment it is about. A gap is damage when the container holds a picture there that could not be decoded. When that is not certain, the piece is decoded alone, in ever smaller steps down to a second.
 - `readable`, `failed` and `unverified` together cover the whole declared length. The last second before damage is `unverified`: players read ahead.
 - An error of the file system is never stored as damage. FFprobe can end without a word after one, so a part that looks damaged or ends early, or a single picture that seems to be missing, is read directly through its source and decoded a second time. Only the same result twice counts; otherwise the job tries again later.
-- "Not a video" is saved only when the probe says so twice and both ends of the file can be read directly. A probe that was ended by a signal or ran out of memory says nothing about the file.
+- "Not a video" is saved only when the probe says so twice and both ends of the file can be read directly. A probe that was ended by a signal or ran out of memory is tried three times; after that, with both ends readable, the file is saved as unreadable. A file that could not be read is tried again after ever longer pauses, at most a week.
 - A probe that takes too long is tried three times. After that the video is listed as `not_checked`, not as unreadable. `media.retry_checks` tries it again when its source is there, as a scan does not announce an unchanged file a second time. A request for a full check tries it at once, so the check-up list can offer that.
 - Positions count from the start of the file's own timeline, in milliseconds.
 

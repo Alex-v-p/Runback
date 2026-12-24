@@ -2,17 +2,19 @@
 
 import io
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from runback import features
 from runback.activity.service import APP
+from runback.core import clock
 from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
@@ -783,4 +785,65 @@ def test_a_probe_that_was_ended_does_not_judge_the_file(
     with pytest.raises(MediaToolError) as failure:
         tools.probe(RUN_2)
 
-    assert failure.value.code == "source_unreadable"
+    assert failure.value.code == "tool_stopped"
+
+
+def check_jobs(db: Session) -> list[Job]:
+    db.expire_all()
+
+    return list(db.scalars(select(Job).where(Job.kind == service.CHECK_JOB)))
+
+
+def run_every_try(db: Session, run_jobs) -> None:
+    for _attempt in range(3):
+        db.execute(update(Job).where(Job.state == "queued").values(run_after=None))
+        db.commit()
+        run_jobs()
+
+
+@pytest.mark.parametrize(
+    ("ends_can_be_read", "state", "error_code"), [(True, "failed", "tool_failed"), (False, "pending", None)]
+)
+def test_a_file_that_always_stops_the_probe_gets_an_answer(
+    db: Session, add_video, run_jobs, monkeypatch, ends_can_be_read: bool, state: str, error_code: str | None
+):
+    ended = ToolRun(exit_code=1, output="", messages="Cannot allocate memory", bytes_read=0)
+    monkeypatch.setattr(FFmpegTools, "_ffprobe", lambda *_arguments, **_options: ended)
+
+    if not ends_can_be_read:
+
+        def fail_to_read(*_arguments: object) -> int:
+            raise MediaToolError("source_unreadable", "Not readable.")
+
+        monkeypatch.setattr(processing, "read_directly", fail_to_read)
+
+    content_id = add_video(RUN_2)
+    run_every_try(db, run_jobs)
+
+    probe = service.get_probe(db, content_id)
+    assert (probe.state, probe.error_code) == (state, error_code)
+    assert service.list_stuck_checks(db) == ([] if ends_can_be_read else [content_id])
+
+
+def test_a_file_that_stays_unreadable_is_tried_less_and_less_often(
+    db: Session, add_video, run_jobs, monkeypatch
+):
+    def fail_to_read(_tools: FFmpegTools, _path: Path) -> None:
+        raise MediaToolError("source_unreadable", "Not readable.")
+
+    monkeypatch.setattr(FFmpegTools, "probe", fail_to_read)
+    add_video(RUN_2)
+    run_every_try(db, run_jobs)
+
+    for _round in range(2):
+        queue_retry(db)
+        run_every_try(db, run_jobs)
+
+    # The first new try comes with the next round; after that rounds are left out.
+    assert len(check_jobs(db)) == 2
+
+    db.execute(update(Job).values(finished_at=clock.now() - timedelta(days=8)))
+    db.commit()
+    queue_retry(db)
+    run_jobs()
+    assert len(check_jobs(db)) == 3

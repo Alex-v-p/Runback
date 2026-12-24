@@ -186,15 +186,21 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
             spans = _short_checks(checker, work.stage)
             _ensure_unchanged(work)
         except MediaToolError as problem:
-            # A share that stalls looks the same as a file that keeps the tools busy.
-            if problem.code == "tool_timeout" and not _is_last_attempt(context):
+            # A share that stalls looks the same as a file that keeps the tools busy, and a full
+            # machine the same as a file that needs too much memory.
+            if problem.code in ("tool_timeout", "tool_stopped") and not _is_last_attempt(context):
                 raise RetryableJobError(problem.code, problem.detail, RETRY_WHEN_SLOW) from problem
+
+            if problem.code == "tool_stopped":
+                # The file's own answer only when the source gives its bytes.
+                _read_both_ends(work)
+                problem = MediaToolError("tool_failed", "The app could not read this file as a video.")
 
             if problem.code not in ("source_unreadable", "no_space"):
                 _ensure_unchanged(work)
                 _save_failed_probe(context, content_id, problem)
 
-            raise
+            raise problem
 
         with context.db() as db:
             row = service.get_probe(db, content_id)
@@ -227,9 +233,7 @@ def _probe(work: Work) -> ProbeResult:
 
         first = problem
 
-    size_bytes = work.handle.facts.size_bytes
-    work.read_bytes(0, min(size_bytes, PROBE_READ_BYTES))
-    work.read_bytes(max(size_bytes - PROBE_READ_BYTES, 0), size_bytes)
+    _read_both_ends(work)
 
     try:
         work.tools.probe(work.path)
@@ -239,6 +243,13 @@ def _probe(work: Work) -> ProbeResult:
 
     # Two answers about the same bytes: neither is taken.
     raise MediaToolError("source_unreadable", "The file could not be read. Its source may be offline.")
+
+
+def _read_both_ends(work: Work) -> None:
+    """Raises `source_unreadable` when the start or the end of the file cannot be read."""
+    size_bytes = work.handle.facts.size_bytes
+    work.read_bytes(0, min(size_bytes, PROBE_READ_BYTES))
+    work.read_bytes(max(size_bytes - PROBE_READ_BYTES, 0), size_bytes)
 
 
 def _is_last_attempt(context: JobContext) -> bool:

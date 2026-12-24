@@ -28,6 +28,8 @@ ToolErrorCode = Literal[
     "no_video_stream",
     "no_frame",
     "tool_timeout",
+    # Ended by a signal or short of memory, which the file itself can cause.
+    "tool_stopped",
     "tool_failed",
     "output_too_large",
     "no_space",
