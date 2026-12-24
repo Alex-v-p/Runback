@@ -54,3 +54,33 @@ python3 fixtures/mixed-smb/materialize.py --probe
 The optional probe uses FFmpeg, ffprobe and pdftotext. A term from the second page of the notes, “copper lantern at the east lookout”, should produce a page-2 result. Check images and the loose MKV as well. If a repository omits empty directories, recreate the tree in a fresh directory using the fixture guide. Test a single missing year by temporarily disabling that dataset in an in-memory adapter, without deleting anything.
 
 For irregular historical folder matching, [the blind scan](fixtures/structure/README.md) supplies an alternate view of the existing 77 sessions with ambiguous and conflicting evidence. Evaluate the importer without loading the answer key.
+
+## Demo data for size and trouble
+
+The stack's demo library is chosen with `RUNBACK_DEMO_LIBRARY` in `.env`, one per stack and database. The default, `mixed-smb`, stays small. `large` is for long lists: about 60 made-up games and 5,000 files of about a kilobyte each, over `Recordings` (2021 to 2025) and `Recordings-Archive` (2015 to 2020), generated at the first start in about a minute and never committed. It has a folder with 900 recordings of one game, one with 600 of many, mixed folders, long names and other scripts, byte-identical copies, pictures, PDFs and other files. The videos are still colours with three frames: their length and size in pixels are real, their content is nothing. Reading them all takes the worker a while.
+
+The commands below work on a demo only. They refuse in real mode, without the demo marker in the demo folder, and on any link or other mount inside it. In a worktree, add the stack's Compose options to `docker compose`.
+
+**A history** of watching, bookmarks, notes, answers, corrections and undo, made through the same functions as the app. Run it once the first check is done and the worker is quiet; a second run adds nothing.
+
+```sh
+docker compose exec api python -m runback.demo.history
+```
+
+**A year in trouble.** Only the `demo-library` service may write to the demo volume. The app notices at its next check.
+
+```sh
+docker compose run --rm demo-library python -m runback.demo.states away      # or refused, emptied, swapped, replaced
+docker compose run --rm demo-library python -m runback.demo.states restore
+docker compose exec api python -m runback.demo.states stop-check             # starts a check and stops it halfway
+```
+
+| State | What happens to the year |
+|---|---|
+| `away` | Its folder is gone |
+| `refused` | Runback may not open it |
+| `emptied` | The folder is there and empty |
+| `swapped` | It holds a few other files, as with another disk |
+| `replaced` | Every file has its name and other bytes |
+
+`--year Recordings-Archive/2018` chooses the year; without it, the newest year of `Recordings` that has files. One year at a time: `restore` first. `restore` also repairs an interrupted command.
