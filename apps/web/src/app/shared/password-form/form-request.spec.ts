@@ -200,6 +200,22 @@ describe('createFormRequest', () => {
     expect(last()).toEqual(outcome);
   });
 
+  it('can be sent again after an unknown result, and a refusal then claims nothing', () => {
+    const { request } = form();
+
+    request.submit();
+    refuse(sent(), 409, 'request_result_unknown');
+
+    request.submit();
+    refuse(sent(), 409, 'already_set_up');
+
+    expect(last()).toMatchObject({
+      kind: 'refused',
+      code: 'already_set_up',
+      afterNoAnswer: true,
+    });
+  });
+
   it('refused after a lost answer says so when the server never looked at the number', () => {
     const { request } = form();
 

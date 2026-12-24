@@ -1,6 +1,6 @@
 import { HttpContext } from '@angular/common/http';
 import { DestroyRef, Signal, computed, inject, linkedSignal, signal, untracked } from '@angular/core';
-import { Observable, catchError, tap, throwError, timeout } from 'rxjs';
+import { Observable, catchError, of, tap, throwError, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
 import { ApiError, NO_ANSWER } from '../../core/api/api-error';
@@ -143,17 +143,29 @@ export function createFormRequest<Result>(
   let pressedWith: string | null = null;
   let answeredWith: string | null = null;
 
-  const change = createChange((context) => {
-    const sentWith = contentsNow();
+  // Nobody can say whether an earlier try was saved, and the form was sent on regardless.
+  let maybeSaved = false;
 
-    // Quiet: a new look at the library has no session before sign-in or after a password change.
-    return options.send(context.set(QUIET_CHANGE, true)).pipe(
-      tap(() => (answeredWith = sentWith)),
-      catchError((error: unknown) =>
-        throwError(() => (options.answersWithSignIn ? ofSetupOrReset(error) : error)),
-      ),
-    );
-  });
+  const change = createChange(
+    (context) => {
+      const sentWith = contentsNow();
+
+      // Quiet: a new look at the library has no session before sign-in or after a password change.
+      return options.send(context.set(QUIET_CHANGE, true)).pipe(
+        tap(() => (answeredWith = sentWith)),
+        catchError((error: unknown) =>
+          throwError(() => (options.answersWithSignIn ? ofSetupOrReset(error) : error)),
+        ),
+      );
+    },
+    // A password form sent twice makes nothing twice, so an unknown result doesn't lock it: the
+    // owner must always be able to get in. What is known to be saved is not sent over.
+    (earlier) => {
+      maybeSaved ||= earlier.kind === 'unknown';
+
+      return of(earlier.kind === 'unknown');
+    },
+  );
 
   const sending = signal(false);
   const secondsLeft = signal(0);
@@ -198,6 +210,7 @@ export function createFormRequest<Result>(
   /** Stays waiting: the page is about to be left, and a second press would be a new change. */
   const succeed = (result: FormOutcome<Result>) => {
     unanswered = false;
+    maybeSaved = false;
     pressedWith = null;
 
     if (!left) {
@@ -261,7 +274,8 @@ export function createFormRequest<Result>(
       return;
     }
 
-    const { code, status, afterNoAnswer } = error;
+    const { code, status } = error;
+    const afterNoAnswer = error.afterNoAnswer || maybeSaved;
 
     unanswered = afterNoAnswer;
 
