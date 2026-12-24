@@ -14,6 +14,8 @@ import { failureOf } from '../messages/save-failure';
 import { ServerStatus } from '../server/server-status';
 import { SessionState } from './session-state';
 
+const SUBJECT = 'sign-out';
+
 /** Signs out this device. It is tried also while Runback can't be reached. */
 @Injectable({ providedIn: 'root' })
 export class SignOut {
@@ -94,6 +96,7 @@ export class SignOut {
       // Runback was known to be away, so nothing reached it and the owner is certainly signed in.
       this.messages.failed(wasAway ? ERROR_TEXT.signOutAway : ERROR_TEXT.signOutNoAnswer, {
         retry,
+        subject: SUBJECT,
       });
 
       return;
@@ -101,6 +104,7 @@ export class SignOut {
 
     this.messages.failed(ERROR_TEXT.signOutFailed, {
       retry,
+      subject: SUBJECT,
       seeDetails: () =>
         this.problems.show({
           sentence: 'Runback couldn’t sign you out.',
