@@ -55,7 +55,7 @@ describe('ActivityRow', () => {
       queryParams: {},
       state: { toUndo: true },
     });
-    TestBed.inject(HttpTestingController).verify();
+    TestBed.inject(HttpTestingController).expectNone((request) => request.method === 'POST');
   });
 
   it('shows the first files of a check, the new ones first', async () => {

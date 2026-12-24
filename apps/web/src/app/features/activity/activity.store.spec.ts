@@ -1,9 +1,10 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 
+import { apiErrorInterceptor } from '../../core/api/interceptors';
 import { ActivityStore } from './activity.store';
 import { historyLine } from '../../shared/activity-line/activity-line.testing';
 
@@ -16,7 +17,7 @@ describe('ActivityStore', () => {
     TestBed.configureTestingModule({
       providers: [
         ActivityStore,
-        provideHttpClient(),
+        provideHttpClient(withInterceptors([apiErrorInterceptor])),
         provideHttpClientTesting(),
         provideRouter([]),
         {
