@@ -70,7 +70,7 @@ const INSECURE = {
           <span class="text-small text-muted">Step {{ step() }} of {{ steps().length }}</span>
         </div>
 
-        <div class="flex w-80 shrink-0 flex-col gap-10 bg-side p-8 phone:hidden">
+        <div class="flex w-80 max-w-[30vw] shrink-0 flex-col gap-10 bg-side p-[min(--spacing(8),3vw)] wrap-anywhere phone:hidden">
           <ng-container *ngTemplateOutlet="brand" />
 
           <ol class="m-0 flex list-none flex-col gap-6 p-0">
@@ -116,7 +116,7 @@ const INSECURE = {
           </div>
         </div>
 
-        <div class="flex min-w-0 grow flex-col gap-6 pt-8 desktop:px-18 desktop:py-16">
+        <div class="flex min-w-0 grow flex-col gap-6 pt-8 desktop:px-[min(--spacing(18),5vw)] desktop:py-16">
           <div class="flex flex-col gap-2 desktop:max-w-244">
             @if (demo()) {
               <div class="flex desktop:hidden">
@@ -179,7 +179,7 @@ const INSECURE = {
 
         @if (insecure()) {
           <p class="m-0 text-muted">{{ insecureWords.text }}</p>
-        } @else {
+        } @else if (!unsure()) {
           @if (intro()) {
             <p class="m-0 text-muted">{{ intro() }}</p>
           }
@@ -225,7 +225,14 @@ export class AccessFrame {
     () => this.secureCookies() === true && this.window?.isSecureContext === false,
   );
 
-  protected readonly stepsShown = computed(() => this.step() !== null && !this.insecure());
+  /** On http, nothing can be typed before the server has said whether it allows that. */
+  protected readonly unsure = computed(
+    () => this.secureCookies() === null && this.window?.isSecureContext === false,
+  );
+
+  protected readonly stepsShown = computed(
+    () => this.step() !== null && !this.insecure() && !this.unsure(),
+  );
 
   protected readonly backShown = computed(() => this.back() && !this.insecure());
 

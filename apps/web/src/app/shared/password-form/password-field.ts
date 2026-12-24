@@ -7,6 +7,7 @@ import {
   input,
   model,
   output,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -14,6 +15,7 @@ import {
 import { WindowSize } from '../../core/navigation/window-size';
 import { Icon } from '../ui/icon';
 import { nextId } from '../ui/ids';
+import { spokenError } from './spoken-error';
 
 export type PasswordKind = 'current-password' | 'new-password';
 
@@ -62,11 +64,7 @@ export type PasswordKind = 'current-password' | 'new-password';
     </span>
 
     @if (error()) {
-      <span
-        class="flex items-start gap-1.5 text-small text-danger"
-        role="alert"
-        [id]="id + '-note'"
-      >
+      <span class="flex items-start gap-1.5 text-small text-danger" [id]="id + '-note'">
         <app-icon name="alert" [size]="15" />
 
         <span>{{ error() }}</span>
@@ -74,8 +72,14 @@ export type PasswordKind = 'current-password' | 'new-password';
     } @else if (note()) {
       <span class="text-small text-muted" [id]="id + '-note'">{{ note() }}</span>
     }
+
+    <span class="sr-only" role="alert">{{ said() }}</span>
   `,
-  host: { class: 'flex w-full flex-col gap-1.5', '(focusout)': 'focusMoved($event)' },
+  host: {
+    class: 'flex w-full flex-col gap-1.5',
+    '(focusout)': 'focusMoved($event)',
+    '(document:submit)': 'hideAtSubmit($event)',
+  },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PasswordField {
@@ -93,6 +97,8 @@ export class PasswordField {
 
   readonly error = input('');
 
+  protected readonly said = spokenError(this.error);
+
   /** Being sent, or tries are paused: grey and not to be changed, with the text kept. */
   readonly waiting = input(false);
 
@@ -107,7 +113,11 @@ export class PasswordField {
 
   protected readonly id = nextId('password');
 
-  protected readonly revealed = signal(false);
+  /** Hidden again as soon as the form is being sent. */
+  protected readonly revealed = linkedSignal<boolean, boolean>({
+    source: this.waiting,
+    computation: (waiting, previous) => !waiting && (previous?.value ?? false),
+  });
 
   private readonly capsLock = signal(false);
 
@@ -135,6 +145,13 @@ export class PasswordField {
   select(): void {
     this.focus();
     this.control().nativeElement.select();
+  }
+
+  /** At the press of the button, also when a field is wrong and nothing is sent. */
+  protected hideAtSubmit(event: Event): void {
+    if ((event.target as Node).contains(this.host)) {
+      this.revealed.set(false);
+    }
   }
 
   protected typed(event: Event): void {

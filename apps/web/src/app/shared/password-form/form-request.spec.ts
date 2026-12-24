@@ -4,20 +4,22 @@ import { Component, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { ApiClient } from '../../core/api/api-client';
+import { ApiError } from '../../core/api/api-error';
 import { apiInterceptors } from '../../core/api/interceptors';
+import { QUIET_CHANGE } from '../../core/api/request-number';
 import { ServerStatus } from '../../core/server/server-status';
-import { FORM_LINES, FormRequestOptions, createFormRequest } from './form-request';
+import { FormOutcome, FormRequestOptions, createFormRequest } from './form-request';
 
 describe('createFormRequest', () => {
   let server: HttpTestingController;
+  let told: FormOutcome<unknown>[];
 
-  const done = vi.fn();
-  const firstTryWorked = vi.fn();
-  const signedOut = vi.fn();
+  const empty = vi.fn();
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.resetAllMocks();
+    told = [];
 
     TestBed.configureTestingModule({
       providers: [
@@ -43,16 +45,13 @@ describe('createFormRequest', () => {
       readonly request = createFormRequest<unknown>({
         send: (context) => this.api.post('/thing', { password: this.password }, context),
         busy: 'Saving…',
-        unreachable: 'Nothing was saved.',
-        failed: 'It wasn’t saved.',
-        done,
-        firstTryWorked,
+        empty,
+        tell: (outcome) => told.push(outcome),
         ...extra,
       });
     }
 
-    const fixture = TestBed.createComponent(Host);
-    const host = fixture.componentInstance;
+    const host = TestBed.createComponent(Host).componentInstance;
 
     return { host, request: host.request };
   }
@@ -64,29 +63,46 @@ describe('createFormRequest', () => {
     return server.expectOne('/api/thing');
   }
 
-  const numberOf = (call: ReturnType<typeof sent>) => call.request.headers.get('X-Request-Number');
+  type Call = ReturnType<typeof sent>;
 
-  const refuse = (call: ReturnType<typeof sent>, status: number, code: string) =>
-    call.flush({ code }, { status, statusText: 'Refused' });
+  const numberOf = (call: Call) => call.request.headers.get('X-Request-Number');
 
-  it('sends once however often it is pressed', () => {
+  const refuse = (call: Call, status: number, code: string, headers = {}) =>
+    call.flush({ code }, { status, statusText: 'Refused', headers });
+
+  /** A press that gets no answer within 10 seconds. */
+  function loseOne(request: { submit(): void }) {
+    request.submit();
+    const call = sent();
+    vi.advanceTimersByTime(10_000);
+
+    return call;
+  }
+
+  const last = () => told.at(-1);
+
+  it('saved: empties the fields and stays at work until the form says it is ready', () => {
     const { request } = form();
 
     request.submit();
     request.submit();
     const call = sent();
-    request.submit();
-
-    expect(request.busy()).toBe('Saving…');
-    server.expectNone('/api/health');
-
     call.flush(null);
 
-    expect(done).toHaveBeenCalledTimes(1);
+    expect(call.request.context.get(QUIET_CHANGE)).toBe(true);
+    expect(empty).toHaveBeenCalledTimes(1);
+    expect(told).toEqual([{ kind: 'saved', result: null }]);
+    expect(request.busy()).toBe('Saving…');
+
+    request.submit();
+    server.expectNone('/api/health');
+
+    request.ready();
+
     expect(request.waiting()).toBe(false);
   });
 
-  it('sends nothing when Runback does not say within 2 seconds that it is there', () => {
+  it('notReached: sends nothing when Runback does not say within 2 seconds that it is there', () => {
     const { request } = form();
 
     request.submit();
@@ -94,18 +110,16 @@ describe('createFormRequest', () => {
     vi.advanceTimersByTime(2_000);
 
     server.expectNone('/api/thing');
-    expect(request.line()?.text).toBe('Nothing was saved.');
+    expect(told).toEqual([{ kind: 'notReached', earlierTryUnknown: false }]);
     expect(request.waiting()).toBe(false);
   });
 
-  it('after no answer says so, and repeats with the same number also when changed', () => {
+  it('answerLost, then savedEarlier: the same number also after a change in the form', () => {
     const { host, request } = form();
 
-    request.submit();
-    const first = sent();
-    vi.advanceTimersByTime(10_000);
+    const first = loseOne(request);
 
-    expect(request.line()?.text).toBe(FORM_LINES.noAnswer);
+    expect(last()).toEqual({ kind: 'answerLost', repeatable: true });
 
     host.password = 'second';
     request.submit();
@@ -115,99 +129,184 @@ describe('createFormRequest', () => {
 
     refuse(second, 409, 'request_number_used');
 
-    expect(firstTryWorked).toHaveBeenCalled();
+    expect(last()).toEqual({ kind: 'savedEarlier' });
+    expect(empty).toHaveBeenCalled();
+    expect(request.waiting()).toBe(true);
   });
 
-  it('claims nothing about saving while it cannot know', () => {
+  it('answerLost for a lost database, a busy first try and a failure after a lost answer', () => {
     const { request } = form();
 
     for (const [status, code] of [
       [503, 'database_unavailable'],
       [503, 'request_still_running'],
+      [500, 'unexpected'],
     ] as const) {
       request.submit();
       refuse(sent(), status, code);
 
-      expect(request.line()?.text).toBe(FORM_LINES.noAnswer);
+      expect(last()).toEqual({ kind: 'answerLost', repeatable: true });
     }
 
     request.submit();
     server.expectOne('/api/health').error(new ProgressEvent('error'));
-    expect(request.line()?.text).toBe(FORM_LINES.awayAfterNoAnswer);
 
-    request.submit();
-    refuse(sent(), 500, 'unexpected');
-    expect(request.line()?.text).toBe(FORM_LINES.noAnswer);
+    expect(last()).toEqual({ kind: 'notReached', earlierTryUnknown: true });
+  });
+
+  it('keeps saying that an earlier try may have worked, also after the server lost it', () => {
+    const { request } = form();
 
     request.submit();
     const unknown = sent();
     refuse(unknown, 409, 'request_result_unknown');
-    expect(request.line()?.text).toBe(FORM_LINES.unknown);
+
+    expect(last()).toEqual({ kind: 'answerLost', repeatable: false });
 
     request.submit();
-    expect(numberOf(sent())).not.toBe(numberOf(unknown));
+    const next = sent();
+
+    expect(numberOf(next)).not.toBe(numberOf(unknown));
+
+    refuse(next, 409, 'already_set_up');
+
+    expect(last()).toMatchObject({
+      kind: 'refused',
+      code: 'already_set_up',
+      earlierTryUnknown: true,
+    });
   });
 
-  it('says that it failed when Runback answers so, and lets a form show its own refusals', () => {
-    const { request } = form({ refused: (error) => error.code === 'wrong_password' });
-
-    request.submit();
-    refuse(sent(), 500, 'unexpected');
-    expect(request.line()?.text).toBe('It wasn’t saved.');
-    expect(request.line()?.problem).not.toBeNull();
-
-    request.submit();
-    refuse(sent(), 400, 'wrong_password');
-    expect(request.line()).toBeNull();
-  });
-
-  it('takes a pause after a lost answer of setup or reset for a first try that worked', () => {
+  it('refused: a wrong code never pauses or greys a form without a pause', () => {
     const { request } = form({ answersWithSignIn: true });
 
     request.submit();
-    sent();
-    vi.advanceTimersByTime(10_000);
+    refuse(sent(), 429, 'too_many_attempts');
+    request.pause(60);
 
+    server.expectNone('/api/auth/status');
+    expect(last()).toMatchObject({ kind: 'refused', code: 'too_many_attempts' });
+    expect(request.waiting()).toBe(false);
+  });
+
+  it('does not take a refused code after a lost answer for a try that worked', () => {
+    const { request } = form({ answersWithSignIn: true });
+
+    loseOne(request);
     request.submit();
     refuse(sent(), 429, 'too_many_attempts');
 
-    expect(firstTryWorked).toHaveBeenCalled();
-    expect(request.paused()).toBe(false);
+    expect(last()).toMatchObject({ kind: 'refused', earlierTryUnknown: true });
+    expect(empty).not.toHaveBeenCalled();
   });
 
-  it('counts a pause down, holds back presses and works again at 0', () => {
+  it('savedEarlier: setup and reset after a lost answer and a refused password', () => {
+    const { request } = form({ answersWithSignIn: true });
+
+    loseOne(request);
+    request.submit();
+    refuse(sent(), 401, 'sign_in_failed');
+
+    expect(last()).toEqual({ kind: 'savedEarlier' });
+  });
+
+  it('savedEarlier: setup and reset after a lost answer and the pause of signing in', () => {
+    // ASSUMPTION(step-11): `ApiError.retryAfterSeconds`. Set here until the client reads the header.
+    Object.defineProperty(ApiError.prototype, 'retryAfterSeconds', {
+      configurable: true,
+      get: () => 60,
+    });
+
+    try {
+      const { request } = form({ answersWithSignIn: true });
+
+      loseOne(request);
+      request.submit();
+      refuse(sent(), 429, 'too_many_attempts');
+
+      expect(last()).toEqual({ kind: 'savedEarlier' });
+    } finally {
+      delete (ApiError.prototype as { retryAfterSeconds?: number }).retryAfterSeconds;
+    }
+  });
+
+  it('paused: counts down, holds back presses and works again at 0', () => {
+    const started = vi.fn();
     const ended = vi.fn();
-    const { request } = form({ pause: { ended } });
+    const { request } = form({ pause: { limit: 'signIn', started, ended } });
 
     request.submit();
     refuse(sent(), 429, 'too_many_attempts');
     server.expectOne('/api/auth/status').flush({ sign_in_pause_seconds: 62 });
 
+    expect(last()).toEqual({
+      kind: 'paused',
+      limit: 'signIn',
+      seconds: 62,
+      earlierTryUnknown: false,
+    });
+    expect(started).toHaveBeenCalled();
     expect(request.pauseLeft()).toBe('1:02');
-    expect(request.waiting()).toBe(true);
+    expect(request.pauseSpoken()).toBe('1:02');
 
     request.submit();
     server.expectNone('/api/health');
 
-    vi.advanceTimersByTime(62_001);
+    vi.advanceTimersByTime(1_000);
+    expect(request.pauseSpoken()).toBe('1:02');
+
+    vi.advanceTimersByTime(61_001);
 
     expect(request.paused()).toBe(false);
     expect(ended).toHaveBeenCalled();
   });
 
-  it('asks why the sign-in ended before a form says anything about it', () => {
-    const { request } = form({ signedOut });
+  it('paused without a time: says so, empties the password and stays usable', () => {
+    const started = vi.fn();
+    const { request } = form({ pause: { limit: 'passwordChange', started } });
 
     request.submit();
-    sent();
-    vi.advanceTimersByTime(10_000);
+    refuse(sent(), 429, 'too_many_attempts');
 
+    server.expectNone('/api/auth/status');
+    expect(last()).toMatchObject({ kind: 'paused', limit: 'passwordChange', seconds: null });
+    expect(started).toHaveBeenCalled();
+    expect(request.waiting()).toBe(false);
+  });
+
+  it('never lets the time left go up when the clock of the device is set back', () => {
+    const { request } = form({ pause: { limit: 'signIn' } });
+
+    request.pause(272);
+    vi.advanceTimersByTime(1_000);
+    const before = request.pauseLeft();
+
+    vi.setSystemTime(Date.now() - 300_000);
+    vi.advanceTimersByTime(1_000);
+
+    expect(request.pauseLeft() <= before).toBe(true);
+
+    vi.advanceTimersByTime(1_000);
+
+    expect(request.pauseLeft() < before).toBe(true);
+  });
+
+  it('signedOut: asks why before the form says anything', () => {
+    const { request } = form({ withSession: true });
+
+    loseOne(request);
     request.submit();
     refuse(sent(), 401, 'not_signed_in');
-    expect(signedOut).not.toHaveBeenCalled();
+
+    expect(told).toHaveLength(1);
 
     server.expectOne('/api/auth/status').flush({ signed_out_because: 'password_changed' });
 
-    expect(signedOut).toHaveBeenCalledWith('password_changed', true);
+    expect(last()).toEqual({
+      kind: 'signedOut',
+      because: 'password_changed',
+      earlierTryUnknown: true,
+    });
+    expect(request.waiting()).toBe(false);
   });
 });

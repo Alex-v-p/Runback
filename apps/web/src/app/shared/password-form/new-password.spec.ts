@@ -69,6 +69,41 @@ describe('the two new password fields', () => {
     expect(fields.passwordError()).toBe('');
   });
 
+  it('drops a refusal at any change, also to empty, and keeps it when the field is left', () => {
+    const fields = createNewPassword();
+
+    fields.typePassword('long enough to do');
+    fields.refusePassword('This is already your password.');
+    fields.leavePassword();
+    expect(fields.passwordError()).not.toBe('');
+
+    fields.typePassword('');
+
+    expect(fields.passwordError()).toBe('');
+  });
+
+  it('turns nothing red at the first letter after "Fill in your password."', () => {
+    const fields = createNewPassword();
+
+    fields.check();
+    fields.typePassword('a');
+
+    expect(fields.passwordError()).toBe('');
+  });
+
+  it('is empty again once cleared', () => {
+    const fields = createNewPassword();
+
+    fields.typePassword('short');
+    fields.typeAgain('other');
+    fields.check();
+    fields.clear();
+
+    expect([fields.password(), fields.again(), fields.passwordError(), fields.againError()]).toEqual(
+      ['', '', '', ''],
+    );
+  });
+
   it('counts an emoji and both ways of writing an accent as one sign each', () => {
     expect(passwordLength('e\u0301\u{1F600}')).toBe(2);
     expect(passwordLength('\u00E9\u{1F600}')).toBe(2);

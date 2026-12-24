@@ -1,6 +1,6 @@
-import { Signal, signal } from '@angular/core';
+import { Signal, computed, signal } from '@angular/core';
 
-import { newPasswordProblem, repeatProblem } from './password-rules';
+import { MISSING, newPasswordProblem, repeatProblem } from './password-rules';
 
 export type NewPasswordField = 'password' | 'again';
 
@@ -22,6 +22,9 @@ export interface NewPassword {
 
   /** A refusal of the server at the first field, gone at the next change in it. */
   refusePassword(text: string): void;
+
+  /** Both fields empty and nothing shown, once it is saved. */
+  clear(): void;
 }
 
 /**
@@ -31,16 +34,23 @@ export interface NewPassword {
 export function createNewPassword(): NewPassword {
   const password = signal('');
   const again = signal('');
-  const passwordError = signal('');
+
+  // What the page found itself, and what the server refused: the latter goes at any change and is
+  // left alone by leaving the field.
+  const ownError = signal('');
+  const refusal = signal('');
   const againError = signal('');
 
   let againWasJudged = false;
 
-  /** A shown text follows the typing, and an emptied field keeps it until something is typed. */
-  const follow = (error: typeof passwordError, value: string, problem: () => string) => {
-    if (error() && value !== '') {
-      error.set(problem());
+  /** A shown text follows the typing. An emptied field keeps it until something is typed. */
+  const follow = (error: typeof ownError, value: string, problem: () => string) => {
+    if (!error() || value === '') {
+      return;
     }
+
+    // "Fill in" is answered by typing; whether it is long enough is judged when the field is left.
+    error.set(error() === MISSING.password ? '' : problem());
   };
 
   const followAgain = () => follow(againError, again(), () => repeatProblem(password(), again()));
@@ -55,12 +65,13 @@ export function createNewPassword(): NewPassword {
   return {
     password: password.asReadonly(),
     again: again.asReadonly(),
-    passwordError: passwordError.asReadonly(),
+    passwordError: computed(() => refusal() || ownError()),
     againError: againError.asReadonly(),
 
     typePassword(value) {
       password.set(value);
-      follow(passwordError, value, () => newPasswordProblem(value));
+      refusal.set('');
+      follow(ownError, value, () => newPasswordProblem(value));
       followAgain();
     },
 
@@ -71,7 +82,7 @@ export function createNewPassword(): NewPassword {
 
     leavePassword() {
       if (password() !== '') {
-        passwordError.set(newPasswordProblem(password()));
+        ownError.set(newPasswordProblem(password()));
       }
 
       if (againWasJudged) {
@@ -83,10 +94,11 @@ export function createNewPassword(): NewPassword {
 
     check() {
       againWasJudged = true;
-      passwordError.set(newPasswordProblem(password()));
+      refusal.set('');
+      ownError.set(newPasswordProblem(password()));
       againError.set(repeatProblem(password(), again()));
 
-      if (passwordError()) {
+      if (ownError()) {
         return 'password';
       }
 
@@ -94,7 +106,16 @@ export function createNewPassword(): NewPassword {
     },
 
     refusePassword(text) {
-      passwordError.set(text);
+      refusal.set(text);
+    },
+
+    clear() {
+      againWasJudged = false;
+      password.set('');
+      again.set('');
+      ownError.set('');
+      refusal.set('');
+      againError.set('');
     },
   };
 }

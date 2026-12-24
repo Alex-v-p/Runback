@@ -1,13 +1,14 @@
 import { HttpContext } from '@angular/common/http';
-import { DestroyRef, Signal, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Signal, computed, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { Observable, catchError, map, of, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
 import { ApiError, NO_ANSWER } from '../../core/api/api-error';
 import { createChange } from '../../core/api/change';
 import type { components } from '../../core/api/generated/schema';
-import { formatReference } from '../../core/messages/save-failure';
+import { QUIET_CHANGE } from '../../core/api/request-number';
 import type { Report } from '../../core/messages/report';
+import { formatReference } from '../../core/messages/save-failure';
 
 type AuthStatus = components['schemas']['AuthStatus'];
 
@@ -35,6 +36,27 @@ export interface FormLineContent {
   problem: Report | null;
 }
 
+/** Whose tries are paused: they have their own words and their own length. */
+export type PauseLimit = 'signIn' | 'passwordChange';
+
+/**
+ * What became of a press; every press ends in exactly one. `earlierTryUnknown`: a try before this
+ * one got no answer and may have worked, so the page may not say that nothing was saved, nor that
+ * somebody else did it.
+ */
+export type FormOutcome<Result> =
+  | { kind: 'saved'; result: Result }
+  /** An earlier try worked and its result is gone: open Sign in with "Your first try worked". */
+  | { kind: 'savedEarlier' }
+  /** Runback answered no. Also a 429 of a form without a pause, such as a wrong setup code. */
+  | { kind: 'refused'; code: string; error: ApiError; earlierTryUnknown: boolean }
+  | { kind: 'paused'; limit: PauseLimit; seconds: number | null; earlierTryUnknown: boolean }
+  /** Sent, and nobody knows whether it was saved. `repeatable`: pressing again can't do it twice. */
+  | { kind: 'answerLost'; repeatable: boolean }
+  | { kind: 'signedOut'; because: SignedOutReason; earlierTryUnknown: boolean }
+  /** Nothing was sent at this press. */
+  | { kind: 'notReached'; earlierTryUnknown: boolean };
+
 export interface FormRequestOptions<Result> {
   /** Reads the form at that moment. Pass the context on: it carries the request number. */
   send: (context: HttpContext) => Observable<Result>;
@@ -42,35 +64,30 @@ export interface FormRequestOptions<Result> {
   /** What the button reads meanwhile, such as "Signing in…". */
   busy: string;
 
-  /** The line when Runback isn't there, so nothing was sent. */
-  unreachable: string;
+  /**
+   * Empties every password and code. Called once it is saved, before `tell`. Do nothing only for a
+   * check whose next step sends the same values.
+   */
+  empty: () => void;
 
-  /** The line when Runback says it couldn't do it, such as "Your new password wasn’t saved.". */
-  failed: string;
-
-  done: (result: Result) => void;
-
-  /** A refusal the form shows itself, at a field or elsewhere: give true. */
-  refused?: (error: ApiError) => boolean;
-
-  /** An earlier try worked and the form was changed since: open Sign in and say so. */
-  firstTryWorked: () => void;
+  /** The outcome of a press. */
+  tell: (outcome: FormOutcome<Result>) => void;
 
   /**
    * Setup and reset: the server checks the password to answer a repeat, so "wrong password" or
-   * a pause after a lost answer means that the first try had worked.
+   * its pause after a lost answer means that the first try had worked.
    */
   answersWithSignIn?: boolean;
 
-  /**
-   * For forms with a session: it has ended. Called with what /auth/status says, and whether a try
-   * before this one got no answer, which may have been the one that ended it.
-   */
-  signedOut?: (because: SignedOutReason, afterNoAnswer: boolean) => void;
+  /** A form in a session: a 401 means that the sign-in ended. */
+  withSession?: boolean;
 
-  /** A 429. `seconds` defaults to the pause for signing in, as /auth/status gives it. */
+  /**
+   * Only for a form that pauses (Sign in, the current password). Without it a 429 is a refusal and
+   * the form is never greyed: setup and reset must always work (rule 398).
+   */
   pause?: {
-    seconds?: (error: ApiError) => Observable<number | null>;
+    limit: PauseLimit;
     /** Empty the password that will be typed again. */
     started?: () => void;
     /** Put the cursor in the emptied field. */
@@ -78,8 +95,8 @@ export interface FormRequestOptions<Result> {
   };
 }
 
-export interface FormRequest {
-  /** Being sent or paused: the fields are grey. */
+export interface FormRequest<Result> {
+  /** Being sent, saved and about to be left, or paused: the fields are grey. */
   readonly waiting: Signal<boolean>;
 
   /** For `[busy]` of the button; empty when nothing is being sent. */
@@ -90,32 +107,43 @@ export interface FormRequest {
   /** The time left, such as "4:32"; empty without a pause. */
   readonly pauseLeft: Signal<string>;
 
-  /** For `<app-form-line>` above the button. */
-  readonly line: Signal<FormLineContent | null>;
+  /** The same, but it changes only once a minute: for a screen reader. */
+  readonly pauseSpoken: Signal<string>;
+
+  /** That of the last press; null from the next press on. */
+  readonly outcome: Signal<FormOutcome<Result> | null>;
 
   /** The press of the main button, once every field is right. */
   submit(): void;
 
-  /** A press that found a wrong field sends nothing but still clears the line. */
-  clearLine(): void;
+  /** A press that found a wrong field sends nothing but still clears the last outcome. */
+  clearOutcome(): void;
 
   /** A pause that is on already, from `sign_in_pause_seconds` when the page opens. */
   pause(seconds: number): void;
+
+  /** After saving, for a form that stays on screen: it can be used again. */
+  ready(): void;
 }
 
 /**
  * The sending of a form before sign-in or in Account: one press at a time, the same request number
- * until it worked, and only words that are true after a lost answer. Needs an injection context.
+ * until it worked, and one true outcome. Needs an injection context.
  */
-export function createFormRequest<Result>(options: FormRequestOptions<Result>): FormRequest {
+export function createFormRequest<Result>(
+  options: FormRequestOptions<Result>,
+): FormRequest<Result> {
   const api = inject(ApiClient);
-  const change = createChange(options.send);
+
+  // Quiet: a new look at the library has no session before sign-in, and none after a password change.
+  const change = createChange((context) => options.send(context.set(QUIET_CHANGE, true)));
 
   const sending = signal(false);
   const secondsLeft = signal(0);
-  const line = signal<FormLineContent | null>(null);
+  const outcome = signal<FormOutcome<Result> | null>(null);
 
-  // A try was sent and nobody knows whether it was saved.
+  // A try was sent and nobody knows whether it was saved. A refusal later doesn't settle that: the
+  // server forgets a result after 15 minutes and when it restarts.
   let unanswered = false;
 
   let ticking: ReturnType<typeof setInterval> | undefined;
@@ -129,7 +157,37 @@ export function createFormRequest<Result>(options: FormRequestOptions<Result>): 
 
   const paused = computed(() => secondsLeft() > 0);
 
-  const say = (text: string, problem: Report | null = null) => line.set({ text, problem });
+  const pauseLeft = computed(() => (paused() ? formatCountdown(secondsLeft()) : ''));
+
+  const pauseSpoken = linkedSignal({
+    source: () => Math.ceil(secondsLeft() / 60),
+    computation: () => untracked(pauseLeft),
+  });
+
+  const tell = (result: FormOutcome<Result>) => {
+    if (left) {
+      return;
+    }
+
+    outcome.set(result);
+    options.tell(result);
+  };
+
+  const release = (result: FormOutcome<Result>) => {
+    sending.set(false);
+    tell(result);
+  };
+
+  /** Stays waiting: the page is about to be left, and a second press would be a new change. */
+  const succeed = (result: FormOutcome<Result>) => {
+    unanswered = false;
+
+    if (!left) {
+      options.empty();
+    }
+
+    tell(result);
+  };
 
   const status = () =>
     api.get<AuthStatus>('/auth/status').pipe(
@@ -138,9 +196,21 @@ export function createFormRequest<Result>(options: FormRequestOptions<Result>): 
     );
 
   const pause = (seconds: number) => {
-    const end = Date.now() + seconds * 1000;
+    if (!options.pause) {
+      return;
+    }
+
+    let milliseconds = seconds * 1000;
+    let wall = Date.now();
+    let steady = performance.now();
+
+    // The clock of the device may be changed, and the steady one may stop while it sleeps: each
+    // tick counts the longer of the two, so the time left never goes up.
     const count = () => {
-      secondsLeft.set(Math.max(0, Math.ceil((end - Date.now()) / 1000)));
+      milliseconds -= Math.max(0, Date.now() - wall, performance.now() - steady);
+      wall = Date.now();
+      steady = performance.now();
+      secondsLeft.set(Math.max(0, Math.ceil(milliseconds / 1000)));
 
       if (secondsLeft() === 0) {
         clearInterval(ticking);
@@ -151,126 +221,111 @@ export function createFormRequest<Result>(options: FormRequestOptions<Result>): 
     };
 
     clearInterval(ticking);
-    line.set(null);
     secondsLeft.set(seconds);
-    options.pause?.started?.();
+    options.pause.started?.();
     ticking = setInterval(count, 1000);
   };
 
-  const pauseAfter = (error: ApiError) => {
-    const seconds =
-      options.pause?.seconds?.(error) ??
-      status().pipe(map((answer) => answer?.sign_in_pause_seconds ?? null));
+  const pauseAfter = (error: ApiError, limit: PauseLimit) => {
+    // Only the pause for signing in is in the status as well.
+    const known = retryAfter(error);
+    const length =
+      known !== null || limit !== 'signIn'
+        ? of(known)
+        : status().pipe(map((answer) => answer?.sign_in_pause_seconds ?? null));
 
-    seconds.subscribe((length) => {
-      sending.set(false);
-
+    length.subscribe((seconds) => {
       if (left) {
         return;
       }
 
-      if (length) {
-        pause(length);
+      sending.set(false);
+
+      if (seconds) {
+        pause(seconds);
       } else {
-        say(FORM_LINES.pausedUntimed);
+        options.pause?.started?.();
       }
+
+      tell({ kind: 'paused', limit, seconds: seconds || null, earlierTryUnknown: unanswered });
     });
   };
 
+  const lost = () => {
+    unanswered = true;
+    release({ kind: 'answerLost', repeatable: true });
+  };
+
   const failedWith = (error: unknown) => {
-    if (!(error instanceof ApiError)) {
-      sending.set(false);
-      say(options.failed);
-
-      return;
-    }
-
     // A lost database (503) may have kept the change before it went.
-    const noAnswer =
-      error.code === NO_ANSWER || error.code === 'request_still_running' || error.status === 503;
-
-    if (noAnswer) {
-      unanswered = true;
-      sending.set(false);
-      say(FORM_LINES.noAnswer);
+    if (
+      !(error instanceof ApiError) ||
+      error.code === NO_ANSWER ||
+      error.code === 'request_still_running' ||
+      error.status === 503
+    ) {
+      lost();
 
       return;
     }
 
+    // The sign-in limit says how long to wait; a wrong setup or reset code doesn't.
     const repeatOfWhatWorked =
-      options.answersWithSignIn && unanswered && (error.status === 401 || error.status === 429);
+      options.answersWithSignIn &&
+      unanswered &&
+      (error.status === 401 || (error.status === 429 && retryAfter(error) !== null));
 
-    if (error.code === 'request_number_used' || repeatOfWhatWorked) {
-      unanswered = false;
+    // ASSUMPTION(step-11): `request_saved` is the code of "saved, but the answer is lost".
+    if (
+      error.code === 'request_number_used' ||
+      error.code === 'request_saved' ||
+      repeatOfWhatWorked
+    ) {
       change.contentsChanged();
-      sending.set(false);
-      options.firstTryWorked();
+      succeed({ kind: 'savedEarlier' });
 
       return;
     }
 
     if (error.code === 'request_result_unknown') {
-      unanswered = false;
+      // The same number would be answered like this for ever.
       change.contentsChanged();
-      sending.set(false);
-      say(FORM_LINES.unknown);
+      unanswered = true;
+      release({ kind: 'answerLost', repeatable: false });
 
       return;
     }
 
-    if (error.status === 401 && options.signedOut) {
+    if (error.status === 401 && options.withSession) {
       // The answer that was lost may have held this: ask before saying why.
       status().subscribe((answer) => {
-        sending.set(false);
+        const because = answer?.signed_out_because ?? null;
 
-        if (!left) {
-          options.signedOut?.(answer?.signed_out_because ?? null, unanswered);
-        }
+        release({ kind: 'signedOut', because, earlierTryUnknown: unanswered });
       });
 
       return;
     }
 
-    // A pause says nothing about an earlier try.
-    if (error.status === 429) {
-      pauseAfter(error);
-
-      return;
-    }
-
-    sending.set(false);
-
-    if (options.refused?.(error)) {
-      unanswered = false;
+    if (error.status === 429 && options.pause) {
+      pauseAfter(error, options.pause.limit);
 
       return;
     }
 
     // Runback failed at it now, which leaves open what became of the earlier try.
     if (unanswered && error.status >= 500) {
-      say(FORM_LINES.noAnswer);
+      lost();
 
       return;
     }
 
-    unanswered = false;
-    say(options.failed, {
-      sentence: options.failed,
-      when: new Date(),
-      reference: error.correlationId ? formatReference(error.correlationId) : null,
-    });
+    release({ kind: 'refused', code: error.code, error, earlierTryUnknown: unanswered });
   };
 
   const send = () => {
     change.run().subscribe({
-      next: (result) => {
-        unanswered = false;
-        sending.set(false);
-
-        if (!left) {
-          options.done(result);
-        }
-      },
+      next: (result) => succeed({ kind: 'saved', result }),
       error: (error: unknown) => {
         if (!left) {
           failedWith(error);
@@ -283,15 +338,16 @@ export function createFormRequest<Result>(options: FormRequestOptions<Result>): 
     waiting: computed(() => sending() || paused()),
     busy: computed(() => (sending() ? options.busy : '')),
     paused,
-    pauseLeft: computed(() => (paused() ? formatCountdown(secondsLeft()) : '')),
-    line: line.asReadonly(),
+    pauseLeft,
+    pauseSpoken: pauseSpoken.asReadonly(),
+    outcome: outcome.asReadonly(),
 
     submit() {
       if (sending() || paused()) {
         return;
       }
 
-      line.set(null);
+      outcome.set(null);
       sending.set(true);
 
       api
@@ -299,17 +355,46 @@ export function createFormRequest<Result>(options: FormRequestOptions<Result>): 
         .pipe(timeout(HEALTH_TIMEOUT_MS))
         .subscribe({
           next: () => !left && send(),
-          error: () => {
-            sending.set(false);
-            say(unanswered ? FORM_LINES.awayAfterNoAnswer : options.unreachable);
-          },
+          error: () => release({ kind: 'notReached', earlierTryUnknown: unanswered }),
         });
     },
 
-    clearLine: () => line.set(null),
+    clearOutcome: () => outcome.set(null),
 
     pause,
+
+    ready: () => sending.set(false),
   };
+}
+
+/** The lines that are the same on every form; null when the page has its own words. */
+export function sharedLine<Result>(
+  outcome: FormOutcome<Result>,
+  /** For example "Runback can’t be reached. Your password wasn’t checked. …". */
+  unreachable: string,
+): string | null {
+  if (outcome.kind === 'answerLost') {
+    return outcome.repeatable ? FORM_LINES.noAnswer : FORM_LINES.unknown;
+  }
+
+  if (outcome.kind === 'notReached') {
+    return outcome.earlierTryUnknown ? FORM_LINES.awayAfterNoAnswer : unreachable;
+  }
+
+  return null;
+}
+
+/** For "See details" beside a sentence about something Runback failed at. */
+export function reportOf(sentence: string, error: ApiError): Report {
+  const reference = error.correlationId ? formatReference(error.correlationId) : null;
+
+  return { sentence, when: new Date(), reference };
+}
+
+/** The `Retry-After` of the answer, in seconds. */
+function retryAfter(error: ApiError): number | null {
+  // ASSUMPTION(step-11): D0 adds `ApiError.retryAfterSeconds`; read like this until it is there.
+  return (error as ApiError & { retryAfterSeconds?: number | null }).retryAfterSeconds ?? null;
 }
 
 /** `4:32` */

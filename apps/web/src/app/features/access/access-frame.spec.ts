@@ -14,14 +14,14 @@ import { AccessFrame } from './access-frame';
   `,
 })
 class Page {
-  secureCookies = true;
+  secureCookies: boolean | null = true;
 
   step: number | null = null;
 }
 
 describe('AccessFrame', () => {
   async function open(
-    secureCookies: boolean,
+    secureCookies: boolean | null,
     isSecureContext: boolean,
     step: number | null = null,
   ) {
@@ -48,6 +48,12 @@ describe('AccessFrame', () => {
 
     expect(page.querySelector('input')).toBeNull();
     expect(page.textContent).toContain('https://');
+  });
+
+  it('leaves nothing to type on http while it is not known whether that is allowed', async () => {
+    const page = await open(null, false);
+
+    expect(page.querySelector('input')).toBeNull();
   });
 
   it('shows the form on http where the server allows it', async () => {

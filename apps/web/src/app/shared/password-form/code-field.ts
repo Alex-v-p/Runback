@@ -11,6 +11,7 @@ import {
 import { Icon } from '../ui/icon';
 import { nextId } from '../ui/ids';
 import { groupResetCode, resetCodeCharacters } from './password-rules';
+import { spokenError } from './spoken-error';
 
 /** `setup`: the code of the server's settings, exactly. `reset`: 16 signs in four groups. */
 export type CodeKind = 'setup' | 'reset';
@@ -40,11 +41,7 @@ export type CodeKind = 'setup' | 'reset';
     />
 
     @if (error()) {
-      <span
-        class="flex items-start gap-1.5 text-small text-danger"
-        role="alert"
-        [id]="id + '-note'"
-      >
+      <span class="flex items-start gap-1.5 text-small text-danger" [id]="id + '-note'">
         <app-icon name="alert" [size]="15" />
 
         <span>{{ error() }}</span>
@@ -52,6 +49,8 @@ export type CodeKind = 'setup' | 'reset';
     } @else if (help()) {
       <span class="text-small text-muted" [id]="id + '-note'">{{ help() }}</span>
     }
+
+    <span class="sr-only" role="alert">{{ said() }}</span>
   `,
   host: { class: 'flex w-full flex-col gap-1.5' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -66,6 +65,8 @@ export class CodeField {
   readonly help = input('');
 
   readonly error = input('');
+
+  protected readonly said = spokenError(this.error);
 
   readonly waiting = input(false);
 
