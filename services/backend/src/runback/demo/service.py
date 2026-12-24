@@ -20,6 +20,8 @@ from runback.core.config import DemoLibrary, Settings
 from runback.core.errors import StartupRefused
 from runback.demo.edge_cases_documents import add_documents_and_images
 from runback.demo.edge_cases_video import EdgeCaseError, build_edge_case_videos
+from runback.demo.large_library import ROOTS as LARGE_ROOTS
+from runback.demo.large_library import plan_large_library, write_files
 
 # Next to the share roots, never inside one, so the library does not show them.
 MARKER_NAME = ".runback-demo.json"
@@ -51,6 +53,7 @@ def build_demo_library(sources_root: Path, fixtures: Path, library: DemoLibrary)
     Safe to repeat and to interrupt: a root is built in a staging folder and appears in one rename.
     A folder that holds another demo library is refused: one stack shows one library.
     """
+    _refuse_links(sources_root, DEMO_SHARES[library].roots)
     marker = _read_marker(sources_root, library)
     shares = DEMO_SHARES[library]
     staging = sources_root / STAGING_NAME
@@ -77,6 +80,15 @@ def build_demo_library(sources_root: Path, fixtures: Path, library: DemoLibrary)
     shutil.rmtree(staging)
 
     return added
+
+
+def _refuse_links(sources_root: Path, roots: tuple[str, ...]) -> None:
+    """The builder writes and removes under these names; through a link that would be somewhere else."""
+    names = (MARKER_NAME, NEW_MARKER_NAME, STAGING_NAME, *roots)
+
+    for path in (sources_root, *(sources_root / name for name in names)):
+        if path.is_symlink():
+            raise DemoLibraryError(f"{path} is a link; nothing was changed")
 
 
 def ensure_sources_match_mode(settings: Settings) -> None:
@@ -145,10 +157,18 @@ def _build_edge_cases(_fixtures: Path, staging: Path) -> None:
     add_documents_and_images(staging)
 
 
+def _build_large(_fixtures: Path, staging: Path) -> None:
+    try:
+        write_files(staging, plan_large_library())
+    except EdgeCaseError as error:
+        raise DemoLibraryError(str(error)) from error
+
+
 DEMO_SHARES: dict[DemoLibrary, DemoShares] = {
     "mixed-smb": DemoShares(("Recordings", "Recordings-Archive"), _build_mixed_smb),
     "signal-ridge": DemoShares(("Signal-Ridge",), _build_signal_ridge),
     "edge-cases": DemoShares(("Recordings", "Recordings-Archive"), _build_edge_cases),
+    "large": DemoShares(LARGE_ROOTS, _build_large),
 }
 
 

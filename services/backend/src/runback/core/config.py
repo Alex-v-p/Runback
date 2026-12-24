@@ -10,7 +10,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LibraryMode = Literal["demo", "real"]
-DemoLibrary = Literal["mixed-smb", "signal-ridge", "edge-cases"]
+DemoLibrary = Literal["mixed-smb", "signal-ridge", "edge-cases", "large"]
 JobResource = Literal["scan", "media", "cpu", "ai", "render"]
 
 DATABASE_DRIVER = "postgresql+psycopg://"
