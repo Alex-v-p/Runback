@@ -57,7 +57,7 @@ const WITHOUT_PICTURE: ReadonlySet<StateKey> = new Set(['stillRecording', 'notRe
 
       @if (plate()) {
         <span
-          class="absolute right-2 rounded-length bg-plate px-1.5 text-plate text-on-picture"
+          class="absolute right-2 rounded-length bg-plate px-1.5 text-badge text-on-picture"
           [class]="watched() > 0 ? 'bottom-3.5' : 'bottom-2'"
         >
           {{ plate() }}
