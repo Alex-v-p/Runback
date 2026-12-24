@@ -136,9 +136,26 @@ export class PageOpening {
   reload(): void {
     const opening = this.opening();
 
-    if (opening) {
-      this.view?.location.assign(opening.address);
+    if (!opening || !this.view) {
+      return;
     }
+
+    const { history, location } = this.view;
+    const asked = new URL(opening.address, this.document.baseURI);
+    const isOpen = asked.pathname === location.pathname && asked.search === location.search;
+
+    if (!isOpen) {
+      location.assign(opening.address);
+
+      return;
+    }
+
+    // An address that differs in its fragment alone, or not at all, would only be scrolled to.
+    if (asked.hash !== location.hash) {
+      history.replaceState(history.state, '', opening.address);
+    }
+
+    location.reload();
   }
 
   /** The owner no longer waits: the other page doesn't open any more, however late it arrives. */
