@@ -123,7 +123,7 @@ def test_a_retry_does_not_wait_for_the_next_automatic_try(db: Session):
     assert service.retry(db, job.id).run_after is None
 
 
-def test_steering_writes_nothing_in_the_history(db: Session):
+def test_only_a_stop_of_all_the_steering_is_in_the_history(db: Session):
     job = enqueue(db)
 
     for _ in range(2):
@@ -141,7 +141,7 @@ def test_steering_writes_nothing_in_the_history(db: Session):
     for _ in range(2):
         service.retry(db, job.id)
 
-    assert db.scalars(select(ActivityEvent.action)).all() == []
+    assert db.scalars(select(ActivityEvent.action)).all() == ["work.cancelled"]
 
 
 def test_only_a_job_that_has_started_is_marked_to_run_again(db: Session):

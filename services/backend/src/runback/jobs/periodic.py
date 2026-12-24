@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -94,7 +94,8 @@ def _is_already_waiting(db: Session, kind: str, payload: BaseModel) -> bool:
         .where(
             Job.kind == kind,
             Job.state == "queued",
-            Job.attempts == 0,
+            # Or it looked already and waits for its source.
+            or_(Job.attempts == 0, Job.waiting_reason.is_not(None)),
             Job.payload == payload.model_dump(mode="json"),
         )
         .limit(1)

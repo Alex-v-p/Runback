@@ -6,26 +6,36 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from runback.activity.service import Actor
+from runback.activity.service import OWNER, Actor
 from runback.core import clock
 from runback.core.browser import current_browser
 from runback.core.correlation import current_correlation_id
 from runback.core.errors import Conflict, NotFound
 from runback.jobs.contracts import JobHandler
+from runback.jobs.hanging import NOT_ANSWERING
 from runback.jobs.models import (
     ACTIVE_JOB_PREDICATE,
     ACTIVE_STATES,
     DEFAULT_PRIORITY,
     Job,
     JobAttempt,
+    JobCheckpoint,
     JobState,
 )
 from runback.jobs.registry import find_handler, is_periodic
+from runback.jobs.results import record_end, record_retry
+
+# Open pages ask often, and "more than a thousand" says enough.
+MOST_AHEAD = 1000
+# Just behind what the owner asked for.
+VISIBLE_PRIORITY = 15
+# The work that gives a file in a list its picture.
+PICTURE_KINDS = ("media.check", "media.pictures", "documents.read")
 
 # ---------------------------------------------------------------- handing over work
 
@@ -48,6 +58,9 @@ def enqueue(
     exclusive_target: str | None = None,
 ) -> Job:
     """Adds a job in the caller's transaction, or returns the active one with this dedupe key.
+
+    A job that waits moves up: it takes the more urgent priority and the earlier start. When the owner
+    asks, the wait before an automatic retry ends too.
 
     An active job that has already started may have read its input before the caller changed it. The
     same work then runs once more, as a new job after this one ends. That job repeats the first
@@ -115,7 +128,10 @@ def enqueue(
         if active is None:
             continue
 
-        if active.attempts > 0:
+        if active.state == "queued":
+            _move_up(active, priority=priority, run_after=run_after, requested_by=requested_by)
+
+        if _may_have_read_its_input(db, active):
             earlier_request = active.rerun_request or {}
             asked_by = correlation_id or current_correlation_id()
 
@@ -125,9 +141,50 @@ def enqueue(
                 "correlation_id": str(asked_by) if asked_by else None,
                 "priority": min(priority, earlier_request.get("priority", priority)),
             }
-            db.flush()
+
+        db.flush()
 
         return active
+
+
+def _move_up(job: Job, *, priority: int, run_after: datetime | None, requested_by: Actor) -> None:
+    """Asking again for work that waits must make it start no later than a new job would."""
+    job.priority = min(job.priority, priority)
+    is_retry_wait = job.error_code is not None
+
+    if requested_by.type == "owner":
+        job.run_after = run_after
+        _stop_waiting(job)
+        _make_it_the_owners(job)
+    elif not is_retry_wait and job.run_after is not None:
+        job.run_after = None if run_after is None else min(job.run_after, run_after)
+
+
+def _make_it_the_owners(job: Job) -> None:
+    """Its result is then written to the history and shown to the owner, whoever asked at first."""
+    browser = current_browser()
+    job.requested_by = OWNER.type
+    job.device_label = browser.label if browser else job.device_label
+    job.auth_session_id = browser.auth_session_id if browser else job.auth_session_id
+
+
+def _stop_waiting(job: Job) -> None:
+    """The mark of a source that does not answer stays: this job then goes to look, ahead of others."""
+    if job.waiting_reason != NOT_ANSWERING:
+        job.waiting_reason = None
+
+
+def _may_have_read_its_input(db: Session, job: Job) -> bool:
+    """Not true for a queued job that saved nothing: its next try reads everything again."""
+    if job.attempts == 0:
+        return False
+
+    if job.state != "queued":
+        return True
+
+    remembered = select(JobCheckpoint.job_id).where(JobCheckpoint.job_id == job.id).limit(1)
+
+    return db.scalar(remembered) is not None
 
 
 def _exclusive_key(handler: JobHandler, payload: BaseModel, target: str) -> str | None:
@@ -138,7 +195,8 @@ def _exclusive_key(handler: JobHandler, payload: BaseModel, target: str) -> str 
 
 
 # ---------------------------------------------------------------- steering
-# None of these writes a line in the history: what the owner asked for has one, and its result shows there.
+# Pausing and moving up leave no line in the history. Cancelling and trying again change how work ends,
+# so `results` writes those.
 
 
 def request_cancel(db: Session, job_id: UUID) -> Job:
@@ -151,15 +209,23 @@ def request_cancel(db: Session, job_id: UUID) -> Job:
     if job.state in ("queued", "paused"):
         job.state = "cancelled"
         job.finished_at = clock.now()
+        job.waiting_reason = None
+        _name_who_stops(job)
+        db.flush()
+        record_end(db, job, after_attempt=False)
     elif job.state == "running" and job.cancel_requested_at is None:
-        browser = current_browser()
         job.cancel_requested_at = clock.now()
-        # For the entry about the stop, which the work itself writes.
-        job.device_label = browser.label if browser else None
-        job.auth_session_id = browser.auth_session_id if browser else None
+        _name_who_stops(job)
 
     db.flush()
     return job
+
+
+def _name_who_stops(job: Job) -> None:
+    """For the entry about the stop: not the browser in which the work was asked for."""
+    browser = current_browser()
+    job.device_label = browser.label if browser else None
+    job.auth_session_id = browser.auth_session_id if browser else None
 
 
 def request_pause(db: Session, job_id: UUID) -> Job:
@@ -206,11 +272,15 @@ def retry(db: Session, job_id: UUID) -> Job:
         raise _wrong_state(job, "retried")
 
     waits_for_automatic_retry = (
-        job.state == "queued" and job.error_code is not None and job.run_after is not None
+        job.state == "queued"
+        and job.run_after is not None
+        and (job.error_code is not None or job.waiting_reason is not None)
     )
 
     if waits_for_automatic_retry:
         job.run_after = None
+        _stop_waiting(job)
+        _make_it_the_owners(job)
     elif job.state in ("failed", "cancelled"):
         if db.scalars(_active_jobs(job.kind, job.dedupe_key)).one_or_none() is not None:
             raise _already_active()
@@ -275,9 +345,41 @@ def _queue_with_fresh_attempts(db: Session, jobs: Sequence[Job]) -> None:
                 job.error_code = None
                 job.error_detail = None
                 job.finished_at = None
+                job.waiting_reason = None
+                _make_it_the_owners(job)
+                record_retry(db, job)
     except IntegrityError as error:
         # The same work was queued by someone else after the caller looked.
         raise _already_active() from error
+
+
+def wake_waiting(db: Session, source_id: UUID) -> int:
+    """Starts the work that waits for this source. Call it when the source can be reached again."""
+    woken = db.scalars(
+        update(Job)
+        .where(Job.source_id == source_id, Job.state == "queued", Job.waiting_reason.is_not(None))
+        .values(run_after=None, waiting_reason=None)
+        .returning(Job.id)
+    ).all()
+
+    return len(woken)
+
+
+def go_first(db: Session, target_ids: Collection[str]) -> int:
+    """Moves the waiting picture work of the files on the owner's screen forward."""
+    moved = db.scalars(
+        update(Job)
+        .where(
+            Job.target_id.in_(target_ids),
+            Job.kind.in_(PICTURE_KINDS),
+            Job.state == "queued",
+            Job.priority > VISIBLE_PRIORITY,
+        )
+        .values(priority=VISIBLE_PRIORITY)
+        .returning(Job.id)
+    ).all()
+
+    return len(moved)
 
 
 # ---------------------------------------------------------------- reading
@@ -391,6 +493,8 @@ def find_jobs(
     target_type: str | None = None,
     target_id: str | None = None,
     only_needing_attention: bool = False,
+    only_asked_by_owner: bool = False,
+    ended_after: datetime | None = None,
 ) -> Sequence[Job]:
     """The newest jobs first. `before` is the id of the last job of the previous page."""
     # Ids are made in order of time, so they sort like `created_at`.
@@ -405,6 +509,12 @@ def find_jobs(
     if only_needing_attention:
         statement = statement.where(needs_attention())
 
+    if only_asked_by_owner:
+        statement = statement.where(Job.requested_by == OWNER.type)
+
+    if ended_after is not None:
+        statement = statement.where(Job.finished_at > ended_after)
+
     for column, wanted in (
         (Job.kind, kind),
         (Job.source_id, source_id),
@@ -415,6 +525,37 @@ def find_jobs(
             statement = statement.where(column == wanted)
 
     return db.scalars(statement).all()
+
+
+def jobs_ahead(db: Session, jobs: Sequence[Job]) -> dict[UUID, int]:
+    """For each job that waits for its turn: how many of its resource run or start before it.
+
+    Jobs that run, wait for later or are not queued are left out. Counts no further than `MOST_AHEAD`.
+    """
+    other = aliased(Job)
+    starts_before = or_(
+        other.state == "running",
+        and_(
+            other.state == "queued",
+            or_(other.run_after.is_(None), other.run_after <= func.clock_timestamp()),
+            tuple_(other.priority, other.created_at, other.id) < tuple_(Job.priority, Job.created_at, Job.id),
+        ),
+    )
+    counted = (
+        select(other.id)
+        .where(other.resource == Job.resource, other.id != Job.id, starts_before)
+        .correlate(Job)
+        .limit(MOST_AHEAD)
+        .subquery()
+    )
+    ahead = select(func.count()).select_from(counted).scalar_subquery()
+    statement = select(Job.id, ahead.label("ahead")).where(
+        Job.id.in_([job.id for job in jobs]),
+        Job.state == "queued",
+        or_(Job.run_after.is_(None), Job.run_after <= func.clock_timestamp()),
+    )
+
+    return {row.id: row.ahead for row in db.execute(statement)}
 
 
 def get_job(db: Session, job_id: UUID) -> Job:

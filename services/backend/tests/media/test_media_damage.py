@@ -290,20 +290,27 @@ def queue_retry(db: Session) -> None:
     db.commit()
 
 
-def test_a_check_that_gave_up_on_an_absent_source_starts_again_when_it_is_back(
-    db: Session, add_video, run_jobs, library_source
+def test_a_check_that_gave_up_on_an_unreadable_file_starts_again_when_its_source_is_back(
+    db: Session, add_video, run_jobs, library_source, monkeypatch
 ):
+    def fail_to_read(_tools: FFmpegTools, _path: Path) -> None:
+        raise MediaToolError("source_unreadable", "Not readable.")
+
     source, _ = library_source
-    source.health = "offline"
     content_id = add_video(RUN_2)
 
-    for _attempt in range(3):
-        job_of(db, content_id, service.CHECK_JOB).run_after = func.now()
-        db.commit()
-        run_jobs()
+    with monkeypatch.context() as patch:
+        patch.setattr(FFmpegTools, "probe", fail_to_read)
+
+        for _attempt in range(3):
+            job_of(db, content_id, service.CHECK_JOB).run_after = func.now()
+            db.commit()
+            run_jobs()
 
     assert job_of(db, content_id, service.CHECK_JOB).state == "failed"
 
+    source.health = "offline"
+    db.commit()
     queue_retry(db)
     run_jobs()
     assert job_of(db, content_id, service.CHECK_JOB).state == "failed"

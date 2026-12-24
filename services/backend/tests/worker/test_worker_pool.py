@@ -20,14 +20,15 @@ from runback import features
 from runback.activity.service import OWNER
 from runback.core.config import JobResource, get_settings
 from runback.core.db import configure_database, session_scope
-from runback.jobs import service
+from runback.jobs import runner, service
 from runback.jobs.contracts import JobContext, JobHandler, PeriodicJob, RetryableJobError
-from runback.jobs.leases import claim_next
+from runback.jobs.leases import Stall, claim_next
 from runback.jobs.models import Job, JobAttempt, JobCheckpoint
+from runback.sources.locks import scan_lock
 from runback.worker import __main__ as worker_process
 from runback.worker import loop
 from runback.worker.health import is_alive
-from runback.worker.loop import Worker
+from runback.worker.loop import LostSlot, Worker
 
 PATIENCE_SECONDS = 20
 
@@ -357,3 +358,106 @@ def test_a_killed_worker_loses_no_finished_parts(add_job_handler, start_worker, 
         assert len(session.scalars(select(JobCheckpoint)).all()) == 10
         outcomes = select(JobAttempt.outcome).order_by(JobAttempt.number)
         assert session.scalars(outcomes).all() == ["lost", "succeeded"]
+
+
+def test_a_hanging_share_only_costs_its_own_job(
+    add_job_handler, start_worker, monkeypatch: pytest.MonkeyPatch
+):
+    """The hanging job even holds the lock of the scans, which another scan needs."""
+    monkeypatch.setattr(runner, "STALLED_AFTER", timedelta(seconds=0.5))
+    share_answers = threading.Event()
+    scanned = threading.Event()
+
+    def scan(context: JobContext, work: Work) -> None:
+        def wait() -> None:
+            context.check_stop()
+            time.sleep(0.05)
+
+        with scan_lock(wait):
+            if work.number == 0:
+                share_answers.wait(PATIENCE_SECONDS * 2)
+
+        scanned.set()
+
+    def convert(context: JobContext, _work: Work) -> None:
+        while not scanned.is_set():
+            context.check_stop()
+            time.sleep(0.05)
+
+    add_job_handler(JobHandler(kind="test.scan", payload=Work, resource="scan", run=scan))
+    add_job_handler(JobHandler(kind="test.convert", payload=Work, resource="render", run=convert))
+    add_jobs("test.scan", 2)
+    add_jobs("test.convert", 1)
+
+    stop = start_worker({"scan": 1, "render": 1}, lease=timedelta(seconds=0.6))
+
+    try:
+        wait_until(lambda: states("test.convert") == {"succeeded": 1})
+        assert states("test.scan") == {"queued": 1, "succeeded": 1}
+        assert not stop.is_set()
+
+        with session_scope() as session:
+            converted = session.scalars(select(Job).where(Job.kind == "test.convert")).one()
+            assert converted.attempts == 1
+    finally:
+        share_answers.set()
+
+
+def test_a_worker_only_restarts_for_a_hanging_thread_when_nothing_else_runs(
+    add_job_handler, stores: Path, monkeypatch: pytest.MonkeyPatch
+):
+    add_job_handler(
+        JobHandler(kind="test.work", payload=Work, resource="cpu", run=lambda _context, _work: None)
+    )
+    add_jobs("test.work", 1)
+
+    with session_scope() as session:
+        claimed = claim_next(session, worker="test", resources=["cpu"], lease=timedelta(minutes=1))
+
+    assert claimed
+    worker = Worker(
+        name="worker", concurrency={"cpu": 1}, scratch_root=stores / "scratch", stop=threading.Event()
+    )
+    [slot] = worker._slots
+    long_ago = time.monotonic() - 3600
+    first_time = Stall(is_held=False, happens_often=False)
+
+    worker._hanging = [LostSlot(slot, claimed, Stall(is_held=True, happens_often=False), since=long_ago)]
+    assert not worker._must_restart()
+
+    worker._hanging = [LostSlot(slot, claimed, first_time)]
+    assert not worker._must_restart()
+
+    worker._hanging = [LostSlot(slot, claimed, first_time, since=long_ago)]
+    assert worker._must_restart()
+
+    worker._hanging = [LostSlot(slot, claimed, Stall(is_held=False, happens_often=True), since=long_ago)]
+    assert not worker._must_restart()
+
+    worker._hanging = [LostSlot(slot, claimed, first_time, since=long_ago)]
+    slot._current = claimed
+    assert not worker._must_restart()
+
+
+def test_after_an_outage_running_workers_first_renew_their_leases(
+    stores: Path, monkeypatch: pytest.MonkeyPatch
+):
+    worker = Worker(name="worker", concurrency={}, scratch_root=stores / "scratch", stop=threading.Event())
+    assert worker._may_take_lost_jobs()
+
+    def no_database():
+        raise OperationalError(None, None, Exception("no database"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(loop, "session_scope", no_database)
+
+        with pytest.raises(OperationalError):
+            worker._check_database()
+
+    assert not worker._may_take_lost_jobs()
+    worker._check_database()
+    assert not worker._may_take_lost_jobs()
+
+    now = time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: now + 61)
+    assert worker._may_take_lost_jobs()

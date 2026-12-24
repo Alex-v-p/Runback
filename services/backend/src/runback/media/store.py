@@ -7,6 +7,7 @@ from pathlib import Path
 from runback.core.config import get_settings
 from runback.core.ids import new_id
 from runback.core.paths import resolve_inside
+from runback.jobs.watch import copy_with_signs
 from runback.media.contracts import MediaToolError
 from runback.media.models import AssetStore
 
@@ -50,7 +51,7 @@ def promote(finished: Path, root: Path, folder: str, name: str) -> str:
     try:
         # Scratch space is another volume, so a rename alone would not do.
         with finished.open("rb") as source, partial.open("xb") as copy:
-            shutil.copyfileobj(source, copy, 1024 * 1024)
+            copy_with_signs(source, copy)
             copy.flush()
             os.fsync(copy.fileno())
 
