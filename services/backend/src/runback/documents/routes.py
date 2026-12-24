@@ -42,7 +42,6 @@ PageRecognitionState = Literal[RecognitionState, "not_read"]
 TEXT_ORDER: tuple[TextSource, ...] = ("embedded", "ocr")
 
 # Reasons that stop the reading of a picture without saying that it is damaged.
-UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
 
 BINARY_RESPONSE: dict[int | str, dict[str, Any]] = {
     200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
@@ -240,7 +239,7 @@ def _add_image_details(db: Session, entry: Entry, details: FileDetails) -> None:
     if info.state == "ok":
         details.state = "ok"
     else:
-        details.state = "unparsed" if info.error_code in UNPARSED_IMAGE_CODES else "damaged"
+        details.state = "unparsed" if info.error_code in service.UNPARSED_IMAGE_CODES else "damaged"
 
     details.error_code = info.error_code
     details.error_detail = info.error_detail

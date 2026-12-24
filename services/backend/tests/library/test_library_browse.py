@@ -293,7 +293,8 @@ def test_removing_a_source_hides_all_its_files(api, share, build):
     build.db.flush()
 
     assert len(api.names(kind="file")) == 8
-    assert len(api.names(kind="file", hidden_only=True)) == 3
+    # A source that is no longer used is not "Hidden by you" (rule 177).
+    assert api.names(kind="file", hidden_only=True) == []
     assert [source["key"] for source in api.get("/sources")] == ["Recordings"]
 
 

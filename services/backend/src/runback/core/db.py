@@ -1,6 +1,6 @@
 """The declarative base, the engine and the two ways to get a session."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated, Any
@@ -78,9 +78,22 @@ def session_scope() -> Iterator[Session]:
         yield session
 
 
+# Run inside a transaction that is about to save what a request changed, so that what they write is
+# saved exactly when the change is. `request_results` registers one.
+change_hooks: list[Callable[[Session], None]] = []
+
+
+def about_to_save(session: Session) -> None:
+    for hook in change_hooks:
+        hook(session)
+
+
 def get_db() -> Iterator[Session]:
     with session_scope() as session:
         yield session
+
+        # Not reached when the request raised.
+        about_to_save(session)
 
 
 # scope="function": the commit happens before the response is sent. With FastAPI's default the client

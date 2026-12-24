@@ -89,6 +89,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/auth/password/check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check Password Change */
+    post: operations['check_password_change'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/auth/reset-password': {
     parameters: {
       query?: never;
@@ -117,6 +134,23 @@ export interface paths {
     get: operations['list_sessions'];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/auth/sessions/sign-out-others': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** End Other Sessions */
+    post: operations['end_other_sessions'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1964,6 +1998,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/sources/files/{entry_id}/read-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Check File Read
+     * @description Looks at the real file, for a few seconds at most.
+     */
+    get: operations['check_file_read'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/sources/files/{entry_id}/versions': {
     parameters: {
       query?: never;
@@ -2575,6 +2629,18 @@ export interface components {
       /** Offset Ms */
       offset_ms: number;
     };
+    /**
+     * AnsweredAlready
+     * @description What stands there already, when a save came too late.
+     */
+    AnsweredAlready: {
+      /** Answered At */
+      answered_at: string | null;
+      /** Device */
+      device: string | null;
+      /** Label */
+      label: string | null;
+    };
     /** AppInfo */
     AppInfo: {
       /**
@@ -2605,14 +2671,32 @@ export interface components {
       /** Name */
       name: string | null;
     };
-    /** AuthStatus */
+    /**
+     * AuthStatus
+     * @description All a page may know before signing in (D43): nothing about the library.
+     */
     AuthStatus: {
+      /** Demo */
+      demo: boolean;
       /** Secure Cookies */
       secure_cookies: boolean;
-      /** Setup Problem */
-      setup_problem: string | null;
+      /** Session Idle Days */
+      session_idle_days: number;
+      /** Session Max Days */
+      session_max_days: number;
+      /** Setup Code */
+      setup_code: ('usable' | 'missing' | 'example' | 'too_short') | null;
+      /** Setup Finished */
+      setup_finished: boolean;
       /** Setup Required */
       setup_required: boolean;
+      /** Sign In Pause Seconds */
+      sign_in_pause_seconds: number | null;
+      /** Signed Out Because */
+      signed_out_because:
+        | ('sign_out' | 'other_device' | 'password_changed' | 'password_reset')
+        | ('not_used' | 'too_old')
+        | null;
     };
     /** AvailableFolderOut */
     AvailableFolderOut: {
@@ -3173,6 +3257,21 @@ export interface components {
       notes: number;
       /** Replaced At */
       replaced_at: string | null;
+    };
+    /** EndedDevice */
+    EndedDevice: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Label */
+      label: string | null;
+    };
+    /** EndedDevices */
+    EndedDevices: {
+      /** Items */
+      items: components['schemas']['EndedDevice'][];
     };
     /** FailedJobOut */
     FailedJobOut: {
@@ -5093,23 +5192,63 @@ export interface components {
     /** Preferences */
     Preferences: {
       /**
+       * Keep Messages
+       * @default false
+       */
+      keep_messages: boolean;
+      /**
+       * Pdf Fit
+       * @default width
+       * @enum {string}
+       */
+      pdf_fit: 'width' | 'page';
+      /**
+       * Pdf Page List
+       * @default true
+       */
+      pdf_page_list: boolean;
+      /**
+       * Single Keys
+       * @default true
+       */
+      single_keys: boolean;
+      /**
        * Theme
-       * @default system
+       * @default dark
        * @enum {string}
        */
       theme: 'dark' | 'light' | 'system';
+      /**
+       * Viewer Details
+       * @default true
+       */
+      viewer_details: boolean;
+      /**
+       * Viewer Outline
+       * @default false
+       */
+      viewer_outline: boolean;
     };
     /**
      * PreferencesUpdate
-     * @description What a browser sends. Stricter than what is read back from storage: a request that leaves a
-     *     setting out or misspells it is refused instead of resetting that setting.
+     * @description What a browser sends: only the settings it changes. A misspelled or empty one is refused, so that
+     *     a request never looks saved while it changed nothing.
      */
     PreferencesUpdate: {
-      /**
-       * Theme
-       * @enum {string}
-       */
-      theme: 'dark' | 'light' | 'system';
+      /** Keep Messages */
+      keep_messages?: boolean | null;
+      /** Pdf Fit */
+      pdf_fit?: ('width' | 'page') | null;
+      /** Pdf Page List */
+      pdf_page_list?: boolean | null;
+      /** Single Keys */
+      single_keys?: boolean | null;
+      /** Theme */
+      theme?: ('dark' | 'light' | 'system') | null;
+      /** Viewer Details */
+      viewer_details?: boolean | null;
+      /** Viewer Outline */
+      viewer_outline?: boolean | null;
     };
     /** PreviewGap */
     PreviewGap: {
@@ -5137,12 +5276,17 @@ export interface components {
      * @description What every failed request returns. `code` is stable; `detail` is written for the owner.
      */
     Problem: {
+      /** Activity Event Id */
+      activity_event_id?: string | null;
+      answered?: components['schemas']['AnsweredAlready'] | null;
       /** Code */
       code: string;
       /** Correlation Id */
       correlation_id: string | null;
       /** Detail */
       detail: string;
+      /** Ids */
+      ids?: string[] | null;
       /** Status */
       status: number;
       /** Title */
@@ -5180,6 +5324,53 @@ export interface components {
       source_name: string | null;
       /** Title */
       title: string;
+    };
+    /** ReadCheckOut */
+    ReadCheckOut: {
+      /** Change */
+      change: ('looked_at' | 'not_looked_at') | null;
+      /** Content Id */
+      content_id: string | null;
+      /**
+       * Entry Id
+       * Format: uuid
+       * @description The record that stays, also when a joined number was asked for.
+       */
+      entry_id: string;
+      /**
+       * From Entry Id
+       * @description Where it is read from: the file, or a place with the same bytes.
+       */
+      from_entry_id: string | null;
+      /** May Read */
+      may_read: boolean;
+      /**
+       * Reason
+       * @description Why not.
+       */
+      reason:
+        | (
+            | 'source_removed'
+            | 'left_out'
+            | 'not_allowed'
+            | 'cant_be_reached'
+            | 'no_longer_in_folder'
+            | 'not_checked_yet'
+            | 'file_changed'
+            | 'still_recording'
+            | 'not_ready'
+            | 'couldnt_be_read'
+            | 'locked'
+            | 'cant_open_here'
+            | 'after_end'
+            | 'in_damaged_part'
+            | 'damaged_ending'
+            | 'perhaps_moved'
+            | 'hidden'
+          )
+        | null;
+      /** Waits For Confirmation */
+      waits_for_confirmation: boolean;
     };
     /** RecentItem */
     RecentItem: {
@@ -6353,6 +6544,37 @@ export interface operations {
       };
     };
   };
+  check_password_change: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PasswordChange'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   reset_password: {
     parameters: {
       query?: never;
@@ -6400,6 +6622,35 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SignedInDevices'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  end_other_sessions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EndedDevices'];
         };
       };
       /** @description The request failed. */
@@ -10426,6 +10677,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['FileVersionsOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  check_file_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReadCheckOut'];
         };
       };
       /** @description The request failed. */

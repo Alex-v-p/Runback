@@ -9,6 +9,7 @@ The marker it leaves also tells the API and the worker whether they see the demo
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -232,6 +233,12 @@ def _refuse_links(sources_root: Path, roots: tuple[str, ...]) -> None:
 
 def ensure_sources_match_mode(settings: Settings) -> None:
     """Refuses to start a demo on real recordings, or a real library on the demo or on nothing."""
+    if settings.mode == "real" and _is_absent(settings.sources_root):
+        raise StartupRefused(
+            "RUNBACK_MODE is real, but the folder with your recordings does not exist. Check "
+            "RUNBACK_SOURCES_PATH and start with ./scripts/up."
+        )
+
     library = _marked_library(settings.sources_root)
 
     if settings.mode == "demo" and library != settings.demo_library:
@@ -246,6 +253,17 @@ def ensure_sources_match_mode(settings: Settings) -> None:
             "RUNBACK_MODE is real, but your recordings are not mounted. Set RUNBACK_SOURCES_PATH to "
             "their folder and start with ./scripts/up."
         )
+
+
+def _is_absent(folder: Path) -> bool:
+    """Only when the folder certainly is not there. A share that is offline or closed to us is another
+    state, and must not stop a real library from starting."""
+    try:
+        return not stat.S_ISDIR(folder.stat().st_mode)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def _marked_library(sources_root: Path) -> str | None:
