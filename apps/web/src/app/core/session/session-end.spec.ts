@@ -76,4 +76,16 @@ describe('the end of a session', () => {
 
     expect(session.signedOut()).toBe(false);
   });
+
+  it('does not end the new sign-in over a request that was sent under the old one', () => {
+    session.markSignedIn();
+    api.get('/slow').subscribe({ error: () => heard.push(session.signedOut()) });
+
+    const slow = server.expectOne('/api/slow');
+
+    session.markSignedIn();
+    slow.flush({}, { status: 401, statusText: 'x' });
+
+    expect(heard).toEqual([false]);
+  });
 });

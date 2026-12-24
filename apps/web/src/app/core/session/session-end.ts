@@ -22,7 +22,13 @@ export class SessionEnding {
   /** Shared by everything that is refused while the reason is asked for. */
   private asking: Observable<void> | null = null;
 
-  ended(): Observable<void> {
+  /** `signIns` is `SessionState.signInCount` from when the refused request was sent. */
+  ended(signIns: number): Observable<void> {
+    // Signed in again since: the refusal is about the sign-in before.
+    if (signIns !== this.session.signInCount) {
+      return of(undefined);
+    }
+
     // Without a session on this visit there is nothing to sign in "again" over, and Sign in asks
     // for itself. A session that is marked already has been asked about.
     if (!this.session.hadSession() || this.session.signedOut()) {

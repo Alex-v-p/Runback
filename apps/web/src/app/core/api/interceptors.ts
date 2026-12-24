@@ -42,6 +42,7 @@ export const sessionEndInterceptor: HttpInterceptorFn = (request, next) => {
   }
 
   const ending = inject(SessionEnding);
+  const signIns = inject(SessionState).signInCount;
 
   return next(request).pipe(
     catchError((error: unknown) => {
@@ -51,7 +52,7 @@ export const sessionEndInterceptor: HttpInterceptorFn = (request, next) => {
         return failure;
       }
 
-      return ending.ended().pipe(switchMap(() => failure));
+      return ending.ended(signIns).pipe(switchMap(() => failure));
     }),
   );
 };
