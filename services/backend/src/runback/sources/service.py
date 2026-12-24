@@ -4,6 +4,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -59,28 +60,27 @@ def availability(entry: Entry, source: Source, dataset: Dataset) -> Availability
 
     `needs_check`: the folder looks different from before, and the owner has not said yet what is true.
     """
-    # Before the health of its folder: a file that was gone already does not come back with the share.
+    # The order of rule 23: a place that is away says so, also about a file that was gone already.
+    healths = (source.health, dataset.health)
+
+    if "denied" in healths or entry.access in ("denied", "excluded"):
+        return "no_access"
+
+    if "offline" in healths:
+        return "offline"
+
+    # An empty mount or a year in doubt is uncertain, and uncertain never reads as gone.
+    if "unverified" in healths:
+        return "needs_check"
+
     if entry.presence == "missing":
         return "missing"
 
-    for health in (source.health, dataset.health):
-        if health == "offline":
-            return "offline"
-
-        if health == "denied":
-            return "no_access"
-
-    if "unverified" in (source.health, dataset.health):
-        return "needs_check"
-
-    if entry.access in ("denied", "excluded"):
-        return "no_access"
+    if entry.stability == "growing":
+        return "growing"
 
     if entry.access == "unreadable":
         return "unreadable"
-
-    if entry.stability == "growing":
-        return "growing"
 
     return "available" if entry.kind == "directory" or entry.content_id is not None else "not_checked"
 
@@ -144,7 +144,7 @@ def open_content(db: Session, content_id: UUID) -> ContentHandle:
             reasons.add(REASON_BY_FILE_ERROR[error.code])
             continue
 
-        if facts.size_bytes != expected_size or _was_replaced(entry, facts):
+        if facts.size_bytes != expected_size or was_replaced(facts, entry.size_bytes, entry.modified_at):
             reasons.add("changed")
             continue
 
@@ -166,14 +166,12 @@ def announce_content_ready(db: Session, content: Content, entry: Entry) -> None:
         listener(db, content, entry)
 
 
-def _was_replaced(entry: Entry, facts: FileFacts) -> bool:
+def was_replaced(facts: FileFacts, size_bytes: int | None, modified_at: datetime | None) -> bool:
     """Whether the file changed since the last scan: it may show other footage under this name.
 
     `FileFacts` and PostgreSQL both keep microseconds, so an untouched file compares equal.
     """
-    return (
-        facts.kind != "file" or facts.size_bytes != entry.size_bytes or facts.modified_at != entry.modified_at
-    )
+    return facts.kind != "file" or facts.size_bytes != size_bytes or facts.modified_at != modified_at
 
 
 def _known_problem(entry: Entry, source: Source, dataset: Dataset) -> UnavailableReason | None:
@@ -187,7 +185,7 @@ def _known_problem(entry: Entry, source: Source, dataset: Dataset) -> Unavailabl
     if entry.presence == "missing":
         return "missing"
 
-    if entry.access in ("denied", "excluded"):
+    if entry.access in ("denied", "excluded") or entry.left_out_at or dataset.left_out_at:
         return "denied"
 
     if entry.stability == "growing":
