@@ -9,30 +9,23 @@ import {
   computed,
   effect,
   inject,
-  signal,
   untracked,
   viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import {
-  NavigationEnd,
-  NavigationError,
-  NavigationSkipped,
-  Router,
-  RouterOutlet,
-} from '@angular/router';
+import { Router, RouterOutlet } from '@angular/router';
 
 import { addresses } from '../core/addresses/addresses';
 import { AppInfo } from '../core/app-info/app-info';
 import { ERROR_TEXT } from '../core/format/errors';
 import { focusPageTitle, keepFocusIn } from '../core/keyboard/focus';
 import { Shortcuts } from '../core/keyboard/shortcuts';
+import { Announcer } from '../core/messages/announcer';
 import { ProblemReport } from '../core/messages/report';
 import { BackCloses } from '../core/navigation/back-closes';
 import { focusArrival } from '../core/navigation/focus-arrival';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { PageHead } from '../core/navigation/page-head';
-import { createPageOpening } from '../core/navigation/page-opening';
+import { PageOpening } from '../core/navigation/page-opening';
 import { QuickOpen } from '../core/navigation/quick-open';
 import { Selecting } from '../core/navigation/selecting';
 import { WayBack } from '../core/navigation/way-back';
@@ -98,6 +91,8 @@ export class Shell {
 
   private readonly pageHead = inject(PageHead);
 
+  private readonly announcer = inject(Announcer);
+
   private readonly problems = inject(ProblemReport);
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -107,8 +102,6 @@ export class Shell {
   private readonly main = viewChild.required<ElementRef<HTMLElement>>('main');
 
   private readonly signInAgainDialog = inject(SIGN_IN_AGAIN);
-
-  private readonly failedPage = signal<string | null>(null);
 
   protected readonly demoMode = this.appInfo.demoMode;
 
@@ -134,36 +127,40 @@ export class Shell {
 
   protected readonly away = this.serverStatus.isAway;
 
-  /** The address of a page whose code couldn't be fetched. */
-  protected readonly brokenPage = this.failedPage.asReadonly();
-
   protected readonly brokenText = ERROR_TEXT.pageFailedRest;
 
-  protected readonly opening = createPageOpening((url) => this.failedPage.set(url));
+  protected readonly pageFailed = 'This page couldn’t be loaded';
 
-  /** Grey shapes stand in place of the page. */
-  protected readonly covering = computed(
-    () => !this.neverReached() && ['shapes', 'slow'].includes(this.opening.phase()),
-  );
+  protected readonly opening = inject(PageOpening);
+
+  /** The page that was asked for couldn't be fetched, or not in time. */
+  protected readonly failed = computed(() => this.opening.phase() === 'failed');
 
   /** Something else stands in place of the page, so the top bar says nothing about it. */
-  protected readonly replaced = computed(() => this.covering() || this.brokenPage() !== null);
+  protected readonly replaced = computed(
+    () => this.opening.covers() && (this.failed() || !this.neverReached()),
+  );
+
+  /** Grey shapes stand in place of the page. */
+  protected readonly covering = computed(() => this.replaced() && !this.failed());
 
   /** A title for the time without any other: before the first page and under grey shapes. */
   protected readonly needsTitle = computed(
-    () =>
-      this.covering() ||
-      (this.opening.first() && !this.neverReached() && this.brokenPage() === null),
+    () => this.covering() || (this.opening.first() && !this.neverReached() && !this.failed()),
   );
 
   /** The top bar of the phone says the title already. */
   protected readonly titleInBar = computed(
-    () => this.framed() && this.phone() && (this.pageHead.heading()?.inBar ?? false),
+    () =>
+      this.framed() &&
+      this.phone() &&
+      !this.replaced() &&
+      (this.pageHead.heading()?.inBar ?? false),
   );
 
   /**
-   * The page the owner was on, which the panel about the other one covers. There is none when the
-   * failed page was opened from a link or in a new tab, also not when Sign in came in between.
+   * The page the owner was on, under what stands there for the other one. There is none when the
+   * other page was opened from a link or in a new tab, also not when Sign in came in between.
    */
   protected readonly hasPageUnderneath = computed(
     () => this.wayBack.arrival().number > 0 && this.framed(),
@@ -207,18 +204,11 @@ export class Shell {
       }
     });
 
-    router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (event instanceof NavigationError) {
-        this.failedPage.set(event.url);
-      } else if (event instanceof NavigationEnd || event instanceof NavigationSkipped) {
-        // Skipped: the owner chose the page that is still on screen.
-        this.failedPage.set(null);
-      }
-    });
-
     // The address is that of the page underneath, so on the phone Back shows that one again.
+    const isOverPage = computed(() => this.replaced() && this.hasPageUnderneath());
+
     effect((onCleanup) => {
-      if (this.failedPage() === null || !this.hasPageUnderneath()) {
+      if (!isOverPage()) {
         return;
       }
 
@@ -306,6 +296,9 @@ export class Shell {
     effect(() => {
       if (this.covering()) {
         keepFocusIn(this.focusedWithin('[data-page]') ? this.main().nativeElement : null);
+      } else if (this.failed()) {
+        this.opening.id();
+        untracked(() => this.sayFailed());
       }
     });
 
@@ -335,7 +328,7 @@ export class Shell {
   }
 
   protected showPageUnderneath(): void {
-    this.failedPage.set(null);
+    this.opening.showPageUnderneath();
     this.focusTitleAfterRender();
   }
 
@@ -347,6 +340,15 @@ export class Shell {
     });
   }
 
+  /** The title that takes the focus is read out by that; otherwise the words are. */
+  private sayFailed(): void {
+    if (this.focusedWithin('[data-page]') || this.focusedWithin('[data-opening]')) {
+      this.focusTitleAfterRender();
+    } else {
+      this.announcer.alert(this.pageFailed);
+    }
+  }
+
   private focusTitleAfterRender(): void {
     afterNextRender(() => focusPageTitle(this.document), { injector: this.injector });
   }
@@ -355,9 +357,5 @@ export class Shell {
     const part = this.host.querySelector(selector);
 
     return part?.contains(this.document.activeElement) ?? false;
-  }
-
-  protected loadAgain(address: string): void {
-    this.document.defaultView?.location.assign(address);
   }
 }

@@ -27,6 +27,8 @@ export interface Message {
   actions: MessageAction[];
   /** Where the focus goes when the message is used or closed. */
   about?: () => HTMLElement | null;
+  /** What failed, such as `sign-out`: a new message about it replaces the earlier one. */
+  subject?: string;
 }
 
 export interface WorkedOptions {
@@ -41,6 +43,8 @@ export interface FailedOptions {
   retry?: () => void;
   seeDetails?: () => void;
   about?: () => HTMLElement | null;
+  /** Names the action and its item. Two items can have the same words, so those don't tell. */
+  subject?: string;
 }
 
 export interface SaveFailedOptions {
@@ -54,6 +58,8 @@ export interface SaveFailedOptions {
   /** After "changed on another device": opens the item as it is now, with the owner's text. */
   showIt?: () => void;
   about?: () => HTMLElement | null;
+  /** As for `failed`. */
+  subject?: string;
 }
 
 const WITHOUT_BUTTON_MS = 8_000;
@@ -98,7 +104,10 @@ export class Messages {
   }
 
   /** Stays until it is closed. */
-  failed(text: string, { actions = [], retry, seeDetails, about }: FailedOptions = {}): number {
+  failed(
+    text: string,
+    { actions = [], retry, seeDetails, about, subject }: FailedOptions = {},
+  ): number {
     const all = [...actions];
 
     if (retry) {
@@ -111,12 +120,12 @@ export class Messages {
 
     this.announcer.alert(text);
 
-    return this.add({ kind: 'failed', text, actions: all, about });
+    return this.add({ kind: 'failed', text, actions: all, about, subject });
   }
 
   /** A change that wasn't saved (S-3, S-4, S-19), with the buttons that fit. */
   saveFailed(error: unknown, options: SaveFailedOptions): number {
-    const { what, failed, detail, retry, showIt, about } = options;
+    const { what, failed, detail, retry, showIt, about, subject } = options;
     const failure = failureOf(error, what, failed);
     const when = new Date();
 
@@ -129,6 +138,7 @@ export class Messages {
         ? () => this.problems.show({ sentence: detail, when, reference: failure.reference })
         : undefined,
       about,
+      subject,
     });
   }
 
@@ -225,10 +235,13 @@ export class Messages {
     this.lastId += 1;
 
     const message = { ...content, id: this.lastId };
-    // One situation never shows two messages: the same words replace themselves.
-    this.shown()
-      .filter((each) => each.kind === message.kind && each.text === message.text)
-      .forEach((each) => this.close(each.id));
+
+    // One situation never shows two messages.
+    if (message.subject) {
+      this.shown()
+        .filter((each) => each.subject === message.subject)
+        .forEach((each) => this.close(each.id));
+    }
 
     const sameKind = this.shown().filter((each) => each.kind === message.kind);
 

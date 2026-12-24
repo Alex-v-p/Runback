@@ -44,6 +44,7 @@ export class LibraryUndo {
             failed: words.failed,
             detail: 'Runback couldn’t undo this change.',
             retry: attempt,
+            subject: `undo ${eventId}`,
           });
         },
       });

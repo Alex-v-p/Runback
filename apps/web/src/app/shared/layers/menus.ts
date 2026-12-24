@@ -1,6 +1,7 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 
 import { BackCloses, BackHandle } from '../../core/navigation/back-closes';
+import { WindowSize } from '../../core/navigation/window-size';
 import type { IconName } from '../ui/icon-paths';
 import { createOutletStack } from './outlet-stack';
 
@@ -50,6 +51,19 @@ export class Menus {
   readonly topOutlet = this.outlets.top;
 
   readonly addOutlet = this.outlets.add;
+
+  constructor() {
+    const { phone } = inject(WindowSize);
+    let wasPhone = untracked(phone);
+
+    // Another form of menu, and its place is no longer right. Runs before the view follows.
+    effect(() => {
+      if (phone() !== wasPhone) {
+        wasPhone = phone();
+        untracked(() => this.close());
+      }
+    });
+  }
 
   /** Resolves with the chosen entry, or null when it was closed. */
   open(menu: MenuRequest): Promise<string | null> {

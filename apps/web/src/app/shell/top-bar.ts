@@ -1,5 +1,5 @@
 import { Location } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { addresses } from '../core/addresses/addresses';
@@ -25,8 +25,10 @@ export class TopBar {
   /** The name of Runback with search and menu, or an arrow back. */
   readonly brand = input.required<boolean>();
 
-  /** Something else stands in place of the page, so its title isn't said. */
-  readonly untitled = input(false);
+  /** Something else stands in place of the page: its title isn't said, and Back leads to it. */
+  readonly covered = input(false);
+
+  readonly pageAsked = output<void>();
 
   private readonly facts = inject(MenuFacts);
 
@@ -47,7 +49,7 @@ export class TopBar {
   protected readonly title = computed(() => {
     const heading = this.pageHead.heading();
 
-    return heading?.inBar && !this.untitled() ? heading.title : '';
+    return heading?.inBar && !this.covered() ? heading.title : '';
   });
 
   protected readonly toDecide = this.facts.toDecide;
@@ -64,6 +66,12 @@ export class TopBar {
   }
 
   protected back(): void {
+    if (this.covered()) {
+      this.pageAsked.emit();
+
+      return;
+    }
+
     // A page opened from a link has nothing before it.
     if (this.wayBack.hasEarlier()) {
       this.location.back();

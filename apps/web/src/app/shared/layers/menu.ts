@@ -16,6 +16,7 @@ import { returnFocus } from '../../core/keyboard/focus';
 import { WindowSize } from '../../core/navigation/window-size';
 import { Icon } from '../ui/icon';
 import type { MenuEntry, MenuRequest } from './menus';
+import { MessageOutlet } from './message-outlet';
 
 const EDGE = 8;
 
@@ -26,7 +27,7 @@ const EDGE = 8;
  */
 @Component({
   selector: 'app-menu',
-  imports: [Icon, NgTemplateOutlet],
+  imports: [Icon, MessageOutlet, NgTemplateOutlet],
   templateUrl: './menu.html',
   host: {
     class: 'contents',
