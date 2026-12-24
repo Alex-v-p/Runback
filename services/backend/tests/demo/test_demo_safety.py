@@ -96,8 +96,8 @@ def test_a_folder_named_like_a_share_is_not_adopted(sources: Path):
 
 
 def test_a_copied_marker_is_not_enough(sources: Path, stores: Path):
-    shutil.rmtree(stores / "saved")
-    (stores / "saved").mkdir()
+    shutil.rmtree(stores / "demo_state")
+    (stores / "demo_state").mkdir()
     before = snapshot(sources)
 
     assert states.main(["replaced"]) == 1
@@ -115,8 +115,8 @@ def test_a_folder_on_another_disk_is_refused(sources: Path, stores: Path, other_
     if other_disk.stat().st_dev == sources.stat().st_dev:
         pytest.skip("No second file system here")
 
-    shutil.copytree(stores / "saved", other_disk, dirs_exist_ok=True)
-    monkeypatch.setenv("RUNBACK_SAVED_DIR", str(other_disk))
+    shutil.copytree(stores / "demo_state", other_disk, dirs_exist_ok=True)
+    monkeypatch.setenv("RUNBACK_DEMO_STATE_DIR", str(other_disk))
     get_settings.cache_clear()
     before = snapshot(sources)
 
@@ -310,7 +310,7 @@ def test_a_year_with_its_own_other_disk_folder_can_be_swapped_and_restored(sourc
 
 
 def test_the_installation_number_is_outside_the_library(sources: Path, stores: Path):
-    number = (stores / "saved" / "demo-installation" / "id").read_text().strip()
+    number = (stores / "demo_state" / "id").read_text().strip()
 
     assert number in (sources / MARKER_NAME).read_text()
     assert not any(os.fsencode(number) in path.name.encode() for path in sources.rglob("*"))

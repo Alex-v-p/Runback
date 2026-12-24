@@ -5,8 +5,8 @@ share that is not connected, and a marker can be copied. So there has to be all 
 
 - For a new library: the file that the image puts into a new demo volume. A mounted share hides it.
 - Afterwards: the marker, with the number of this installation, which is also kept in the demo's
-  state folder in the store of saved files, outside the library.
-- Always: the folder is on the same file system as that state folder, as two Docker volumes are, it is
+  state volume, outside the library.
+- Always: the folder is on the same file system as that volume, as two Docker volumes are, it is
   no network share, and nothing else is mounted in it.
 
 All of it is checked before the first write and again before each change. A limit: the commands for
@@ -26,7 +26,6 @@ from runback.sources.mounts import OCTAL_ESCAPE
 
 # Comes with a new demo volume (services/backend/Dockerfile). The builder removes it once the marker is there.
 SEED_NAME = ".runback-demo-volume"
-STATE_FOLDER = "demo-installation"
 ID_NAME = "id"
 LOCK_NAME = "lock"
 
@@ -40,9 +39,8 @@ class DemoRefused(Exception):
 class Installation:
     """The number of this demo installation, and the lock that lets one demo command work at a time."""
 
-    def __init__(self, saved_dir: Path) -> None:
-        self.saved_dir = saved_dir
-        self.folder = saved_dir / STATE_FOLDER
+    def __init__(self, state_dir: Path) -> None:
+        self.folder = state_dir
 
     def read(self) -> str | None:
         try:
@@ -61,13 +59,8 @@ class Installation:
 
     @contextmanager
     def locked(self) -> Iterator[None]:
-        if not self.saved_dir.is_dir():
-            raise DemoRefused(f"The store of saved files, {self.saved_dir}, is missing.")
-
-        self.folder.mkdir(exist_ok=True)
-
-        if self.folder.is_symlink():
-            raise DemoRefused("The demo's state folder is a link.")
+        if self.folder.is_symlink() or not self.folder.is_dir():
+            raise DemoRefused(f"The demo's state volume, {self.folder}, is missing or is a link.")
 
         descriptor = os.open(self.folder / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
 
@@ -82,18 +75,18 @@ class Installation:
             os.close(descriptor)
 
 
-def folder_identity(sources_root: Path, saved_dir: Path, mount_info: Path) -> tuple[int, int]:
+def folder_identity(sources_root: Path, state_dir: Path, mount_info: Path) -> tuple[int, int]:
     """Device and file number of the sources folder, after proving that it can be the demo's."""
     try:
         facts = os.lstat(sources_root)
-        saved = saved_dir.stat()
+        state = state_dir.stat()
     except FileNotFoundError as error:
-        raise DemoRefused("The demo folder or the store of saved files is missing.") from error
+        raise DemoRefused("The demo folder or the demo's state volume is missing.") from error
 
     if not stat.S_ISDIR(facts.st_mode):
         raise DemoRefused("The demo folder is a link or no folder.")
 
-    if facts.st_dev != saved.st_dev:
+    if facts.st_dev != state.st_dev:
         raise DemoRefused("The demo folder is not on the disk of the demo's own volumes.")
 
     _check_mounts(sources_root.resolve(), mount_info.read_text("utf-8", "surrogateescape"))

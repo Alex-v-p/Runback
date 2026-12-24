@@ -72,15 +72,15 @@ def build_demo_library(
     if marker is not None and _is_complete(sources_root, marker, shares):
         return []
 
-    installation = Installation(get_settings().saved_dir)
+    installation = Installation(get_settings().demo_state_dir)
 
     try:
-        identity = folder_identity(sources_root, installation.saved_dir, mount_info)
+        identity = folder_identity(sources_root, installation.folder, mount_info)
 
         with installation.locked(), _held(sources_root, identity) as held:
 
             def check() -> None:
-                if folder_identity(sources_root, installation.saved_dir, mount_info) != identity:
+                if folder_identity(sources_root, installation.folder, mount_info) != identity:
                     raise DemoRefused("The demo folder was replaced or mounted over while it was built.")
 
             return _Build(held, installation, library, check).run(fixtures, marker)

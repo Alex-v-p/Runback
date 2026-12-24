@@ -33,7 +33,7 @@ class DemoArea:
     @classmethod
     def open(cls, settings: Settings, mount_info: Path = MOUNT_INFO) -> "DemoArea":
         require_demo_mode(settings)
-        identity = folder_identity(settings.sources_root, settings.saved_dir, mount_info)
+        identity = folder_identity(settings.sources_root, settings.demo_state_dir, mount_info)
         area = cls(settings, mount_info, identity)
         area.check()
 
@@ -45,11 +45,11 @@ class DemoArea:
 
     @property
     def installation(self) -> Installation:
-        return Installation(self.settings.saved_dir)
+        return Installation(self.settings.demo_state_dir)
 
     def check(self) -> None:
         require_demo_mode(self.settings)
-        identity = folder_identity(self.root, self.settings.saved_dir, self.mount_info)
+        identity = folder_identity(self.root, self.settings.demo_state_dir, self.mount_info)
 
         if identity != self.identity:
             raise DemoRefused("The demo folder was replaced or mounted over.")
