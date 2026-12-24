@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import BinaryIO, Literal
 from uuid import UUID
@@ -9,9 +10,9 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from runback.core import clock
 from runback.core.errors import AppError, Conflict, NotFound
 from runback.documents import store
-from runback.documents.catch_up import UNAVAILABLE_CODES
 from runback.documents.models import (
     DocumentInfo,
     DocumentPage,
@@ -46,6 +47,9 @@ Availability = Literal["available", "offline", "denied", "missing", "changed", "
 
 # Read errors of a picture that may still open in the browser (rule 28): it is not "Couldn't be read".
 UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
+
+WAIT_BEFORE_DRAWING_AGAIN = timedelta(minutes=5)
+LONGEST_DRAWING_PAUSE = timedelta(days=1)
 
 UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "offline": (503, "The folder with this file is offline."),
@@ -111,18 +115,27 @@ def draw_lost_pictures(db: Session, entry: Entry) -> None:
 
 
 def _is_drawing_held_back(db: Session, payload: DrawPayload) -> bool:
-    """Whether a job is on it already, or the last one ended for a reason of the file or the owner."""
+    """Whether a job is on it already, was cancelled, or failed only a short while ago.
+
+    The pause doubles with every failure, so a file that never draws is not tried at every look.
+    """
+    of_this_file = (Job.kind == DRAW_KIND, Job.dedupe_key == f"{payload.content_id}:{payload.kind}")
     latest = db.execute(
-        select(Job.state, Job.error_code)
-        .where(Job.kind == DRAW_KIND, Job.dedupe_key == f"{payload.content_id}:{payload.kind}")
+        select(Job.state, Job.finished_at)
+        .where(*of_this_file)
         .order_by(Job.finished_at.desc().nulls_first())
     ).first()
 
     if latest is None or latest.state == "succeeded":
         return False
 
-    # A source that was away is no reason to stop: the file opens now, or nothing is queued.
-    return not (latest.state == "failed" and latest.error_code in UNAVAILABLE_CODES)
+    if latest.state != "failed" or latest.finished_at is None:
+        return True
+
+    failures = db.scalar(select(func.count()).select_from(Job).where(*of_this_file, Job.state == "failed"))
+    pause = min(WAIT_BEFORE_DRAWING_AGAIN * 2 ** (min(failures or 1, 10) - 1), LONGEST_DRAWING_PAUSE)
+
+    return bool(clock.now() - latest.finished_at < pause)
 
 
 def find_entry(db: Session, entry_id: UUID) -> Entry:

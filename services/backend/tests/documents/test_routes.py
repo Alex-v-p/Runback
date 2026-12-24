@@ -1,13 +1,17 @@
 import io
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from runback.documents import recognition, service
+from runback.core import clock
+from runback.documents import pdfs, recognition, service, store
+from runback.documents.tools import ToolFailed, ToolStopped, ToolTimedOut
 from runback.jobs.models import Job
+from runback.media.models import DerivedAsset
 from runback.sources.models import Content
 
 from .conftest import FIELD_NOTES
@@ -186,3 +190,68 @@ def test_asking_twice_draws_once(signed_in_client, share, run_jobs, stores):
         signed_in_client.get(f"/api/documents/files/{entry.id}/thumbnail")
 
     assert len(share.db.scalars(select(Job.id).where(Job.state == "queued")).all()) == 1
+
+
+def _run_every_try(share, run_jobs) -> None:
+    while run_jobs():
+        share.db.execute(update(Job).where(Job.state == "queued").values(run_after=None))
+        share.db.commit()
+
+
+def _page_picture_states(share) -> dict[str, str]:
+    share.db.expire_all()
+
+    return {asset.config_key: asset.state for asset in share.db.scalars(select(DerivedAsset))}
+
+
+@pytest.mark.parametrize("problem", [ToolTimedOut(), ToolStopped(), ToolFailed("Broken.")])
+def test_a_drawing_that_fails_keeps_the_picture_asked_for(
+    signed_in_client, share, run_jobs, stores, monkeypatch, problem
+):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_jobs()
+    before = _page_picture_states(share)
+    _clear_derived_pictures(stores)
+    address = f"/api/documents/files/{entry.id}/pages/2/picture"
+
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise problem
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pdfs, "render_page", fail)
+        signed_in_client.get(address)
+        _run_every_try(share, run_jobs)
+
+    assert _page_picture_states(share) == before
+
+    # Not at once again, but after a while.
+    signed_in_client.get(address)
+    assert run_jobs() == 0
+
+    share.db.execute(update(Job).values(finished_at=clock.now() - timedelta(days=2)))
+    share.db.commit()
+    signed_in_client.get(address)
+    run_jobs()
+
+    assert signed_in_client.get(address).status_code == 200
+
+
+def test_a_lost_small_picture_is_made_from_the_first_page(
+    signed_in_client, share, run_jobs, stores, monkeypatch
+):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_jobs()
+    before = _page_picture_states(share)
+    [small] = (stores / "derived" / "documents").rglob(f"{store.THUMBNAIL_KEY}.webp")
+    small.unlink()
+
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise ToolTimedOut()
+
+    monkeypatch.setattr(pdfs, "render_page", fail)
+    address = f"/api/documents/files/{entry.id}/thumbnail"
+    signed_in_client.get(address)
+    run_jobs()
+
+    assert signed_in_client.get(address).status_code == 200
+    assert _page_picture_states(share) == before

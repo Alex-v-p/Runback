@@ -84,9 +84,13 @@ def draw_pictures(context: JobContext, payload: DrawPayload) -> Json:
             _draw_thumbnail(context, payload.content_id, copy)
         else:
             facts = pdfs.read_facts(copy, context.scratch_dir)
-            _render_pages(context, payload.content_id, copy, facts.page_count)
+
+            if not _render_pages(context, payload.content_id, copy, facts.page_count):
+                detail = "Some pictures could not be drawn again."
+                raise RetryableJobError("drawing_unfinished", detail)
     except (pictures.BrokenImage, pdfs.UnreadablePdf) as error:
-        raise PermanentJobError(error.code, error.detail) from error
+        kind = RetryableJobError if error.code in MAY_PASS_CODES else PermanentJobError
+        raise kind(error.code, error.detail) from error
     except ToolMissing as error:
         detail = "The reader of this kind of file is not installed."
         raise PermanentJobError("not_installed", detail) from error
@@ -379,20 +383,27 @@ def _check_pdf_type(copy: Path) -> None:
         raise pdfs.UnreadablePdf("damaged", "not_a_pdf", "This file is not a PDF, whatever its name says.")
 
 
-def _render_pages(context: JobContext, content_id: UUID, copy: Path, page_count: int) -> None:
+def _render_pages(context: JobContext, content_id: UUID, copy: Path, page_count: int) -> bool:
+    """False when a picture that was made before could not be drawn again. Its record stays."""
     last_page = min(page_count, MAX_RENDERED_PAGES)
+    is_complete = True
 
     for page_number in range(1, last_page + 1):
         context.check_stop()
 
+        # The small picture shows the first page.
         with context.db() as db:
-            is_drawn = store.find_picture(db, content_id, "page_image", store.page_key(page_number))
+            drawn = store.find_picture(db, content_id, "page_image", store.page_key(page_number))
+            needs_small = page_number == 1 and not store.find_picture(
+                db, content_id, "thumbnail", store.THUMBNAIL_KEY
+            )
 
-            if page_number == 1:
-                is_drawn = is_drawn and store.find_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY)
+        if drawn is not None:
+            if needs_small:
+                with Image.open(drawn) as picture, context.db() as db:
+                    _save_small_picture(db, content_id, picture.convert("RGB"))
 
-            if is_drawn:
-                continue
+            continue
 
         image = None
 
@@ -410,16 +421,25 @@ def _render_pages(context: JobContext, content_id: UUID, copy: Path, page_count:
             rendered.unlink()
 
         with context.db() as db:
-            if image is None:
-                store.record_failure(db, content_id, "page_image", store.page_key(page_number), "failed")
-            else:
+            if image is not None:
                 store.save_picture(db, content_id, "page_image", store.page_key(page_number), image)
 
-                if page_number == 1:
-                    image.thumbnail((pictures.THUMBNAIL_SIZE, pictures.THUMBNAIL_SIZE))
-                    store.save_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY, image)
+                if needs_small:
+                    _save_small_picture(db, content_id, image)
+            elif store.is_made(db, content_id, "page_image", store.page_key(page_number)):
+                # A failure now says nothing against what was drawn before.
+                is_complete = False
+            else:
+                store.record_failure(db, content_id, "page_image", store.page_key(page_number), "failed")
 
         context.progress(page_number, last_page, unit="pages", stage="drawing pages")
+
+    return is_complete
+
+
+def _save_small_picture(db: Session, content_id: UUID, page: Image.Image) -> None:
+    page.thumbnail((pictures.THUMBNAIL_SIZE, pictures.THUMBNAIL_SIZE))
+    store.save_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY, page)
 
 
 # ---------------------------------------------------------------- shared
