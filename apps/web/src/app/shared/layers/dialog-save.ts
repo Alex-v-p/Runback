@@ -2,7 +2,9 @@ import { HttpContext } from '@angular/common/http';
 import { DestroyRef, Signal, computed, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
 
-import { createChange } from '../../core/api/change';
+import { ApiError } from '../../core/api/api-error';
+import { BeforeNew, createChange } from '../../core/api/change';
+import { UNKNOWN_CODE } from '../../core/api/request-number';
 import { ERROR_TEXT } from '../../core/format/errors';
 import { Messages } from '../../core/messages/messages';
 import { ProblemReport } from '../../core/messages/report';
@@ -11,6 +13,12 @@ import { ServerStatus } from '../../core/server/server-status';
 
 export interface DialogSaveOptions<Result> {
   send: (context: HttpContext) => Observable<Result>;
+  /**
+   * The owner typed on after a lost answer, and that try is or may be saved (see `EarlierTry`).
+   * `REPEATABLE` for a dialog that sets something, such as a name. Without it, as for one that
+   * makes something new, `saved` gets what the earlier try made, with `changedSince` true.
+   */
+  beforeNew?: BeforeNew<Result>;
   /** Starts the sentence when it fails, for example "The new name". */
   what: string;
   /** The whole sentence, where the boards give another one than "… wasn’t saved." */
@@ -25,13 +33,15 @@ export interface DialogSaveOptions<Result> {
   keepsName?: boolean;
   /** What it is now on the other device, for "It is … now." */
   isNow?: () => string | null;
-  /** `changedSince`: the form was changed after it was sent, so it still holds unsaved text. */
+  /** `changedSince`: the form was changed after that was sent, so it still holds unsaved text. */
   saved: (result: Result, changedSince: boolean) => void;
   /**
    * It was saved, but its answer is lost: a message says so, and this closes what is open. Without
    * it the line says so and the main button is greyed until the form is changed.
    */
   savedWithoutAnswer?: (changedSince: boolean) => void;
+  /** Every failure of a press, before its line is shown. */
+  failed?: (error: unknown) => void;
 }
 
 export interface DialogSave {
@@ -57,7 +67,14 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
   const serverStatus = inject(ServerStatus);
   const problems = inject(ProblemReport);
   const messages = inject(Messages);
-  const change = createChange(options.send);
+  /** What is in the form was not sent: changed since, or held back for an earlier try. */
+  let unsent = false;
+
+  const change = createChange<Result>((context) => {
+    unsent = false;
+
+    return options.send(context);
+  }, options.beforeNew);
 
   const busy = signal(false);
   const failure = signal<SaveFailure | null>(null);
@@ -98,23 +115,29 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
     change.run().subscribe({
       next: (result) => {
         busy.set(false);
-        options.saved(result, changedSince());
+        options.saved(result, unsent);
       },
       error: (error: unknown) => {
         busy.set(false);
+        options.failed?.(error);
         failed(error);
       },
     });
   };
 
   function failed(error: unknown): void {
-    const found = failureOf(error, options.what, options.failedText);
+    let found = failureOf(error, options.what, options.failedText);
 
     if (found.kind === 'saved' && options.savedWithoutAnswer) {
       messages.note(found.text);
-      options.savedWithoutAnswer(changedSince());
+      options.savedWithoutAnswer(unsent);
 
       return;
+    }
+
+    // "This was saved" would be untrue about what the form says now.
+    if (found.kind === 'saved' && unsent) {
+      found = failureOf(new ApiError(409, UNKNOWN_CODE, '', ''), options.what);
     }
 
     if (left) {
@@ -162,6 +185,7 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
     },
     changed: () => {
       change.contentsChanged();
+      unsent = true;
       changedSince.set(true);
       failure.set(null);
     },

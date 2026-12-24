@@ -5,10 +5,10 @@ import {
   runInInjectionContext,
   signal,
 } from '@angular/core';
-import { Subject } from 'rxjs';
+import { Subject, defer, of, throwError } from 'rxjs';
 
 import { REQUEST_NUMBER } from '../../core/api/request-number';
-import { ApiError } from '../../core/api/api-error';
+import { ApiError, NO_ANSWER } from '../../core/api/api-error';
 import { Messages } from '../../core/messages/messages';
 import { ServerStatus } from '../../core/server/server-status';
 import { createDialogSave } from './dialog-save';
@@ -161,7 +161,31 @@ describe('createDialogSave', () => {
     dialog.changed();
     dialog.run();
 
-    expect(answers).toHaveLength(2);
+    // Whether what is typed now may follow is for the dialog to say, with `beforeNew`.
+    expect(answers).toHaveLength(1);
+    expect(dialog.line()).toContain('can’t say');
+  });
+
+  it('gives what the earlier try made, and says that the new text is not in it', () => {
+    const tries = [throwError(() => new ApiError(0, NO_ANSWER, 'x', 'x')), of('made')];
+    const send = vi.fn(() => defer(() => tries.shift()!));
+    const saved = vi.fn();
+    const dialog = TestBed.runInInjectionContext(() =>
+      createDialogSave<string>({
+        send,
+        what: 'The new name',
+        detail: () => 'detail',
+        label: 'Save',
+        saved,
+      }),
+    );
+
+    dialog.run();
+    dialog.changed();
+    dialog.run();
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(saved.mock.calls).toEqual([['made', true]]);
   });
 
   it('sends once while the first press still runs', () => {

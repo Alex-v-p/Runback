@@ -6,7 +6,7 @@ import { SignOutQuestion } from '../../shared/sign-in-again/sign-out-question';
 import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
 import { ApiError } from '../api/api-error';
-import { Change, createChange } from '../api/change';
+import { Change, REPEATABLE, createChange } from '../api/change';
 import { QUIET_CHANGE, UNKNOWN_CODE } from '../api/request-number';
 import { ERROR_TEXT } from '../format/errors';
 import { Messages } from '../messages/messages';
@@ -41,8 +41,9 @@ export class SignOut {
 
   run(): void {
     // Quiet: a new look at the library would be asked for without a session.
-    const change = createChange((context) =>
-      this.api.post('/auth/sign-out', null, context.set(QUIET_CHANGE, true)),
+    const change = createChange<unknown>(
+      (context) => this.api.post('/auth/sign-out', null, context.set(QUIET_CHANGE, true)),
+      REPEATABLE,
     );
 
     void this.attempt(change);

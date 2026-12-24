@@ -44,7 +44,10 @@ export function failureOf(error: unknown, what: string, failed?: string): SaveFa
   }
 
   if (error instanceof ApiError && isUnknown(error)) {
-    return withoutButton('unknown', ERROR_TEXT.unknownResult);
+    // The number is kept after these two, so the same request can go again.
+    const canTryAgain = error.afterNoAnswer && error.status !== 401;
+
+    return { ...withoutButton('unknown', ERROR_TEXT.unknownResult), canTryAgain };
   }
 
   if (error instanceof ApiError && CHANGED_ELSEWHERE_CODES.has(error.code)) {
@@ -62,11 +65,9 @@ export function failureOf(error: unknown, what: string, failed?: string): SaveFa
   };
 }
 
-function isUnknown({ code, status, afterNoAnswer }: ApiError): boolean {
-  // Signed out on a later try: the one without an answer may have saved it.
-  const signedOutSince = status === 401 && afterNoAnswer;
-
-  return code === UNKNOWN_CODE || code === NUMBER_USED_CODE || signedOutSince;
+function isUnknown({ code, afterNoAnswer }: ApiError): boolean {
+  // Refused on a later try: the one without an answer may have saved it.
+  return code === UNKNOWN_CODE || code === NUMBER_USED_CODE || afterNoAnswer;
 }
 
 /** A sentence alone: there is nothing to repeat and nothing that went wrong to show. */
