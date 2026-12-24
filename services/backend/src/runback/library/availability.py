@@ -4,7 +4,7 @@ nothing here is ever written to an entry.
 
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, String, and_, any_, case, cast, func, literal, or_, select
+from sqlalchemy import ColumnElement, String, and_, any_, case, cast, exists, func, literal, or_, select
 from sqlalchemy.orm import aliased
 
 from runback.sources.models import Dataset, Entry, Source
@@ -46,6 +46,8 @@ def availability() -> ColumnElement[str]:
     )
     folder = aliased(Entry, name="marked_folder")
     is_refusing = folder.presence == "present"
+    # A read error counts from folders inside the dataset that was checked, not from above it.
+    dataset_path = func.coalesce(FolderDataset.relative_path, Dataset.relative_path)
 
     # The order of rule 23, which `sources.availability` gives per file: what the owner switched off,
     # then the place, then the file. A place that is away never reads as gone.
@@ -61,14 +63,14 @@ def availability() -> ColumnElement[str]:
             (Source.health == "denied")
             | (health == "denied")
             | (Entry.access == "denied")
-            | _is_below(folder, is_refusing & (folder.access == "denied")),
+            | _is_below(folder, is_refusing & (folder.access == "denied"), inside=dataset_path),
             "no_access",
         ),
         when(
             ~Source.enabled
             | (Source.health == "offline")
             | (health == "offline")
-            | _is_below(folder, is_refusing & (folder.access == "unreadable")),
+            | _is_below(folder, is_refusing & (folder.access == "unreadable"), inside=dataset_path),
             "offline",
         ),
         # A source as a whole is only "unknown" until its first check; its datasets say the rest.
@@ -82,23 +84,35 @@ def availability() -> ColumnElement[str]:
     )
 
 
-def _is_below(folder: Any, is_marked: ColumnElement[bool]) -> ColumnElement[bool]:
-    """Whether a folder above the entry has the mark."""
-    # The folder's path with the source before it and a slash after it, also for the top of a source.
-    prefix = case(
-        (folder.relative_path == "", cast(folder.source_id, String) + "/"),
-        else_=cast(folder.source_id, String) + "/" + folder.relative_path + "/",
-    )
+def _is_below(
+    folder: Any, is_marked: ColumnElement[bool], *, inside: ColumnElement[str] | None = None
+) -> ColumnElement[bool]:
+    """Whether a folder above the entry has the mark. `inside`: only folders from this path down count."""
     # An array, so that PostgreSQL reads the folders once for the whole query. Few are marked.
     marked = func.array(
-        select(prefix)
+        select(_path_prefix(folder.source_id, folder.relative_path))
         .where(folder.kind == "directory", folder.joined_into_id.is_(None), is_marked)
         .scalar_subquery()
     )
     own_path = cast(Entry.source_id, String) + "/" + Entry.relative_path
 
+    is_below: ColumnElement[bool]
+
+    if inside is None:
+        is_below = own_path.op("^@")(any_(marked))
+    else:
+        prefix = func.unnest(marked).column_valued()
+        is_below = exists().where(
+            own_path.op("^@")(prefix), prefix.op("^@")(_path_prefix(Entry.source_id, inside))
+        )
+
     # The top of a source is not below itself.
-    return (Entry.relative_path != "") & own_path.op("^@")(any_(marked))
+    return (Entry.relative_path != "") & is_below
+
+
+def _path_prefix(source_id: Any, path: Any) -> ColumnElement[str]:
+    """What the paths below a folder start with, the source included. '' is the top of the source."""
+    return case((path == "", cast(source_id, String) + "/"), else_=cast(source_id, String) + "/" + path + "/")
 
 
 def removed_sources() -> Any:

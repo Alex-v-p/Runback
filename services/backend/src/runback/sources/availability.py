@@ -34,8 +34,8 @@ from runback.sources.service import (
     FolderMarks,
     file_source,
     folder_marks,
-    folders_above,
     is_left_out,
+    refusing_folders_above,
     was_replaced,
 )
 
@@ -98,6 +98,8 @@ READABLE_MEDIA_KINDS = ("video", "image", "pdf")
 
 # How long the real file gets to answer. A share that hangs would otherwise hold the request forever.
 READ_CHECK_SECONDS = 5.0
+# Of that, what is kept back for each copy while the file itself is looked at. A healthy one answers at once.
+SECONDS_KEPT_PER_COPY = 0.5
 
 
 def in_order(states: Iterable[FileStateName]) -> tuple[FileStateName, ...]:
@@ -371,7 +373,7 @@ def _place_states(facts: _Facts, place: _Place) -> tuple[set[FileStateName], _Qu
     if is_left_out(entry, dataset, facts.marks):
         states.add("left_out")
 
-    above = folders_above(entry)
+    above = refusing_folders_above(entry, dataset)
 
     if "denied" in healths or entry.access == "denied" or facts.marks.denied.intersection(above):
         states.add("not_allowed")
@@ -722,8 +724,11 @@ def may_read(db: Session, entry_id: UUID) -> ReadAnswer:
     until = time.monotonic() + READ_CHECK_SECONDS
 
     for position, look in enumerate(looks):
-        # An equal share of what is left, so that a file that hangs still leaves time for its copy.
-        seconds = max(until - time.monotonic(), 0) / (len(looks) - position)
+        # The file comes first and gets most of the time: a sleeping disk needs a while. Every look still
+        # to come keeps a little, so that a file that hangs leaves time for its copy.
+        left = max(until - time.monotonic(), 0)
+        later = len(looks) - position - 1
+        seconds = max(left - later * SECONDS_KEPT_PER_COPY, left / (later + 1))
         problem = _within_time_limit(look.root_path, look.check, seconds)
 
         if problem is None:

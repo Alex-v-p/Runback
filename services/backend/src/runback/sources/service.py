@@ -129,6 +129,21 @@ def folders_above(entry: Entry) -> list[tuple[UUID, str]]:
     return [(entry.source_id, "/".join(parts[:length])) for length in range(len(parts))]
 
 
+def refusing_folders_above(entry: Entry, dataset: Dataset) -> list[tuple[UUID, str]]:
+    """The folders above whose read error holds for this entry: those inside its own dataset.
+
+    A year is checked by itself, so an error higher up, such as on the top of its source, says nothing
+    about what that check found.
+    """
+    top = dataset.relative_path
+
+    return [
+        (source_id, path)
+        for source_id, path in folders_above(entry)
+        if not top or path == top or path.startswith(f"{top}/")
+    ]
+
+
 def is_left_out(entry: Entry, dataset: Dataset, marks: FolderMarks) -> bool:
     """By itself, with its year, or with a folder above it."""
     if entry.access == "excluded" or entry.left_out_at or dataset.left_out_at:
@@ -137,12 +152,14 @@ def is_left_out(entry: Entry, dataset: Dataset, marks: FolderMarks) -> bool:
     return any(folder in marks.left_out for folder in folders_above(entry))
 
 
-def is_switched_off(db: Session, entry: Entry) -> bool:
+def switched_off(db: Session, entry: Entry) -> Literal["source_removed", "left_out"] | None:
     """The owner stopped using its source, or left it out. Nothing of it is served, also not from a copy."""
-    source = db.get_one(Source, entry.source_id)
+    if db.get_one(Source, entry.source_id).removed_at is not None:
+        return "source_removed"
+
     dataset = db.get_one(Dataset, entry.dataset_id)
 
-    return source.removed_at is not None or is_left_out(entry, dataset, folder_marks(db))
+    return "left_out" if is_left_out(entry, dataset, folder_marks(db)) else None
 
 
 @dataclass(frozen=True)
@@ -252,7 +269,7 @@ def _known_problem(
     if entry.presence == "missing":
         return "missing"
 
-    above = folders_above(entry)
+    above = refusing_folders_above(entry, dataset)
 
     if entry.access == "denied" or is_left_out(entry, dataset, marks) or marks.denied.intersection(above):
         return "denied"

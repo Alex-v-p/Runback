@@ -24,7 +24,7 @@ from runback.sources import availability as states
 from runback.sources.availability import FileStatus, file_status
 from runback.sources.contracts import ContentUnavailable
 from runback.sources.local import LocalFileSource
-from runback.sources.models import Content, Dataset, Entry, ScanRun, Source
+from runback.sources.models import Access, Content, Dataset, Entry, ScanRun, Source
 from runback.sources.owner_data import left_on, versions_with_work_left
 from runback.sources.service import open_content
 from tests.library.builder import LibraryBuilder
@@ -239,6 +239,18 @@ def test_games_do_not_call_a_file_of_a_stopped_source_available(share: Share):
     assert reading.availability(row) != "available"
 
 
+@pytest.mark.parametrize(("off", "code"), [("source", "file_source_removed"), ("year", "file_left_out")])
+def test_the_refusal_of_a_switched_off_file_says_why(share: Share, off: str, code: str):
+    target, name = (share.source, "removed_at") if off == "source" else (share.dataset, "left_out_at")
+    setattr(target, name, clock.now())
+    share.db.flush()
+
+    with pytest.raises(AppError) as refusal:
+        documents.open_original(share.db, share.entry)
+
+    assert refusal.value.code == code
+
+
 def test_a_picture_of_a_stopped_source_is_not_served_from_an_equal_one(share: Share):
     copy = share.copy()
     share.source.removed_at = clock.now()
@@ -270,6 +282,29 @@ def test_what_a_waiting_year_saw_as_before_works(share: Share):
     share.question(displaced=[])
 
     assert (share.status().states, share.status().can_play) == ((), True)
+
+
+@pytest.mark.parametrize("access", ["unreadable", "denied"])
+def test_a_read_error_on_the_top_of_a_source_leaves_its_checked_years_alone(share: Share, access: Access):
+    top = share.build._add(share.build._entry(share.source, "", None, kind="directory"))
+    loose = share.build.video(share.source, "loose.mp4")
+    top.access = access
+    share.build.dataset(share.source, "").health = "degraded"
+    copy = share.copy()
+
+    assert (share.status().states, share.status(share.folder("2024")).states) == ((), ())
+    assert share.listed() == "available"
+    assert not share.status(loose).can_play
+    assert share.listed(loose) != "available"
+    assert open_content(share.db, share.content_id).entry.id == share.entry.id
+    share.db.get_one(Source, copy.source_id).health = "offline"
+    assert share.status(copy).same_file is not None
+
+
+def test_a_read_error_on_the_year_folder_itself_still_counts(share: Share):
+    share.folder("2024").access = "unreadable"
+
+    assert (share.status().label, share.listed()) == ("cant_be_reached", "offline")
 
 
 # ---------------------------------------------------------------- R4: the server refuses
@@ -414,6 +449,23 @@ def test_a_copy_still_gets_time_when_the_file_hangs(share: Share, monkeypatch: p
     assert share.ask().from_entry_id == copy.id
 
     released.set()
+
+
+def test_a_slow_file_gets_most_of_the_time(share: Share, monkeypatch: pytest.MonkeyPatch):
+    copy = share.copy()
+    share.path(copy).unlink()
+    stat = LocalFileSource.stat
+    monkeypatch.setattr(states, "READ_CHECK_SECONDS", 2.0)
+
+    def wake_up_slowly(source: LocalFileSource, path: str):
+        if path.startswith("2024"):
+            time.sleep(1.2)
+
+        return stat(source, path)
+
+    monkeypatch.setattr(LocalFileSource, "stat", wake_up_slowly)
+
+    assert share.ask().from_entry_id == share.entry.id
 
 
 # ---------------------------------------------------------------- R7: a missing mount

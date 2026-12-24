@@ -24,7 +24,7 @@ from runback.documents.recognition import recognise_text
 from runback.documents.work import ReadPayload, queue_reading
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
 from runback.sources.models import Content, Dataset, Entry, Source
-from runback.sources.service import REASON_BY_FILE_ERROR, is_switched_off, open_content
+from runback.sources.service import REASON_BY_FILE_ERROR, open_content, switched_off
 
 __all__ = [
     "Availability",
@@ -52,6 +52,8 @@ UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "changed": (409, "This file changed. It shows again after the next scan."),
     "unreadable": (503, "This file could not be read just now."),
     "unknown": (409, "This file is not ready yet."),
+    "source_removed": (403, "You stopped using the source of this file."),
+    "left_out": (403, "You left this file out."),
 }
 
 
@@ -90,8 +92,8 @@ def find_entry(db: Session, entry_id: UUID) -> Entry:
 
 def open_original(db: Session, entry: Entry) -> ContentHandle:
     """An available location with the entry's bytes. Raises an `AppError` that says why not."""
-    if is_switched_off(db, entry):
-        raise _cannot_open("denied")
+    if reason_off := switched_off(db, entry):
+        raise _cannot_open(reason_off)
 
     if entry.content_id is None:
         reason: str = _entry_availability(db, entry)
@@ -113,7 +115,8 @@ def open_file(handle: ContentHandle) -> BinaryIO:
 
 
 def describe_availability(db: Session, entry: Entry) -> Availability:
-    if is_switched_off(db, entry):
+    # The API has no word of its own for this yet; the state of the file says which it is.
+    if switched_off(db, entry):
         return "denied"
 
     if entry.content_id is None:
