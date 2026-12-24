@@ -6,8 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from runback.activity.models import Outcome
+from runback.activity.models import Mark, Outcome
+from runback.activity.words import Kind
 from runback.core.enums import ActorType
+from runback.core.pagination import Page
+
+
+class ActivityLink(BaseModel):
+    id: UUID
+    occurred_at: datetime
 
 
 class ActivityEventOut(BaseModel):
@@ -27,7 +34,21 @@ class ActivityEventOut(BaseModel):
     parent_event_id: UUID | None
     corrects_event_id: UUID | None
     ai: dict[str, Any] | None
+    title: str = Field(description="The sentence of Activity.")
+    detail: str | None = Field(description="The second line.")
+    history_title: str = Field(description="The sentence in the history of the thing itself.")
+    kind: Kind | None
+    marks: list[Mark]
+    context: dict[str, Any] | None = Field(description="What it was about, with the names of then.")
+    device_label: str | None
+    reference: str | None
+    answers_event_id: UUID | None = Field(description="The question, absence or work that this one ends.")
+    answered_by: ActivityLink | None
+    undone_by: ActivityLink | None
+    can_undo: bool = Field(description="Whether `POST /activity/{id}/undo` would be carried out now.")
+    found: str | None = Field(description="With search words that the two lines don't show: where they are.")
     part_count: int
+    has_failed_parts: bool
     # Later entries that correct or undo this one.
     corrected_by_ids: list[UUID]
     recordings_not_back: int | None = Field(
@@ -60,6 +81,20 @@ class UndoStateOut(BaseModel):
     step_count: int
 
 
+class ActivityPage(Page[ActivityListItem]):
+    total: int | None = Field(None, description="How many lines fit, with a search or a filter.")
+    newer_cursor: str | None = Field(None, description="With `around`: the lines above, with `sort=oldest`.")
+
+
+class NewLines(BaseModel):
+    count: int
+
+
+class FoundFile(BaseModel):
+    id: UUID
+    name: str
+
+
 class ActivityEventDetail(ActivityEventOut):
     # The first parts; the rest through the list with `parent_id`.
     parts: list[ActivityEventOut]
@@ -67,3 +102,5 @@ class ActivityEventDetail(ActivityEventOut):
     original: ActivityEventOut | None
     corrections: list[ActivityEventOut]
     undo: UndoStateOut
+    new_files: list[FoundFile] = Field(description="For a check: the first files it found.")
+    new_file_count: int
