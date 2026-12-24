@@ -19,7 +19,15 @@ import { Navigation, NavigationStart, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 
 import { ApiError, isNoAnswerStatus } from '../../core/api/api-error';
-import { Load, LoadPhase, createLoad } from '../../core/api/load';
+import {
+  GIVE_UP_AFTER_MS,
+  Load,
+  LoadPhase,
+  SHAPES_AFTER_MS,
+  SLOW_AFTER_MS,
+  createLoad,
+} from '../../core/api/load';
+import { PageScroll } from '../../core/navigation/page-scroll';
 import { keepOrder } from '../../core/refresh/held-list';
 import { ServerStatus } from '../../core/server/server-status';
 
@@ -70,18 +78,12 @@ interface Height {
 
 const STORAGE_PREFIX = 'runback.list.';
 
-// The same moments as `createLoad` (rule 381).
-const SHAPES_AFTER_MS = 300;
-
-const SLOW_AFTER_MS = 10_000;
-
-const GIVE_UP_AFTER_MS = 60_000;
-
 /** Call in an injection context. */
 export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>): LongList<Item> {
   const view = inject(DOCUMENT).defaultView;
   const router = inject(Router);
   const serverStatus = inject(ServerStatus);
+  const pageScroll = inject(PageScroll);
   const first = createLoad(() => fetch(null, PART_SIZE));
 
   // What has been on screen, so that it is never counted as new and Undo puts it back.
@@ -129,10 +131,8 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
   );
   let comingBackTo = readHeight();
 
-  if (key && view?.history) {
-    // Else the browser scrolls on its own, before the list is long enough again.
-    view.history.scrollRestoration = 'manual';
-  }
+  // With a height of its own to come back to, the list is the only one that scrolls there.
+  const stopOwning = pageScroll.leaveTo(() => returning && untracked(readHeight) !== null);
 
   function isReturning(navigation: Navigation | null): boolean {
     if (!navigation) {
@@ -165,11 +165,18 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     const count = items()?.length;
 
     // Still on the way back: what was kept before is the better answer.
-    if (!key || !view || !count || comingBackTo) {
+    if (!key || !view || comingBackTo) {
       return;
     }
 
     try {
+      // Left before anything was there: an older height would be wrong for this visit.
+      if (!count) {
+        view.sessionStorage.removeItem(STORAGE_PREFIX + key());
+
+        return;
+      }
+
       const height: Height = { count, scrollY: view.scrollY };
 
       view.sessionStorage.setItem(STORAGE_PREFIX + key(), JSON.stringify(height));
@@ -192,9 +199,12 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
     const { scrollY } = comingBackTo;
 
-    comingBackTo = null;
-    // After the list is drawn.
-    scrollTimer = setTimeout(() => view?.scrollTo(0, scrollY));
+    clearTimeout(scrollTimer);
+    // After the list is drawn. Until then, leaving keeps the height that was kept before.
+    scrollTimer = setTimeout(() => {
+      comingBackTo = null;
+      view?.scrollTo(0, scrollY);
+    });
   }
 
   /** What is shown after a later look at the first part. */
@@ -304,6 +314,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
   view?.addEventListener('pagehide', keepHeight);
 
   inject(DestroyRef).onDestroy(() => {
+    stopOwning();
     pending?.unsubscribe();
     timers.forEach(clearTimeout);
     clearTimeout(scrollTimer);

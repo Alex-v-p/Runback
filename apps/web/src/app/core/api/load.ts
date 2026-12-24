@@ -44,11 +44,11 @@ export interface LoadOptions<Value> {
   retryFailed?: boolean;
 }
 
-const SHAPES_AFTER_MS = 300;
+export const SHAPES_AFTER_MS = 300;
 
-const SLOW_AFTER_MS = 10_000;
+export const SLOW_AFTER_MS = 10_000;
 
-const GIVE_UP_AFTER_MS = 60_000;
+export const GIVE_UP_AFTER_MS = 60_000;
 
 /** Call in an injection context; starts at once and stops with its component. */
 export function createLoad<Value>(
