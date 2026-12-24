@@ -13,6 +13,7 @@ Tests that use a database fixture get the `postgres` marker by themselves.
 """
 
 import os
+import sys
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -26,6 +27,9 @@ from sqlalchemy import Connection, Engine, NullPool, create_engine, make_url, te
 from sqlalchemy.orm import Session
 
 from runback import features
+from runback.activity import service as activity
+from runback.activity.safety import safe_identifier
+from runback.activity.words import has_words, kind_of
 from runback.api.app import create_app
 from runback.api.security import CSRF_HEADER, SESSION_COOKIE
 from runback.auth.service import start_session
@@ -85,6 +89,40 @@ def settings_environment(stores: Path, monkeypatch: pytest.MonkeyPatch) -> Itera
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------- the history
+
+
+@pytest.fixture(autouse=True)
+def every_event_has_a_sentence(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Whatever the app writes into the history during any test must have words and a kind.
+
+    Looked at where all events pass, so an action that is put together while running counts as well. Events
+    that a test records itself may have a made-up action.
+    """
+    check = safe_identifier
+    unknown: set[tuple[str, str]] = set()
+
+    def checked(field: str, value: str) -> str:
+        if field == "action":
+            recording = sys._getframe(1)
+            caller = recording.f_back
+            assert caller is not None
+            path = Path(caller.f_code.co_filename).as_posix()
+
+            # An undo follows the action that it takes back.
+            if "/src/runback/" in path and not path.endswith("activity/undo.py"):
+                outcome = recording.f_locals["outcome"]
+
+                if not has_words(value, outcome) or kind_of(value) is None:
+                    unknown.add((value, outcome))
+
+        return check(field, value)
+
+    monkeypatch.setattr(activity, "safe_identifier", checked)
+    yield
+    assert unknown == set(), "Give these a sentence and a kind in activity/words"
 
 
 # ---------------------------------------------------------------- databases

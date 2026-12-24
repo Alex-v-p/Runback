@@ -39,7 +39,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from pydantic_core import to_jsonable_python
-from sqlalchemy import ARRAY, Text, and_, func, literal, or_, select, tuple_
+from sqlalchemy import ARRAY, ColumnElement, Text, and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from runback.activity.models import CARRIED_OUT, ActivityEvent
@@ -196,23 +196,16 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
     )
     parts = list(db.scalars(query))
     candidates = [event, *parts] if event.changes else parts
-    undone = _reversed_ids(db, candidates)
+    undone = reversed_ids(db, candidates)
     pending = [item for item in candidates if item.id not in undone]
 
     if not pending:
         return UndoPlan("already_undone" if candidates else "not_reversible")
 
-    for item in reversed(pending):
-        handler = _handlers.get(item.action)
+    reason = refusal(pending, actor)
 
-        if handler is None or not _is_field_changes(item.changes):
-            return UndoPlan("not_reversible")
-
-        if actor.type not in handler.performers:
-            return UndoPlan("not_allowed")
-
-        if any(NOT_KEPT in change for change in (item.changes or {}).values()):
-            return UndoPlan("not_kept")
+    if reason is not None:
+        return UndoPlan(reason)
 
     present_values: dict[UUID, Json] = {}
 
@@ -225,7 +218,30 @@ def plan(db: Session, event: ActivityEvent, actor: Actor, *, lock: bool = False)
         present_values[item.id] = to_jsonable_python(dict(present))
 
     # After the rows are locked, so a change that was being saved meanwhile is seen as well.
-    changed_later = _changed_after(db, pending)
+    return compare(pending, present_values, _changed_after(db, pending))
+
+
+def refusal(pending: Sequence[ActivityEvent], actor: Actor) -> str | None:
+    """Why these changes can't be undone whatever holds now, as a key of `REASONS`."""
+    for item in reversed(pending):
+        handler = _handlers.get(item.action)
+
+        if handler is None or not _is_field_changes(item.changes):
+            return "not_reversible"
+
+        if actor.type not in handler.performers:
+            return "not_allowed"
+
+        if any(NOT_KEPT in change for change in (item.changes or {}).values()):
+            return "not_kept"
+
+    return None
+
+
+def compare(
+    pending: Sequence[ActivityEvent], present_values: Mapping[UUID, Json], changed_later: set[ChangedField]
+) -> UndoPlan:
+    """What undoing these events, oldest first, puts back. `changed_later` gets the fields that give way."""
     steps: list[UndoStep] = []
     # What earlier steps of this plan put back. Per row and field, because parts with different targets can
     # change the same row.
@@ -365,11 +381,31 @@ def _record_compensation(
     )
 
 
+def without_handler(event: type[ActivityEvent]) -> ColumnElement[bool]:
+    return event.action.not_in(list(_handlers))
+
+
+def has_handler(event: ActivityEvent) -> bool:
+    return event.action in _handlers
+
+
+def present_values(db: Session, event: ActivityEvent) -> Mapping[str, Any] | None:
+    return _handlers[event.action].current(db, event, lock=False)
+
+
+def ids_with_undo(db: Session, event_ids: Collection[UUID]) -> set[UUID]:
+    """Those that have an entry of their own undo."""
+    ids_by_key = {f"{UNDO_KEY_PREFIX}{event_id}": event_id for event_id in event_ids}
+    query = select(ActivityEvent.idempotency_key).where(ActivityEvent.idempotency_key.in_(ids_by_key))
+
+    return {ids_by_key[key] for key in db.scalars(query) if key is not None}
+
+
 def _key(event: ActivityEvent) -> str:
     return f"{UNDO_KEY_PREFIX}{event.id}"
 
 
-def _reversed_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
+def reversed_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
     """The events that were undone, without those of which the undo put nothing back."""
     ids_by_key = {_key(event): event.id for event in events}
     query = select(ActivityEvent).where(ActivityEvent.idempotency_key.in_(ids_by_key))
@@ -383,15 +419,20 @@ def _reversed_ids(db: Session, events: Sequence[ActivityEvent]) -> set[UUID]:
 
 def _changed_after(db: Session, events: Sequence[ActivityEvent]) -> set[ChangedField]:
     """The fields that these events changed and that a later change, which still stands, changed again."""
-    changed_at: dict[ChangedField, Moment] = {}
+    return newer_changes(db, first_changed_at(events), except_for={event.id for event in events})
+
+
+def first_changed_at(events: Sequence[ActivityEvent]) -> dict[ChangedField, Moment]:
+    """When these events first changed each of their fields."""
+    found: dict[ChangedField, Moment] = {}
 
     for event in events:
         for name in event.changes or {}:
             key = changed_field(event, name)
             moment = (event.occurred_at, event.id)
-            changed_at[key] = min(changed_at.get(key, moment), moment)
+            found[key] = min(found.get(key, moment), moment)
 
-    return newer_changes(db, changed_at, except_for={event.id for event in events})
+    return found
 
 
 def newer_changes(
@@ -400,11 +441,25 @@ def newer_changes(
     """Those of these fields that were changed after the given moment, by a change that still stands.
 
     Comparing values is not enough: after A to B, back to A, and to B again, the value fits the first
-    change, but undoing that one would revert the owner's latest decision. A later change that was
-    undone does not count, and neither does the entry that undid it.
+    change, but undoing that one would revert the owner's latest decision.
+    """
+    return {
+        key
+        for key, moments in standing_changes(db, changed_at).items()
+        if any(event_id not in except_for for _, event_id in moments)
+    }
+
+
+def standing_changes(
+    db: Session, changed_at: Mapping[ChangedField, Moment]
+) -> dict[ChangedField, list[Moment]]:
+    """Per field: every change after the given moment that still stands.
+
+    A later change that was undone does not count, and neither does the entry that undid it. The same goes
+    for the parts of both, which don't say it themselves in every feature.
     """
     if not changed_at:
-        return set()
+        return {}
 
     row_types = {row_type for row_type, _, _ in changed_at}
     row_ids = {row_id for _, row_id, _ in changed_at if row_id is not None}
@@ -412,29 +467,43 @@ def newer_changes(
     names_with_row = {f"{row_type}:{row_id}.{name}" for row_type, row_id, name in changed_at}
 
     later = aliased(ActivityEvent)
+    task = aliased(ActivityEvent)
     undoing = aliased(ActivityEvent)
     was_undone = (
-        select(undoing.id).where(undoing.idempotency_key == func.concat(UNDO_KEY_PREFIX, later.id)).exists()
+        select(undoing.id)
+        .where(
+            undoing.idempotency_key.in_(
+                [
+                    func.concat(UNDO_KEY_PREFIX, later.id),
+                    func.concat(UNDO_KEY_PREFIX, later.parent_event_id),
+                ]
+            )
+        )
+        .exists()
+    )
+    is_part_of_undo = (
+        select(task.id)
+        .where(task.id == later.parent_event_id, task.idempotency_key.startswith(UNDO_KEY_PREFIX))
+        .exists()
     )
     undoes_another = later.idempotency_key.startswith(UNDO_KEY_PREFIX)
+    own_target = later.target_type.in_(row_types)
+    has_own_name = later.changes.has_any(literal(sorted(own_names), ARRAY(Text)))
     # A superset: which row a name belongs to is compared below.
     query = select(later).where(
-        later.id.not_in(list(except_for)),
         later.outcome.in_(CARRIED_OUT),
         tuple_(later.occurred_at, later.id) > min(changed_at.values()),
         or_(
             later.changes.has_any(literal(sorted(names_with_row), ARRAY(Text))),
-            and_(
-                later.target_type.in_(row_types),
-                or_(later.target_id.in_(row_ids), later.target_id.is_(None)),
-                later.changes.has_any(literal(sorted(own_names), ARRAY(Text))),
-            ),
+            and_(own_target, later.target_id.in_(row_ids), has_own_name),
+            and_(own_target, later.target_id.is_(None), has_own_name),
         ),
         func.coalesce(undoes_another, False).is_(False),
         ~was_undone,
+        ~is_part_of_undo,
     )
 
-    found: set[ChangedField] = set()
+    found: dict[ChangedField, list[Moment]] = {}
 
     for item in db.scalars(query):
         for name in item.changes or {}:
@@ -442,7 +511,7 @@ def newer_changes(
             moment_changed = changed_at.get(key)
 
             if moment_changed is not None and (item.occurred_at, item.id) > moment_changed:
-                found.add(key)
+                found.setdefault(key, []).append((item.occurred_at, item.id))
 
     return found
 
