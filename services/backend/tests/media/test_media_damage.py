@@ -672,11 +672,11 @@ def test_two_previews_side_by_side_survive_all_work(
         (2, False, "ready"),
     ]
     assert second_file.read_bytes() == b"second"
-    # Only the file that was replaced is gone.
+    # No preview is removed by itself, so the file that was replaced is still there.
     folder = second_file.parent
-    assert {item.name for item in folder.iterdir()} == {
-        Path(str(item.relative_path)).name for item in (first, second)
-    }
+    names = {item.name for item in folder.iterdir()}
+    assert names >= {Path(str(item.relative_path)).name for item in (first, second)}
+    assert len(names) == (2 if fails else 3)
 
 
 def test_work_on_a_preview_goes_by_its_id(

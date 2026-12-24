@@ -644,8 +644,6 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
         is_made = service.asset_file(asset) is not None
 
         if is_made and not service.is_preview_outdated(db, probe, asset):
-            # An earlier try may have stopped just before this.
-            _remove_older_files(asset)
             return {"already_done": True}
 
     request = {key: (asset.detail or {}).get(key) for key in ("audio_track", "convert_picture", "job_id")}
@@ -906,7 +904,9 @@ def save_frame(context: JobContext, payload: FramePayload) -> Json:
                 idempotency_key=f"saved-frame:{row.id}",
             )
 
-        store.remove_older_versions(root, relative_path)
+        # Nothing by itself removes a saved picture, also one that the records do not know.
+        if not frame.kept:
+            store.remove_older_versions(root, relative_path)
 
         return work.result(frame_ms=image.at_ms)
 
@@ -990,9 +990,34 @@ def _save_asset(
 
     with context.db() as db:
         asset = service.lock_asset(db, content_id, kind, config_key)
+        replaced = store.find_file(store.store_root(asset.store), asset.relative_path)
+        is_as_good = _holds_as_much(asset, size, detail)
         _mark_ready(asset, relative_path, output, mime_type=mime_type, size=size, detail=detail)
 
-    store.remove_older_versions(root, relative_path)
+    # ASSUMPTION(D2-96): until there is a test whether a file can still be made, an older one goes
+    # only when the new one is ready and clearly as good. Files without a record stay.
+    if replaced is not None and is_as_good:
+        replaced.unlink(missing_ok=True)
+
+
+def _holds_as_much(older: DerivedAsset, size: tuple[int, int], detail: Json) -> bool:
+    """Whether a new picture is as large as the older one and shows every moment that one showed."""
+    if (older.width, older.height) != size:
+        return False
+
+    if older.kind != "seek_sheet":
+        return True
+
+    older_detail = older.detail or {}
+    older_frames = older_detail.get("frames")
+
+    # Not known what it showed.
+    if older_frames is None or older_detail.get("first_ms") != detail["first_ms"]:
+        return False
+
+    return len(older_frames) == len(detail["frames"]) and all(
+        new is not None for old, new in zip(older_frames, detail["frames"], strict=True) if old is not None
+    )
 
 
 def _save_preview(
@@ -1004,20 +1029,16 @@ def _save_preview(
     size: tuple[int, int],
     detail: Json,
 ) -> None:
-    """By its id, in the record and in the file name: another preview can have the same key."""
+    """By its id, in the record and in the file name: another preview can have the same key.
+
+    The file it replaces stays: no preview is removed by itself.
+    """
     root = store.store_root("derived")
     relative_path = store.promote(output, root, f"media/{content_id}/preview", str(asset_id))
 
     with context.db() as db:
         asset = service.lock_asset_by_id(db, asset_id)
-        replaced = store.find_file(store.store_root(asset.store), asset.relative_path)
         _mark_ready(asset, relative_path, output, mime_type="video/mp4", size=size, detail=detail)
-
-    # It can still be named by its key, as they were before.
-    if replaced is not None:
-        replaced.unlink(missing_ok=True)
-
-    store.remove_older_versions(root, relative_path)
 
 
 def _mark_ready(
@@ -1038,14 +1059,6 @@ def _mark_ready(
     asset.detail = detail
     asset.error_code = None
     asset.made_at = clock.now()
-
-
-def _remove_older_files(preview: DerivedAsset) -> None:
-    """Only of this preview. A file named by its key says nothing about which preview it belongs to."""
-    path = preview.relative_path
-
-    if path is not None and Path(path).name.startswith(str(preview.id)):
-        store.remove_older_versions(store.store_root(preview.store), path)
 
 
 def _fail_asset(
