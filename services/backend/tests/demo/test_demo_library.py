@@ -177,6 +177,8 @@ def test_a_real_library_starts_on_mounted_recordings_only(sources: Path, monkeyp
 def test_a_real_library_refuses_a_sources_folder_that_does_not_exist(sources: Path, monkeypatch):
     monkeypatch.setenv("RUNBACK_MODE", "real")
     monkeypatch.setenv("RUNBACK_HOST_SOURCES", "true")
+    # The folder itself, not the new demo volume that the fixture made of it.
+    (sources / ".runback-demo-volume").unlink()
     sources.rmdir()
 
     with pytest.raises(StartupRefused, match="does not exist"):
