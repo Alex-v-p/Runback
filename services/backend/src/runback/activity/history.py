@@ -296,10 +296,17 @@ def _find_tasks(db: Session, filters: Filters, timezone: ZoneInfo) -> list[UUID]
         .limit(MAX_COUNTED + 1)
     )
     # For a game with 1 in 20 events PostgreSQL would rather read the whole table than use the indexes, which
-    # gets slower with every event that has nothing to do with the game.
-    db.execute(select(func.set_config("enable_seqscan", "off", True)))
+    # gets slower with every event that has nothing to do with the game. "Done" has no index, and needs none:
+    # nearly everything is done, so the limit is reached soon.
+    by_index_only = "done" not in filters.results
+
+    if by_index_only:
+        db.execute(select(func.set_config("enable_seqscan", "off", True)))
+
     found = db.execute(query).all()
-    db.execute(select(func.set_config("enable_seqscan", "on", True)))
+
+    if by_index_only:
+        db.execute(select(func.set_config("enable_seqscan", "on", True)))
 
     if len(found) > MAX_COUNTED:
         return None
