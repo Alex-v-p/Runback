@@ -3,7 +3,7 @@ import { Subscription } from 'rxjs';
 
 import { ApiClient } from '../api/api-client';
 import { ApiError, NO_ANSWER } from '../api/api-error';
-import { Change, createChange } from '../api/change';
+import { Change, REPEATABLE, createChange } from '../api/change';
 import type { components } from '../api/generated/schema';
 import { QUIET_CHANGE, SAVED_CODE } from '../api/request-number';
 import { Shortcuts } from '../keyboard/shortcuts';
@@ -26,12 +26,15 @@ interface Batch {
   /** When each setting in it was chosen, to tell whether a newer choice came since. */
   chosenAt: Partial<Record<Name, number>>;
   waiting: ((saved: boolean) => void)[];
+  /** It was sent before, so the answer may be the one that was kept then. */
+  isRepeat: boolean;
 }
 
 /**
  * The settings that belong to the account and hold on every device. A choice shows at once; one
- * request is on its way at a time, so that an older choice never lands on top of a newer one. A
- * choice that wasn't saved goes back, with a message.
+ * request is on its way at a time, so that an older choice doesn't land on top of a newer one. Only
+ * a request without an answer can still do so, when Runback works on it for more than 10 seconds:
+ * the next look then shows what holds. A choice that wasn't saved goes back, with a message.
  */
 @Injectable({ providedIn: 'root' })
 export class AccountSettings {
@@ -121,7 +124,7 @@ export class AccountSettings {
     });
   }
 
-  private enqueue(next: Omit<Batch, 'change'>): void {
+  private enqueue(next: Omit<Batch, 'change' | 'isRepeat'>): void {
     const earlier = this.queued;
     const body = { ...earlier?.body, ...next.body };
 
@@ -138,12 +141,14 @@ export class AccountSettings {
     chosenAt: Batch['chosenAt'],
     waiting: Batch['waiting'],
   ): Batch {
-    const change = createChange((context) =>
-      // No other part shows these settings, so nothing else needs a new look.
-      this.api.put<Preferences>('/preferences', body, context.set(QUIET_CHANGE, true)),
+    const change = createChange<Preferences>(
+      (context) =>
+        // No other part shows these settings, so nothing else needs a new look.
+        this.api.put<Preferences>('/preferences', body, context.set(QUIET_CHANGE, true)),
+      REPEATABLE,
     );
 
-    return { body, change, chosenAt, waiting };
+    return { body, change, chosenAt, waiting, isRepeat: false };
   }
 
   private pump(): void {
@@ -159,14 +164,23 @@ export class AccountSettings {
     this.sending = batch;
     this.revision += 1;
 
+    const { isRepeat } = batch;
+
+    batch.isRepeat = true;
+
     batch.change.run().subscribe({
       next: (stored) => {
         if (this.sending !== batch) {
           return;
         }
 
-        this.confirmed = stored;
+        // A kept answer holds every setting as it was then; only the chosen ones are sure.
+        this.confirmed = isRepeat ? { ...this.confirmed, ...batch.body } : stored;
         this.finished(batch, true);
+
+        if (isRepeat) {
+          this.load();
+        }
       },
       error: (error: unknown) => {
         if (this.sending === batch) {

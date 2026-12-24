@@ -147,6 +147,23 @@ describe('AccountSettings', () => {
     expect(settings.values().theme).toBe('light');
   });
 
+  it('takes only its own choice from the kept answer of a repeat, then looks', () => {
+    settings.change({ theme: 'light' });
+    lost();
+    loads().flush(STORED);
+    settings.change({ single_keys: false });
+    saves().flush({ ...STORED, theme: 'light', single_keys: false });
+    press('Try again');
+    // As the server answered the first try, before the keys were turned off.
+    saves().flush({ ...STORED, theme: 'light' });
+
+    expect(settings.values()).toMatchObject({ theme: 'light', single_keys: false });
+    expect(singleKeys()).toBe(false);
+
+    loads().flush({ ...STORED, theme: 'light', single_keys: false, pdf_fit: 'page' });
+    expect(settings.values().pdf_fit).toBe('page');
+  });
+
   it('does not offer an older choice again once a newer one was made', () => {
     settings.change({ theme: 'light' });
     lost();
