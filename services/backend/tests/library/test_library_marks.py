@@ -336,6 +336,19 @@ def test_undo_is_refused_when_the_same_field_changed_since(api, share, mark):
     assert api("POST", f"/undo/{undone['event_id']}", 409)["code"] == "changed_since"
 
 
+def test_a_value_that_is_back_again_does_not_allow_the_older_undo(api, share):
+    entry = str(share[PICTURE].id)
+    note = api("POST", "/notes", json={"entry_id": entry, "body": "A"})["note"]["id"]
+    first = api("PATCH", f"/notes/{note}", json={"body": "B"})
+    api("PATCH", f"/notes/{note}", json={"body": "A"})
+    latest = api("PATCH", f"/notes/{note}", json={"body": "B"})
+
+    assert api("POST", f"/undo/{first['event_id']}", 409)["code"] == "changed_since"
+
+    api("POST", f"/undo/{latest['event_id']}")
+    assert api.get("/notes", entry_id=entry)[0]["body"] == "A"
+
+
 def test_undo_never_writes_text_that_history_altered(api, share):
     entry = str(share[PICTURE].id)
     note = api("POST", "/notes", json={"entry_id": entry, "body": "Gate password: swordfish"})["note"]["id"]
