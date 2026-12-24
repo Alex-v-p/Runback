@@ -1,7 +1,17 @@
 /** Ticking several items of a list (board S04, rules 58, 59 and 193). */
 
 import { DOCUMENT } from '@angular/common';
-import { DestroyRef, Signal, computed, inject, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injector,
+  Signal,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { Observable, Subscription } from 'rxjs';
 
 import { ERROR_TEXT } from '../../core/format/errors';
@@ -40,6 +50,8 @@ export interface SelectionOptions<Item> {
    * call; a page that can't give it ticks what is loaded, and Select all names that number.
    */
   fetchFirst?: (count: number) => Observable<Item[]>;
+  /** What the list took off the screen, as `LongList.dropped`: it loses its tick. */
+  dropped?: Signal<ReadonlySet<string>>;
 }
 
 export interface Selection<Item extends SelectableItem> {
@@ -70,7 +82,10 @@ export interface Selection<Item extends SelectableItem> {
   retain(ids: ReadonlySet<string>): void;
   /** Around an action that is saved; end it before `done`. */
   setWorking(on: boolean): void;
-  /** Done, Esc, the phone's back button, and an action that worked. */
+  /**
+   * Done, Esc, the phone's back button, and an action that worked. Close the dialog of that action
+   * in the same go, as it keeps the focus while it is open.
+   */
   done(): void;
 }
 
@@ -79,12 +94,14 @@ export function createSelection<Item extends SelectableItem>({
   items,
   total,
   fetchFirst,
+  dropped,
 }: SelectionOptions<Item>): Selection<Item> {
   const shortcuts = inject(Shortcuts);
   const backCloses = inject(BackCloses);
   const selecting = inject(Selecting);
   const messages = inject(Messages);
   const document = inject(DOCUMENT);
+  const injector = inject(Injector);
 
   const active = signal(false);
   const tooMany = signal(false);
@@ -237,11 +254,37 @@ export function createSelection<Item extends SelectableItem>({
 
     end();
 
-    const item = lastItem;
-
-    // After the list is back to how it was, and a dialog has closed.
-    queueMicrotask(() => returnFocus(item, document));
+    giveFocusBack(lastItem);
   }
+
+  /** Once the page is drawn: by then the item may have left the list, and a dialog has closed. */
+  function giveFocusBack(item: HTMLElement | null): void {
+    afterNextRender(
+      () => {
+        // A dialog that closed in this drawing gives the focus back first, to a hidden button.
+        queueMicrotask(() => returnFocus(item, document));
+      },
+      { injector },
+    );
+  }
+
+  function keepOnly(stays: (item: Item) => boolean): void {
+    const kept = chosen().filter(stays);
+
+    if (kept.length < chosen().length) {
+      chosen.set(kept);
+      tooMany.set(false);
+    }
+  }
+
+  effect(() => {
+    const gone = dropped?.();
+
+    // While an action is saved the ticks stay as they are.
+    if (gone && !working()) {
+      untracked(() => keepOnly((item) => !gone.has(item.id)));
+    }
+  });
 
   // Leaving the page always ends it.
   inject(DestroyRef).onDestroy(end);
@@ -326,13 +369,7 @@ export function createSelection<Item extends SelectableItem>({
     retain: (stillThere) =>
       untracked(() => {
         stopFetching();
-
-        const kept = chosen().filter((item) => stillThere.has(item.id));
-
-        if (kept.length < chosen().length) {
-          chosen.set(kept);
-          tooMany.set(false);
-        }
+        keepOnly((item) => stillThere.has(item.id));
       }),
     setWorking: (on) =>
       untracked(() => {

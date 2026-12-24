@@ -112,7 +112,11 @@ export class ItemCard {
   protected onTitleKey(event: KeyboardEvent): void {
     if (this.selecting() && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
-      this.toggled.emit(event.shiftKey);
+
+      // Held down it ticks once.
+      if (!event.repeat) {
+        this.toggled.emit(event.shiftKey);
+      }
     }
   }
 

@@ -49,6 +49,8 @@ describe('ItemCard', () => {
     title.click();
     title.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
     title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', cancelable: true }));
+    // Held down.
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', repeat: true }));
     title.dispatchEvent(menu);
 
     expect(toggled).toEqual([false, true, false]);

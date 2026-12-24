@@ -1,9 +1,10 @@
-import { Component, signal } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { Subject } from 'rxjs';
 
 import { Selecting } from '../../core/navigation/selecting';
+import { Dialog } from '../layers/dialog';
 import { MOST_AT_ONCE, SelectableItem, createSelection } from './selection';
 
 const items = (count: number): SelectableItem[] =>
@@ -14,6 +15,33 @@ class Host {
   readonly items = signal(items(5));
 
   readonly selection = createSelection({ items: this.items });
+}
+
+@Component({
+  imports: [Dialog],
+  template: `
+    <main>
+      <h1>Saved</h1>
+
+      @for (item of items(); track item.id) {
+        <button type="button" [id]="item.id">{{ item.id }}</button>
+      }
+    </main>
+
+    @if (selection.active()) {
+      <app-selection-bar>
+        <button id="action" type="button">Fix game…</button>
+      </app-selection-bar>
+    }
+
+    @if (dialog()) {
+      <app-dialog heading="Fix game" (closed)="dialog.set(false)" />
+    }
+  `,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+})
+class ListPage extends Host {
+  readonly dialog = signal(false);
 }
 
 describe('createSelection', () => {
@@ -143,21 +171,82 @@ describe('createSelection', () => {
     expect(selection.ticked().map((item) => item.id)).toEqual(['item-0']);
   });
 
-  it('gives the focus back to the item that had it last', async () => {
-    const item = document.body.appendChild(document.createElement('button'));
-    const other = document.body.appendChild(document.createElement('app-selection-bar'));
-    const done = other.appendChild(document.createElement('button'));
-    const { selection } = host().componentInstance;
+  describe('the focus after it ends', () => {
+    function page() {
+      const fixture = TestBed.createComponent(ListPage);
+      const element = fixture.nativeElement as HTMLElement;
 
-    selection.start();
-    item.focus();
-    done.focus();
-    selection.done();
-    await Promise.resolve();
+      document.body.append(element);
+      fixture.detectChanges();
 
-    expect(document.activeElement).toBe(item);
-    item.remove();
-    other.remove();
+      return { fixture, page: fixture.componentInstance, element };
+    }
+
+    const drawn = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    it('is on the item that had it last', async () => {
+      const { fixture, page: list, element } = page();
+
+      list.selection.start(list.items()[1]);
+      fixture.detectChanges();
+      element.querySelector<HTMLElement>('#item-1')!.focus();
+      element.querySelector<HTMLElement>('#action')!.focus();
+      list.selection.done();
+      await drawn();
+
+      expect(document.activeElement?.id).toBe('item-1');
+      element.remove();
+    });
+
+    it('is on the title when that item left the list', async () => {
+      const { page: list, element } = page();
+
+      element.querySelector<HTMLElement>('#item-1')!.focus();
+      list.selection.start(list.items()[1]);
+      list.items.set(list.items().slice(2));
+      list.selection.done();
+      await drawn();
+
+      expect(document.activeElement?.tagName).toBe('H1');
+      element.remove();
+    });
+
+    it('is on the item after a dialog that the bar opened', async () => {
+      const { fixture, page: list, element } = page();
+
+      element.querySelector<HTMLElement>('#item-1')!.focus();
+      list.selection.start(list.items()[1]);
+      fixture.detectChanges();
+      element.querySelector<HTMLElement>('#action')!.focus();
+      list.dialog.set(true);
+      fixture.detectChanges();
+      await drawn();
+
+      list.selection.done();
+      list.dialog.set(false);
+      await drawn();
+
+      expect(document.activeElement?.id).toBe('item-1');
+      element.remove();
+    });
+  });
+
+  it('unticks what the list took off the screen, but not while an action is saved', () => {
+    const dropped = signal<ReadonlySet<string>>(new Set());
+    const selection = TestBed.runInInjectionContext(() =>
+      createSelection({ items: signal(items(5)), dropped }),
+    );
+
+    selection.selectAll();
+    selection.setWorking(true);
+    dropped.set(new Set(['item-1']));
+    TestBed.tick();
+    expect(selection.ticked()).toHaveLength(5);
+
+    selection.setWorking(false);
+    TestBed.tick();
+    expect(selection.ticked().map((item) => item.id)).not.toContain('item-1');
+    expect(selection.ticked()).toHaveLength(4);
   });
 
   it('knows the ticked items as they are now, and forgets the limit after a filter', () => {
