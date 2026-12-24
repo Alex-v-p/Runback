@@ -127,8 +127,13 @@ export class Shell {
 
   protected readonly brokenText = ERROR_TEXT.pageFailed;
 
-  /** The page the owner was on, which the panel about the other one covers. */
-  protected readonly hasPageUnderneath = computed(() => this.wayBack.arrival().number > 0);
+  /**
+   * The page the owner was on, which the panel about the other one covers. There is none when the
+   * failed page was opened from a link or in a new tab, also not when Sign in came in between.
+   */
+  protected readonly hasPageUnderneath = computed(
+    () => this.wayBack.arrival().number > 0 && this.framed(),
+  );
 
   protected readonly signInAgain = computed(() =>
     this.framed() && this.session.hadSession() && this.session.signedOut()

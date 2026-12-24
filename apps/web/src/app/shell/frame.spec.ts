@@ -58,7 +58,11 @@ describe('Frame', () => {
           .forEach((request) => request.flush('', { status: 502, statusText: 'Bad Gateway' }));
       }
 
-      await navigation;
+      await navigation.catch((error: unknown) => {
+        if (to !== '/broken') {
+          throw error;
+        }
+      });
       await settle();
     };
 
@@ -246,6 +250,22 @@ describe('Frame', () => {
     expect(page.hidden).toBe(false);
     expect(router.url).toBe('/');
   });
+
+  it.each(['/broken', '/sign-in'])(
+    'offers no way back from a failed page without an earlier one, opened at %s',
+    async (first) => {
+      const { element, go } = await open(first);
+
+      await go('/broken');
+
+      const buttons = [...element.querySelectorAll('main button')].map((button) =>
+        button.textContent?.trim(),
+      );
+
+      expect(buttons).toContain('Try again');
+      expect(buttons).not.toContain('Go back');
+    },
+  );
 
   it('goes to Sign in again after signing out, Back and no answer', async () => {
     const { go, settle } = await open('/saved');
