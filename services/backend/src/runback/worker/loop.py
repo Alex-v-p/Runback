@@ -83,7 +83,13 @@ class WorkerLoop:
 
         try:
             run_claimed_job(
-                claimed, scratch_root=self._scratch_root, lease=self._lease, worker_stopping=self._stop
+                claimed,
+                scratch_root=self._scratch_root,
+                lease=self._lease,
+                worker_stopping=self._stop,
+                # A hung thread cannot be ended, and it may hold locks, such as that of the scans. So
+                # the whole worker stops and Docker starts it again. Other jobs go back to the queue.
+                on_stalled=self._stop.set,
             )
         finally:
             self._current = None
