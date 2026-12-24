@@ -188,3 +188,26 @@ def test_an_answer_to_a_new_file_is_marked(library: Library, db: Session):
 
     assert marks_of(new.id) == ["new-files"]
     assert marks_of(known.id) is None
+
+
+def test_a_decision_about_many_long_names_is_not_refused_by_its_history(library: Library, db: Session):
+    # As many as one save may hold, with the longest name a file can have.
+    videos = [library.file(f"2024/Hades/Run A/{number:03d}{'x' * 248}.mp4") for number in range(500)]
+    celeste = library.file("2024/Celeste/c.mp4")
+    library.refresh()
+
+    saved = correct_game(
+        db,
+        # By name, so the folder stays in its game and the recordings leave its playthrough.
+        CorrectionTarget("pattern", pattern="xxx"),
+        GameChoice(game_id=library.game("Celeste").id),
+        actor=OWNER,
+    )
+
+    assert library.title(videos[0]) == library.title(celeste)
+    parts = db.scalars(select(ActivityEvent).where(ActivityEvent.parent_event_id == saved.event_id))
+    [left] = [event for event in parts if "earlier_members" in (event.changes or {})]
+    assert left.changes and len(left.changes["earlier_members"]["before"]) == 500
+    # The playthrough itself is named, and as many recordings as fit.
+    assert left.facts and f"playthrough:{left.target_id}" in left.facts["names"]
+    assert 1 < len(left.facts["names"]) < 500

@@ -41,6 +41,8 @@ from runback.games.models import (
 )
 
 EVENT_SOURCE = "library"
+# Half of what one event may hold: `activity.safety.MAX_JSON_BYTES`.
+MAX_BYTES_OF_NAMES = 64 * 1024
 
 ROW_TYPES: dict[str, type[Base]] = {
     "game": Game,
@@ -327,7 +329,18 @@ def _named_rows(changes: ChangeSet) -> set[tuple[str, UUID]]:
 
 def _with_names(facts: Json, changes: ChangeSet | None, names: Mapping[str, str]) -> Json | None:
     keys = {f"{kind}:{item_id}" for kind, item_id in _named_rows(changes)} if changes else set()
-    own = {key: names[key] for key in sorted(keys) if key in names}
+    own: dict[str, str] = {}
+    room = MAX_BYTES_OF_NAMES
+
+    # Games and playthroughs come first in this order. A name that does not fit is left out: the decision
+    # must not fail because its history would be too large.
+    for key in sorted(keys & names.keys()):
+        room -= len(key) + len(names[key].encode("utf-8", "replace"))
+
+        if room < 0:
+            break
+
+        own[key] = names[key]
 
     return ({**facts, "names": own} if own else facts) or None
 
