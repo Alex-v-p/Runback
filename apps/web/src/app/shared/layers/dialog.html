@@ -1,12 +1,13 @@
 <dialog
   #box
-  class="m-auto max-h-[calc(100dvh-(--spacing(8)))] max-w-[calc(100vw-(--spacing(8)))] overflow-auto rounded-dialog border border-line bg-raised p-0 text-text shadow-overlay backdrop:bg-scrim phone:mx-0 phone:mb-0 phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet"
+  class="m-auto max-h-[calc(100dvh-(--spacing(8)))] max-w-[calc(100vw-(--spacing(8)))] flex-col overflow-auto rounded-dialog border border-line bg-raised p-0 text-text shadow-overlay backdrop:bg-scrim open:flex phone:mx-0 phone:mb-(--keyboard) phone:w-full phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet"
   [class]="
-    (width() === 'keys' ? 'w-keys ' : 'w-dialog ') +
+    (width() === 'keys' ? 'desktop:w-keys ' : 'desktop:w-dialog ') +
     (fill()
-      ? 'phone:mt-0 phone:h-dvh phone:max-h-dvh phone:w-full phone:rounded-none phone:border-0 phone:bg-bg'
-      : 'phone:w-full')
+      ? 'phone:mt-0 phone:h-[calc(100dvh-var(--keyboard))] phone:max-h-none phone:rounded-none phone:border-0 phone:bg-bg'
+      : 'phone:max-h-[calc(100dvh-var(--keyboard)-(--spacing(8)))]')
   "
+  [style.--keyboard.px]="keyboard()"
   [attr.aria-labelledby]="id"
   (keydown.escape)="onEscape($event)"
   (cancel)="onEscape($event)"
@@ -14,7 +15,7 @@
   (click)="onClick($event)"
 >
   <!-- Fills the dialog, so a click on the dialog element itself is one outside it. -->
-  <div class="flex min-h-full flex-col gap-5 p-6 phone:gap-4 phone:p-4">
+  <div class="flex min-h-0 flex-auto flex-col gap-5 p-6 phone:gap-4 phone:p-4">
     <div class="flex items-start gap-3">
       <h2 class="min-w-0 flex-1 text-section wrap-anywhere phone:text-heading" [id]="id">
         {{ asking() ? 'Leave without saving?' : heading() }}
@@ -56,7 +57,17 @@
     }
 
     <!-- Hidden, not removed, so what was typed stays while it asks. -->
-    <div class="flex min-h-0 flex-1 flex-col gap-4" data-body [hidden]="asking()">
+    <div class="empty:hidden" [hidden]="asking()">
+      <ng-content select="[pinned]" />
+    </div>
+
+    <!-- Out to the edges, so the focus rings of the fields aren't cut off. -->
+    <div
+      class="relative -mx-6 -my-1 flex min-h-0 flex-auto flex-col gap-4 overflow-y-auto px-6 py-1 phone:-mx-4 phone:px-4"
+      [class.phone:min-h-32]="fill()"
+      data-body
+      [hidden]="asking()"
+    >
       <ng-content />
     </div>
 
@@ -70,4 +81,5 @@
   </div>
 
   <app-menu-outlet />
+  <app-message-outlet />
 </dialog>

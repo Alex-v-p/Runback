@@ -11,7 +11,7 @@ import { UnsavedChanges } from './unsaved';
   template: `
     @if (unsaved.question(); as question) {
       <app-dialog heading="Leave without saving?" (closed)="question.answer(false)">
-        <p class="text-muted">{{ question.text.line }}</p>
+        <p class="text-muted">{{ question.line }}</p>
 
         <button buttons appButton type="button" size="dialog" (click)="question.answer(true)">
           Leave

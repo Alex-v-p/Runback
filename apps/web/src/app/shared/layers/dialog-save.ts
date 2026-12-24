@@ -18,11 +18,14 @@ export interface DialogSaveOptions<Result> {
   detail: () => string;
   /** The name of the main button, such as "Save". */
   label: string;
+  /** The whole sentence while Runback can't be reached, where the boards give another one. */
+  awayText?: string;
   /** First setup, Sign in and Password reset keep the name of their button. */
   keepsName?: boolean;
   /** What it is now on the other device, for "It is … now." */
   isNow?: () => string | null;
-  saved: (result: Result) => void;
+  /** `changedSince`: the form was changed after it was sent, so it still holds unsaved text. */
+  saved: (result: Result, changedSince: boolean) => void;
 }
 
 export interface DialogSave {
@@ -30,6 +33,8 @@ export interface DialogSave {
   readonly failure: Signal<SaveFailure | null>;
   /** The words of the red line above the buttons; empty while there is none. */
   readonly line: Signal<string>;
+  /** Whether See details stands beside that line. */
+  readonly withDetails: Signal<boolean>;
   readonly label: Signal<string>;
   /** Why the main button is greyed; empty when it can be used. */
   readonly blocked: Signal<string>;
@@ -49,11 +54,13 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
 
   const busy = signal(false);
   const failure = signal<SaveFailure | null>(null);
+  /** The form was changed since the last press, which the answer to it doesn't know. */
+  const changedSince = signal(false);
   let failedAt = new Date();
 
   const line = computed(() => {
     if (serverStatus.isAway()) {
-      return `${AWAY}. Your text is kept.`;
+      return options.awayText ?? `${AWAY}. Your text is kept.`;
     }
 
     const failed = failure();
@@ -71,8 +78,9 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
     busy: busy.asReadonly(),
     failure: failure.asReadonly(),
     line,
+    withDetails: computed(() => !serverStatus.isAway() && !!failure()?.hasDetails),
     label: computed(() => {
-      const offersRetry = failure()?.canTryAgain && !options.keepsName;
+      const offersRetry = failure()?.canTryAgain && !changedSince() && !options.keepsName;
 
       return offersRetry ? 'Try again' : options.label;
     }),
@@ -83,12 +91,14 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
       }
 
       busy.set(true);
+      changedSince.set(false);
+      // A second failure is only read out when its line is new.
+      failure.set(null);
 
       change.run().subscribe({
         next: (result) => {
           busy.set(false);
-          failure.set(null);
-          options.saved(result);
+          options.saved(result, changedSince());
         },
         error: (error: unknown) => {
           const failed = failureOf(error, options.what, options.failedText);
@@ -106,6 +116,7 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
     },
     changed: () => {
       change.contentsChanged();
+      changedSince.set(true);
       failure.set(null);
     },
     seeDetails: () =>

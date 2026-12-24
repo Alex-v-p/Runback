@@ -7,7 +7,19 @@ export interface UnsavedText {
   line: string;
   /** Puts the old text back. */
   discard: () => void;
+  /** The text is kept on this device, so a reload or closing the browser doesn't lose it. */
+  keptOnDevice?: boolean;
 }
+
+/** Returns null while its text is unchanged. */
+export type UnsavedSource = () => UnsavedText | null;
+
+interface Question {
+  line: string;
+  answer: (leave: boolean) => void;
+}
+
+const SEVERAL = 'Your changes are not saved.';
 
 /**
  * Names of one line that were changed on a card, a row or in Rename (rule 54). Whatever leads away
@@ -15,11 +27,9 @@ export interface UnsavedText {
  */
 @Injectable({ providedIn: 'root' })
 export class UnsavedChanges {
-  private readonly sources = new Set<() => UnsavedText | null>();
+  private readonly sources = new Set<UnsavedSource>();
 
-  private readonly asked = signal<{ text: UnsavedText; answer: (leave: boolean) => void } | null>(
-    null,
-  );
+  private readonly asked = signal<Question | null>(null);
 
   /** What the question "Leave without saving?" shows; null while it isn't asked. */
   readonly question = this.asked.asReadonly();
@@ -27,7 +37,7 @@ export class UnsavedChanges {
   constructor() {
     const view = inject(DOCUMENT).defaultView;
     const warn = (event: BeforeUnloadEvent) => {
-      if (this.current()) {
+      if (this.changed().some((text) => !text.keptOnDevice)) {
         event.preventDefault();
       }
     };
@@ -37,18 +47,21 @@ export class UnsavedChanges {
     inject(DestroyRef).onDestroy(() => view?.removeEventListener('beforeunload', warn));
   }
 
-  /** `source` returns null while its text is unchanged. Returns how to stop. */
-  register(source: () => UnsavedText | null): () => void {
+  /** Returns how to stop. */
+  register(source: UnsavedSource): () => void {
     this.sources.add(source);
 
     return () => this.sources.delete(source);
   }
 
-  /** True at once when nothing was changed, else the owner's answer. */
-  mayLeave(): Promise<boolean> {
-    const text = this.current();
+  /**
+   * True at once when nothing was changed, else the owner's answer. Without `only` it is about every
+   * text on the page; a part that closes by itself gives its own source.
+   */
+  mayLeave(only?: UnsavedSource): Promise<boolean> {
+    const texts = this.changed(only);
 
-    if (!text) {
+    if (texts.length === 0) {
       return Promise.resolve(true);
     }
 
@@ -56,12 +69,12 @@ export class UnsavedChanges {
 
     return new Promise((resolve) => {
       this.asked.set({
-        text,
+        line: texts.length === 1 ? texts[0].line : SEVERAL,
         answer: (leave) => {
           this.asked.set(null);
 
           if (leave) {
-            text.discard();
+            texts.forEach((text) => text.discard());
           }
 
           resolve(leave);
@@ -70,16 +83,10 @@ export class UnsavedChanges {
     });
   }
 
-  private current(): UnsavedText | null {
-    for (const source of this.sources) {
-      const text = source();
+  private changed(only?: UnsavedSource): UnsavedText[] {
+    const sources = only ? [only] : [...this.sources];
 
-      if (text) {
-        return text;
-      }
-    }
-
-    return null;
+    return sources.map((source) => source()).filter((text) => text !== null);
   }
 }
 

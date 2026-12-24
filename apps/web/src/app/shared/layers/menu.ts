@@ -51,19 +51,29 @@ export class Menu {
       this.entries()[0]?.focus();
     });
 
+    // Closed from outside, such as by the back button of the phone.
     inject(DestroyRef).onDestroy(() => {
-      const focused = this.document.activeElement;
-
-      // Not when a click elsewhere took the focus on purpose.
-      if (!focused || focused === this.document.body || this.host.contains(focused)) {
+      if (this.hasFocus()) {
         queueMicrotask(() => returnFocus(anchor, this.document));
       }
     });
   }
 
+  /**
+   * The focus goes back first: a dialog that the chosen entry opens then knows where to return it,
+   * and can still be opened from there.
+   */
+  protected leave(chosen: string | null): void {
+    if (this.hasFocus()) {
+      returnFocus(this.menu().anchor, this.document);
+    }
+
+    this.chosen.emit(chosen);
+  }
+
   protected choose(entry: MenuEntry): void {
     if (!entry.reason && !entry.blocked) {
-      this.chosen.emit(entry.id);
+      this.leave(entry.id);
     }
   }
 
@@ -72,7 +82,7 @@ export class Menu {
       // The menu is the top layer: a dialog under it stays open.
       event.preventDefault();
       event.stopPropagation();
-      this.chosen.emit(null);
+      this.leave(null);
 
       return;
     }
@@ -107,13 +117,20 @@ export class Menu {
     }
   }
 
+  /** Not when a click elsewhere took the focus on purpose. */
+  private hasFocus(): boolean {
+    const focused = this.document.activeElement;
+
+    return !focused || focused === this.document.body || this.host.contains(focused);
+  }
+
   private entries(): HTMLElement[] {
     return [...this.host.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
   }
 
   /** Turns to the other side of the point when there is no room. */
   private position(): void {
-    const panel = this.host.querySelector<HTMLElement>('[role="menu"]');
+    const panel = this.host.querySelector<HTMLElement>('[data-panel]');
     const view = this.document.defaultView;
 
     if (!panel || !view) {

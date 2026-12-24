@@ -11,10 +11,12 @@ describe('createDialogSave', () => {
   const isAway = signal(false);
   let answers: Subject<void>[];
   let numbers: (string | null)[];
+  let savedCalls: boolean[];
 
   beforeEach(() => {
     answers = [];
     numbers = [];
+    savedCalls = [];
     isAway.set(false);
     TestBed.configureTestingModule({
       providers: [{ provide: ServerStatus, useValue: { isAway } }],
@@ -35,7 +37,7 @@ describe('createDialogSave', () => {
         what: 'The new name',
         detail: () => 'detail',
         label: 'Save',
-        saved: () => undefined,
+        saved: (_, changedSince) => savedCalls.push(changedSince),
       }),
     );
 
@@ -91,5 +93,49 @@ describe('createDialogSave', () => {
 
     expect(answers).toHaveLength(0);
     expect(dialog.blocked()).not.toBe('');
+  });
+
+  it('tells when the form was changed while it was saving', () => {
+    const dialog = save();
+
+    dialog.run();
+    dialog.changed();
+    answers[0].next();
+    dialog.run();
+    answers[1].next();
+
+    expect(savedCalls).toEqual([true, false]);
+  });
+
+  it('keeps its name after a failure of what is no longer in the form', () => {
+    const dialog = save();
+
+    dialog.run();
+    dialog.changed();
+    answers[0].error(refused);
+
+    expect(dialog.line()).not.toBe('');
+    expect(dialog.label()).toBe('Save');
+  });
+
+  it('takes the red line away for another try, so a second failure is read out', () => {
+    const dialog = save();
+
+    dialog.run();
+    answers[0].error(refused);
+    dialog.run();
+
+    expect(dialog.line()).toBe('');
+  });
+
+  it('has no See details while Runback is away, also after an earlier failure', () => {
+    const dialog = save();
+
+    dialog.run();
+    answers[0].error(refused);
+    expect(dialog.withDetails()).toBe(true);
+
+    isAway.set(true);
+    expect(dialog.withDetails()).toBe(false);
   });
 });
