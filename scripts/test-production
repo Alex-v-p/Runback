@@ -43,6 +43,11 @@ curl --fail --silent --show-error "$web/api/health" > /dev/null
 curl --fail --silent --show-error --dump-header - "$web/" | grep -qi '^content-security-policy:' \
   || fail 'the page has no Content-Security-Policy'
 
+# nginx fills in the nonce per page; a placeholder that stays blocks every component style.
+if curl --fail --silent --show-error "$web/" | grep -q '__CSP_NONCE__'; then
+  fail 'the page still has the placeholder of the style nonce'
+fi
+
 # Search words are in query strings. One request reaches the API, one the page, one an unknown route.
 for path in /api/health /search /api/nothing-here; do
   curl --silent --output /dev/null --header 'Referer: http://x.test/?q=private-words' "$web$path?q=private-words"

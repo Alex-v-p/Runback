@@ -37,6 +37,8 @@ Known damage is left out of a version, and all other footage keeps its time. `ga
 
 A version remembers the damage it was made with. When a later check finds other damage, `is_outdated` is true. Asking for the version again makes a new one, and the old file stays until that is ready.
 
+There can be two versions with the same `config_key`: `number` tells them apart and `is_chosen` says which one plays. Work on a version therefore goes by the id of its `derived_asset`, never by its key, and its file is named by that id. Nothing removes a file by the start of a key.
+
 ## Chapters
 
 Read by FFprobe and stored as facts of the file, apart from the owner's bookmarks. Tested with generated files:

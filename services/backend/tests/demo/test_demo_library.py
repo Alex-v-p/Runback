@@ -170,3 +170,12 @@ def test_a_real_library_starts_on_mounted_recordings_only(sources: Path, monkeyp
 
     with pytest.raises(StartupRefused):
         ensure_sources_match_mode(Settings())
+
+
+def test_a_real_library_refuses_a_sources_folder_that_does_not_exist(sources: Path, monkeypatch):
+    monkeypatch.setenv("RUNBACK_MODE", "real")
+    monkeypatch.setenv("RUNBACK_HOST_SOURCES", "true")
+    sources.rmdir()
+
+    with pytest.raises(StartupRefused, match="does not exist"):
+        ensure_sources_match_mode(Settings())

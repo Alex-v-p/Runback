@@ -7,6 +7,9 @@
     (cancel)="onCancel($event)"
   >
     <ng-container *ngTemplateOutlet="content" />
+
+    <!-- The page and its regions for a screen reader are inert under the sheet. -->
+    <app-message-outlet />
   </dialog>
 } @else {
   <ng-container *ngTemplateOutlet="content" />

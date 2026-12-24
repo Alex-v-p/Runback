@@ -22,11 +22,11 @@ TIMES = ("created_at", "updated_at", "dismissed_at", "first_seen_at", "last_seen
 class OldDatabase:
     """Rows as they were before, written without the models of today."""
 
-    def __init__(self, connection: Connection) -> None:
+    def __init__(self, connection: Connection, revision: str = BEFORE) -> None:
         self.connection = connection
         self.config = Config(BACKEND_ROOT / "alembic.ini")
         self.config.attributes["connection"] = connection
-        command.upgrade(self.config, BEFORE)
+        command.upgrade(self.config, revision)
         self._tables = MetaData()
         self._tables.reflect(connection)
 
@@ -46,7 +46,8 @@ class OldDatabase:
             if name in columns and not columns[name].nullable:
                 row[name] = NOW
 
-        row |= values
+        # The oldest revisions lack some columns, which only matters when there is something to put in them.
+        row |= {name: value for name, value in values.items() if name in columns or value is not None}
         self.connection.execute(self._tables.tables[table].insert().values(row))
 
         return row.get("id") or uuid4()

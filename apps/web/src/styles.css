@@ -41,6 +41,13 @@
     outline-offset: 2px;
   }
 
+  /* Room for the scrollbar also while a menu takes it away, so the page doesn't jump sideways. */
+  @media (width >= 768px) and (height >= 500px) {
+    html {
+      scrollbar-gutter: stable;
+    }
+  }
+
   /* The page behind a dialog or menu stays where it is. */
   html:has(dialog[open], [role='menu']) {
     overflow: hidden;

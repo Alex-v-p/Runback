@@ -73,12 +73,22 @@ class ReadableRange(Base):
 
 
 class DerivedAsset(Base):
+    """A file that was made from a content and can be made again.
+
+    There can be two previews with the same key, when a new one holds less than the one before. `detail`
+    says what each holds: its sound track, and the parts that are left out.
+    """
+
     __tablename__ = "derived_asset"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_id)
     content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"))
     kind: Mapped[AssetKind] = mapped_column(Text)
     config_key: Mapped[str] = mapped_column(Text)
+    # Tells previews with the same key apart. Everything else has only number 1.
+    number: Mapped[int] = mapped_column(default=1)
+    # The one that plays. A second preview starts as not chosen.
+    is_chosen: Mapped[bool] = mapped_column(default=True)
     state: Mapped[AssetState] = mapped_column(Text, default="pending")
     store: Mapped[AssetStore] = mapped_column(Text)
     # Relative to the store; empty until the file is ready.
@@ -89,14 +99,24 @@ class DerivedAsset(Base):
     height: Mapped[int | None]
     detail: Mapped[Json | None]
     error_code: Mapped[str | None] = mapped_column(Text)
+    # The first request. `made_at` is when the present file was ready, empty when that is not known.
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
+    made_at: Mapped[datetime | None]
     last_used_at: Mapped[datetime | None]
 
     __table_args__ = (
         one_of("kind", AssetKind),
         one_of("state", AssetState),
         one_of("store", AssetStore),
-        UniqueConstraint("content_id", "kind", "config_key"),
+        UniqueConstraint("content_id", "kind", "config_key", "number"),
+        Index(
+            "uq_derived_asset_chosen",
+            "content_id",
+            "kind",
+            "config_key",
+            unique=True,
+            postgresql_where=text("is_chosen"),
+        ),
     )
 
 
