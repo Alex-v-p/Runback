@@ -296,7 +296,7 @@ def test_a_saved_change_without_an_answer_is_never_done_again(
     if restarted:
         monkeypatch.setattr(request_results, "_KEY_ID", "restarted")
 
-    assert press(browser, number).json()["code"] == "request_result_unknown"
+    assert press(browser, number).json()["code"] == "request_saved"
     assert counter.runs == 1
 
 
