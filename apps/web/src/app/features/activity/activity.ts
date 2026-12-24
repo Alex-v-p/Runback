@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-import { UnbuiltPage } from '../../shared/ui/unbuilt-page';
+import { ActivityPage } from './activity-page/activity-page';
 
 @Component({
-  selector: 'app-activity-page',
-  imports: [UnbuiltPage],
-  template: '<app-unbuilt-page heading="Activity" />',
+  selector: 'app-activity',
+  imports: [ActivityPage],
+  template: '<app-activity-page />',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Activity {}
