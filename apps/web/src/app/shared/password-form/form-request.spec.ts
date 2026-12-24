@@ -36,7 +36,11 @@ describe('createFormRequest', () => {
 
   afterEach(() => vi.useRealTimers());
 
-  function form(extra: Partial<FormRequestOptions<unknown>> = {}) {
+  /** `savesNothing`: a form like Sign in or the check in Account. */
+  function form({
+    savesNothing = false,
+    ...extra
+  }: Partial<Omit<FormRequestOptions<unknown>, 'savesNothing'>> & { savesNothing?: boolean } = {}) {
     @Component({ template: '' })
     class Host {
       private readonly api = inject(ApiClient);
@@ -45,10 +49,10 @@ describe('createFormRequest', () => {
 
       readonly request = createFormRequest<unknown>({
         send: (context) => this.api.post('/thing', { password: this.password }, context),
-        contents: () => [this.password],
         busy: 'Saving…',
         empty,
         tell: (outcome) => told.push(outcome),
+        savesNothing: savesNothing ? () => [this.password] : undefined,
         ...extra,
       });
     }
@@ -134,41 +138,74 @@ describe('createFormRequest', () => {
     expect(last()).toEqual({ kind: 'saved', result: null });
   });
 
-  it('savedEarlier: typed on after a lost answer, and the first try had worked', () => {
-    const { host, request } = form();
+  it.each([
+    ['setup and reset', { answersWithSignIn: true }],
+    ['sign in', { savesNothing: true }],
+    ['the check in Account', { savesNothing: true, withSession: true }],
+  ])('never sends a replaced password again after a lost answer: %s', (_, extra) => {
+    const { host, request } = form(extra);
 
-    const first = loseOne(request);
+    loseOne(request);
     host.password = 'second';
     request.submit();
-    const repeat = sent();
+    const next = sent();
 
-    // The open try goes again as it was; the new contents are not sent.
-    expect(repeat.request.body).toEqual(first.request.body);
+    expect(next.request.body).toEqual({ password: 'second' });
 
-    repeat.flush(null);
+    next.flush(null);
 
     server.expectNone('/api/thing');
-    expect(last()).toEqual({ kind: 'savedEarlier' });
-    expect(empty).toHaveBeenCalled();
+    expect(last()).toEqual({ kind: 'saved', result: null });
   });
 
-  it('sends what was typed on once the open try turns out refused', () => {
+  it('setup and reset send what is typed now under the number of the open try', () => {
     const { host, request } = form({ answersWithSignIn: true });
 
     const first = loseOne(request);
     host.password = 'second';
     request.submit();
+    const next = sent();
 
-    // A wrong code of setup or reset: 429 without a time.
-    refuse(sent(), 429, 'too_many_attempts');
-    const next = server.expectOne('/api/thing');
+    expect(numberOf(next)).toBe(numberOf(first));
 
-    expect(next.request.body).toEqual({ password: 'second' });
-    expect(numberOf(next)).not.toBe(numberOf(first));
+    // The server kept the first try, so it had been saved with the earlier password.
+    refuse(next, 409, 'request_number_used');
 
-    next.flush(null);
+    expect(last()).toEqual({ kind: 'savedEarlier' });
+    expect(empty).toHaveBeenCalled();
+  });
 
-    expect(last()).toEqual({ kind: 'saved', result: null });
+  it('a form that saves nothing gives other values a number of their own', () => {
+    const { host, request } = form({ savesNothing: true });
+
+    const first = loseOne(request);
+    host.password = 'second';
+    request.submit();
+
+    expect(numberOf(sent())).not.toBe(numberOf(first));
+  });
+
+  it('a pause drops the open try of a sign-in, so typing anything does not answer it', () => {
+    const { request } = form({ savesNothing: true, pause: { limit: 'signIn' } });
+
+    const first = loseOne(request);
+    request.pause(1);
+    vi.advanceTimersByTime(1_001);
+
+    request.submit();
+
+    expect(numberOf(sent())).not.toBe(numberOf(first));
+  });
+
+  it('after 15 minutes a refusal no longer says that the open try was not saved', () => {
+    const { request } = form({ answersWithSignIn: true });
+
+    loseOne(request);
+    vi.advanceTimersByTime(15 * 60_000);
+    request.submit();
+    refuse(sent(), 409, 'already_set_up');
+
+    expect(last()).toMatchObject({ kind: 'refused', afterNoAnswer: true });
   });
 
   it('answerLost for a lost database and a busy first try, notReached claiming nothing', () => {
@@ -244,14 +281,12 @@ describe('createFormRequest', () => {
   ])(
     'savedEarlier: setup and reset answered with %i after a lost answer',
     (status, code, header) => {
-      const { host, request } = form({ answersWithSignIn: true });
+      const { request } = form({ answersWithSignIn: true });
 
       loseOne(request);
-      host.password = 'second';
       request.submit();
       refuse(sent(), status, code, header);
 
-      server.expectNone('/api/thing');
       expect(last()).toEqual({ kind: 'savedEarlier' });
     },
   );

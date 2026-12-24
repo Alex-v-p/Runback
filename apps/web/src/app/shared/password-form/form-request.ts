@@ -8,13 +8,19 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { Observable, catchError, of, tap, throwError, timeout } from 'rxjs';
+import { Observable, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
 import { ApiError, NO_ANSWER } from '../../core/api/api-error';
-import { createChange, earlierTryIn } from '../../core/api/change';
+import { earlierTryIn, saysNothingOfEarlierTry } from '../../core/api/change';
 import type { components } from '../../core/api/generated/schema';
-import { QUIET_CHANGE, SAVED_CODE } from '../../core/api/request-number';
+import {
+  NUMBER_USED_CODE,
+  QUIET_CHANGE,
+  REQUEST_NUMBER,
+  RESULT_KEPT_FOR_MS,
+  newRequestNumber,
+} from '../../core/api/request-number';
 import { ERROR_TEXT } from '../../core/format/errors';
 import type { Report } from '../../core/messages/report';
 import { formatReference } from '../../core/messages/save-failure';
@@ -65,10 +71,10 @@ export interface FormRequestOptions<Result> {
   send: (context: HttpContext) => Observable<Result>;
 
   /**
-   * Every value `send` takes from the form. A press with other values after a lost answer is a
-   * change in the form, which `createChange` has its rule for.
+   * Only for a form that saves nothing (Sign in, the check in Account): every value `send` reads.
+   * Other values than in a try without an answer are then simply a new request.
    */
-  contents: () => readonly string[];
+  savesNothing?: () => readonly string[];
 
   /** What the button reads meanwhile, such as "Signing in…". */
   busy: string;
@@ -137,7 +143,12 @@ export interface FormRequest<Result> {
 
 /**
  * The sending of a form before sign-in or in Account: one press at a time and one true outcome.
- * Request numbers and tries without an answer are `createChange`'s. Needs an injection context.
+ * Needs an injection context.
+ *
+ * Not `createChange`: that sends an unanswered try again as it was, and a password the owner has
+ * replaced on screen must never be sent again. Here every press sends what the form says now. After
+ * a lost answer it goes under the same number, so the server either does it, gives the kept answer,
+ * or says that the number was used for something else: the earlier values were saved.
  */
 export function createFormRequest<Result>(
   options: FormRequestOptions<Result>,
@@ -145,42 +156,25 @@ export function createFormRequest<Result>(
   const api = inject(ApiClient);
   const session = inject(SessionState);
 
-  const contentsNow = () => JSON.stringify(options.contents());
+  let number = newRequestNumber();
 
-  // What the form held at the last press, and in the request that was answered last.
-  let pressedWith: string | null = null;
-  let answeredWith: string | null = null;
+  // The try under `number` that got no answer; `contents` only for a form that saves nothing.
+  let open: { since: number; contents: string | null } | null = null;
 
-  // Nobody can say whether an earlier try was saved, and the form was sent on regardless.
+  // Nobody can say whether an earlier try was saved, and the server can't be asked any more.
   let maybeSaved = false;
 
-  const change = createChange(
-    (context) => {
-      const sentWith = contentsNow();
+  const contentsNow = () =>
+    options.savesNothing ? JSON.stringify(options.savesNothing()) : null;
 
-      // Quiet: a new look at the library has no session before sign-in or after a password change.
-      return options.send(context.set(QUIET_CHANGE, true)).pipe(
-        tap(() => (answeredWith = sentWith)),
-        catchError((error: unknown) =>
-          throwError(() => (options.answersWithSignIn ? ofSetupOrReset(error) : error)),
-        ),
-      );
-    },
-    // A password form sent twice makes nothing twice, so an unknown result doesn't lock it: the
-    // owner must always be able to get in. What is known to be saved is not sent over.
-    (earlier) => {
-      maybeSaved ||= earlier.kind === 'unknown';
-
-      return of(earlier.kind === 'unknown');
-    },
-  );
+  const startAnew = () => {
+    number = newRequestNumber();
+    open = null;
+  };
 
   const sending = signal(false);
   const secondsLeft = signal(0);
   const outcome = signal<FormOutcome<Result> | null>(null);
-
-  // A try got no answer and nothing has settled it: for the words when Runback is away.
-  let unanswered = false;
 
   let ticking: ReturnType<typeof setInterval> | undefined;
   let left = false;
@@ -217,7 +211,7 @@ export function createFormRequest<Result>(
 
   /** Stays waiting: the page is about to be left, and a second press would be a new change. */
   const succeed = (result: FormOutcome<Result>) => {
-    unanswered = false;
+    startAnew();
     maybeSaved = false;
     pressedWith = null;
 
@@ -226,6 +220,15 @@ export function createFormRequest<Result>(
     }
 
     tell(result);
+  };
+
+  /** A pause empties the password, so the try that held it is not to be answered any more. */
+  const forgetWhatWasTyped = () => {
+    if (options.savesNothing) {
+      startAnew();
+    }
+
+    options.pause?.started?.();
   };
 
   const pause = (seconds: number) => {
@@ -255,19 +258,42 @@ export function createFormRequest<Result>(
 
     clearInterval(ticking);
     secondsLeft.set(seconds);
-    options.pause.started?.();
+    forgetWhatWasTyped();
     ticking = setInterval(count, 1000);
   };
 
-  const failedWith = (error: unknown) => {
+  const failedWith = (error: unknown, contents: string | null) => {
     if (!(error instanceof ApiError) || error.code === NO_ANSWER) {
-      unanswered = true;
+      open = { since: open?.since ?? Date.now(), contents };
       release({ kind: 'answerLost', repeatable: true });
 
       return;
     }
 
+    const { code, status, retryAfterSeconds } = error;
     const earlier = earlierTryIn(error);
+
+    // Setup and reset check the password to answer a repeat, so these come only after a first try
+    // that worked. A number used for other values says the same.
+    const workedBefore =
+      options.answersWithSignIn &&
+      (code === NUMBER_USED_CODE ||
+        code === 'sign_in_failed' ||
+        (status === 429 && retryAfterSeconds !== null));
+
+    if (workedBefore) {
+      succeed({ kind: 'savedEarlier' });
+
+      return;
+    }
+
+    if (earlier && options.savesNothing) {
+      // Nothing was saved by it, so trying again as something new is all there is to do.
+      startAnew();
+      release({ kind: 'answerLost', repeatable: true });
+
+      return;
+    }
 
     if (earlier?.kind === 'savedWithoutAnswer') {
       succeed({ kind: 'savedEarlier' });
@@ -276,16 +302,25 @@ export function createFormRequest<Result>(
     }
 
     if (earlier) {
-      unanswered = true;
+      // In a session the number also counts as used after signing in again, so it proves nothing.
+      startAnew();
+      maybeSaved = true;
       release({ kind: 'answerLost', repeatable: false });
 
       return;
     }
 
-    const { code, status } = error;
-    const afterNoAnswer = error.afterNoAnswer || maybeSaved;
+    // An answer about this number says that the open try wasn't saved, while the server still has
+    // results of that time. A wrong setup or reset code is such an answer, also as 429.
+    const answersForNumber =
+      !saysNothingOfEarlierTry(error) || (options.answersWithSignIn === true && status === 429);
+    const afterNoAnswer =
+      maybeSaved ||
+      (open !== null && (!answersForNumber || Date.now() - open.since >= RESULT_KEPT_FOR_MS));
 
-    unanswered = afterNoAnswer;
+    if (answersForNumber && !afterNoAnswer) {
+      open = null;
+    }
 
     if (status === 401 && options.withSession) {
       // The session was marked with its reason before this was heard of.
@@ -297,13 +332,13 @@ export function createFormRequest<Result>(
     }
 
     if (status === 429 && options.pause) {
-      const seconds = error.retryAfterSeconds;
+      const seconds = retryAfterSeconds;
       const limit = options.pause.limit;
 
       if (seconds) {
         pause(seconds);
       } else {
-        options.pause.started?.();
+        forgetWhatWasTyped();
       }
 
       release({ kind: 'paused', limit, seconds, afterNoAnswer });
@@ -315,15 +350,20 @@ export function createFormRequest<Result>(
   };
 
   const send = () => {
-    change.run().subscribe({
-      // The answer may be that of an earlier press, sent again, with what the form held then.
-      next: (result) =>
-        succeed(
-          answeredWith === pressedWith ? { kind: 'saved', result } : { kind: 'savedEarlier' },
-        ),
+    const contents = contentsNow();
+
+    if (open && contents !== open.contents) {
+      startAnew();
+    }
+
+    // Quiet: a new look at the library has no session before sign-in or after a password change.
+    const context = new HttpContext().set(REQUEST_NUMBER, number).set(QUIET_CHANGE, true);
+
+    options.send(context).subscribe({
+      next: (result) => succeed({ kind: 'saved', result }),
       error: (error: unknown) => {
         if (!left) {
-          failedWith(error);
+          failedWith(error, contents);
         }
       },
     });
@@ -349,19 +389,9 @@ export function createFormRequest<Result>(
         .get('/health')
         .pipe(timeout(HEALTH_TIMEOUT_MS))
         .subscribe({
-          next: () => {
-            if (left) {
-              return;
-            }
-
-            if (pressedWith !== null && pressedWith !== contentsNow()) {
-              change.contentsChanged();
-            }
-
-            pressedWith = contentsNow();
-            send();
-          },
-          error: () => release({ kind: 'notReached', afterNoAnswer: unanswered }),
+          next: () => !left && send(),
+          error: () =>
+            release({ kind: 'notReached', afterNoAnswer: open !== null || maybeSaved }),
         });
     },
 
@@ -371,25 +401,6 @@ export function createFormRequest<Result>(
 
     ready: () => sending.set(false),
   };
-}
-
-/**
- * Setup and reset check the password to answer a repeat, so "wrong password" or the pause of
- * signing in can only come after a first try that worked. A wrong code is refused with 429 too,
- * without a time: that is an answer about the try, not one that leaves it open.
- */
-function ofSetupOrReset(error: unknown): unknown {
-  if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 429)) {
-    return error;
-  }
-
-  const { code, title, detail, correlationId, retryAfterSeconds } = error;
-
-  if (code === 'sign_in_failed' || retryAfterSeconds !== null) {
-    return new ApiError(409, SAVED_CODE, title, detail, correlationId);
-  }
-
-  return error.status === 429 ? new ApiError(400, code, title, detail, correlationId) : error;
 }
 
 /** The lines that are the same on every form; null when the page has its own words. */
