@@ -18,7 +18,7 @@ from runback.core.errors import NotFound
 from runback.core.pagination import Page
 from runback.documents.models import DocumentInfo, ImageInfo
 from runback.games.models import DateOrigin, DatePrecision, GameAssignment, Recording
-from runback.library.availability import Availability, availability, is_hidden, removed_sources
+from runback.library.availability import Availability, availability, removed_sources
 from runback.library.filters import (
     ItemFilters,
     Place,
@@ -231,7 +231,8 @@ def load_items(db: Session, entry_ids: Sequence[UUID]) -> list[LibraryItem]:
                 DocumentInfo,
                 GameAssignment,
                 availability().label("availability"),
-                is_hidden().label("hidden"),
+                # A file of a stopped source keeps the mark until `LibraryItem` says why it is out of use.
+                (Entry.hidden_at.is_not(None) | Entry.source_id.in_(removed_sources())).label("hidden"),
                 recorded_year().label("year"),
             )
         )

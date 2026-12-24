@@ -15,13 +15,14 @@ from runback.demo.service import (
     ensure_sources_match_mode,
 )
 from tests.conftest import FIXTURES
+from tests.demo.volume import new_demo_volume
 
 ANSWER_KEYS = {"expected.json", "labels.json", "manifest.json"}
 
 
 @pytest.fixture
 def sources(stores: Path) -> Path:
-    return stores / "sources"
+    return new_demo_volume(stores / "sources")
 
 
 def tree(sources: Path) -> dict[str, int | None]:
@@ -118,7 +119,7 @@ def test_an_interrupted_build_is_finished_by_the_next_one(sources: Path, monkeyp
 
     fresh = sources.parent / "fresh"
     fresh.mkdir()
-    build_demo_library(fresh, FIXTURES, "mixed-smb")
+    build_demo_library(new_demo_volume(fresh), FIXTURES, "mixed-smb")
 
     assert interrupted_tree == tree(fresh)
 
@@ -140,7 +141,8 @@ def test_nothing_is_built_for_a_real_library(sources: Path, monkeypatch):
     monkeypatch.setattr(service, "build_demo_library", pytest.fail)
 
     assert main() == 0
-    assert list(sources.iterdir()) == []
+    assert not (sources / MARKER_NAME).exists()
+    assert not (sources / "Recordings").exists()
 
 
 def test_a_demo_starts_on_its_own_library_only(sources: Path, monkeypatch):
@@ -175,6 +177,8 @@ def test_a_real_library_starts_on_mounted_recordings_only(sources: Path, monkeyp
 def test_a_real_library_refuses_a_sources_folder_that_does_not_exist(sources: Path, monkeypatch):
     monkeypatch.setenv("RUNBACK_MODE", "real")
     monkeypatch.setenv("RUNBACK_HOST_SOURCES", "true")
+    # The folder itself, not the new demo volume that the fixture made of it.
+    (sources / ".runback-demo-volume").unlink()
     sources.rmdir()
 
     with pytest.raises(StartupRefused, match="does not exist"):

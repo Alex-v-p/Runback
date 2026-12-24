@@ -24,7 +24,7 @@ from runback.documents.recognition import recognise_text
 from runback.documents.work import ReadPayload, queue_reading
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
 from runback.sources.models import Content, Dataset, Entry, Source
-from runback.sources.service import REASON_BY_FILE_ERROR, open_content
+from runback.sources.service import REASON_BY_FILE_ERROR, open_content, switched_off
 
 __all__ = [
     "Availability",
@@ -42,6 +42,9 @@ __all__ = [
 
 Availability = Literal["available", "offline", "denied", "missing", "changed", "unreadable", "unknown"]
 
+# Read errors of a picture that may still open in the browser (rule 28): it is not "Couldn't be read".
+UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
+
 UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "offline": (503, "The folder with this file is offline."),
     "denied": (403, "The app is not allowed to read this file."),
@@ -49,6 +52,8 @@ UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "changed": (409, "This file changed. It shows again after the next scan."),
     "unreadable": (503, "This file could not be read just now."),
     "unknown": (409, "This file is not ready yet."),
+    "source_removed": (403, "You stopped using the source of this file."),
+    "left_out": (403, "You left this file out."),
 }
 
 
@@ -87,6 +92,9 @@ def find_entry(db: Session, entry_id: UUID) -> Entry:
 
 def open_original(db: Session, entry: Entry) -> ContentHandle:
     """An available location with the entry's bytes. Raises an `AppError` that says why not."""
+    if reason_off := switched_off(db, entry):
+        raise _cannot_open(reason_off)
+
     if entry.content_id is None:
         reason: str = _entry_availability(db, entry)
         reason = "unknown" if reason == "available" else reason
@@ -107,6 +115,10 @@ def open_file(handle: ContentHandle) -> BinaryIO:
 
 
 def describe_availability(db: Session, entry: Entry) -> Availability:
+    # The API has no word of its own for this yet; the state of the file says which it is.
+    if switched_off(db, entry):
+        return "denied"
+
     if entry.content_id is None:
         return _entry_availability(db, entry)
 

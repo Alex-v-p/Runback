@@ -53,6 +53,7 @@ from runback.moments import models as moments_models
 from runback.moments import routes as moments_routes
 from runback.sources import jobs as sources_jobs
 from runback.sources import models as sources_models
+from runback.sources import routes_availability as sources_routes_availability
 from runback.sources import routes_files as sources_routes_files
 from runback.sources import routes_questions as sources_routes_questions
 from runback.sources import routes_scans as sources_routes_scans
@@ -80,6 +81,7 @@ ROUTERS: list[APIRouter] = [
     activity_routes.router,
     jobs_routes.router,
     sources_routes_scans.router,
+    sources_routes_availability.router,
     sources_routes_questions.router,
     sources_routes_files.router,
     # Last: `/sources/{source_id}` would also catch `/sources/matches` and the like.

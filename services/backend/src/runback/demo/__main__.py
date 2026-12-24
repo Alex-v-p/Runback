@@ -13,7 +13,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     settings = get_settings()
 
-    if settings.mode != "demo":
+    if settings.mode != "demo" or settings.host_sources:
         logger.info("Not a demo library: nothing to build")
         return 0
 

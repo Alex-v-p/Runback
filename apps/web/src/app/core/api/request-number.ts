@@ -5,12 +5,22 @@
 
 import { HttpContextToken } from '@angular/common/http';
 
-// ASSUMPTION(D44): the header's name. The server ignores it until it keeps results by number.
 export const REQUEST_NUMBER_HEADER = 'X-Request-Number';
 
-// ASSUMPTION(D44): while the server ignores the number, repeating a change that got no answer
-// could do it twice, so it is neither offered nor done by itself.
-export const SERVER_KEEPS_REQUEST_NUMBERS = false;
+/** The server answers a repeated number with what the first try did, so a repeat is safe. */
+export const SERVER_KEEPS_REQUEST_NUMBERS = true;
+
+/** How long the server keeps a result; a repeat after that would be done again. */
+export const RESULT_KEPT_FOR_MS = 15 * 60_000;
+
+/** The change was made, but its answer is lost. */
+export const SAVED_CODE = 'request_saved';
+
+/** Nobody can say any more whether the change was made. */
+export const UNKNOWN_CODE = 'request_result_unknown';
+
+/** Also unknown: the number was sent before with other contents, or by another sign-in. */
+export const NUMBER_USED_CODE = 'request_number_used';
 
 /** The number of a press; a change without one gets a new number. */
 export const REQUEST_NUMBER = new HttpContextToken<string | null>(() => null);

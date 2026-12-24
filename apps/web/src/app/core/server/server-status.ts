@@ -45,11 +45,23 @@ export class ServerStatus {
       clearTimeout(this.nextCheck);
       this.pendingCheck?.unsubscribe();
     });
-    this.check();
+    this.tryNow();
   }
 
-  /** Also behind "Try now". */
+  /**
+   * After another request failed. Once Runback is known to be away, or while a try runs, this does
+   * nothing: only the own tries move the countdown.
+   */
   check(): void {
+    const isTrying = this.pendingCheck !== undefined && !this.pendingCheck.closed;
+
+    if (!this.isAway() && !isTrying) {
+      this.tryNow();
+    }
+  }
+
+  /** "Try now", and the tries that come by themselves. */
+  tryNow(): void {
     clearTimeout(this.nextCheck);
 
     // No countdown while a try is running.
@@ -82,7 +94,7 @@ export class ServerStatus {
   }
 
   private checkAfter(delay: number): void {
-    this.nextCheck = setTimeout(() => this.check(), delay);
+    this.nextCheck = setTimeout(() => this.tryNow(), delay);
   }
 }
 

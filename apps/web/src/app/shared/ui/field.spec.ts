@@ -39,4 +39,26 @@ describe('Field', () => {
     expect(first.join('')).toContain('201');
     expect(spoken()).toEqual(first);
   });
+
+  it('grows with its text up to the given height', async () => {
+    const fixture = TestBed.createComponent(Field);
+    const height = (scrollHeight: number) =>
+      vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(scrollHeight);
+    const textarea = () => fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    height(120);
+    fixture.componentRef.setInput('label', 'Note');
+    fixture.componentRef.setInput('lines', 3);
+    fixture.componentRef.setInput('growTo', 400);
+    fixture.componentRef.setInput('value', 'a');
+    await fixture.whenStable();
+
+    expect(textarea().style.height).toBe('120px');
+
+    height(900);
+    fixture.componentRef.setInput('value', 'b');
+    await fixture.whenStable();
+
+    expect(textarea().style.height).toBe('400px');
+  });
 });

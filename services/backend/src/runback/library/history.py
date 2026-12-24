@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER, record
 from runback.activity.undo import UNDO_KEY_PREFIX
+from runback.activity.words.base import clock_text
 from runback.core.db import Json
+
+__all__ = ["Change", "changed_fields", "clock_text", "record_change"]
 
 # before, after
 type Change = tuple[Any, Any]
@@ -62,11 +65,3 @@ def changed_fields(row: Any, values: Mapping[str, Any]) -> dict[str, Change]:
     return {
         name: (getattr(row, name), value) for name, value in values.items() if getattr(row, name) != value
     }
-
-
-def clock_text(position_ms: int) -> str:
-    """1:02:03, or 2:03 below an hour."""
-    minutes, seconds = divmod(position_ms // 1000, 60)
-    hours, minutes = divmod(minutes, 60)
-
-    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"

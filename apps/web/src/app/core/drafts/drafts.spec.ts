@@ -63,4 +63,20 @@ describe('Drafts', () => {
     expect(drafts().list()).toEqual([]);
     expect(localStorage.getItem('runback.theme')).toBe('light');
   });
+
+  it('does not start the 30 days anew when the same text is kept again', () => {
+    drafts().keep('note:1', 'Your note', { note: 'Old' });
+    vi.advanceTimersByTime(29 * DAY_MS);
+    drafts().keep('note:1', 'Your note', { note: 'Old' });
+    vi.advanceTimersByTime(2 * DAY_MS);
+
+    expect(drafts().read('note:1')).toBeNull();
+
+    drafts().keep('note:2', 'Your note', { note: 'First' });
+    vi.advanceTimersByTime(29 * DAY_MS);
+    drafts().keep('note:2', 'Your note', { note: 'Typed on' });
+    vi.advanceTimersByTime(2 * DAY_MS);
+
+    expect(drafts().read('note:2')).not.toBeNull();
+  });
 });

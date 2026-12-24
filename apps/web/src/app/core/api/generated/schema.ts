@@ -1998,6 +1998,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/sources/files/{entry_id}/read-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Check File Read
+     * @description Looks at the real file, for a few seconds at most.
+     */
+    get: operations['check_file_read'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/sources/files/{entry_id}/versions': {
     parameters: {
       query?: never;
@@ -5304,6 +5324,53 @@ export interface components {
       source_name: string | null;
       /** Title */
       title: string;
+    };
+    /** ReadCheckOut */
+    ReadCheckOut: {
+      /** Change */
+      change: ('looked_at' | 'not_looked_at') | null;
+      /** Content Id */
+      content_id: string | null;
+      /**
+       * Entry Id
+       * Format: uuid
+       * @description The record that stays, also when a joined number was asked for.
+       */
+      entry_id: string;
+      /**
+       * From Entry Id
+       * @description Where it is read from: the file, or a place with the same bytes.
+       */
+      from_entry_id: string | null;
+      /** May Read */
+      may_read: boolean;
+      /**
+       * Reason
+       * @description Why not.
+       */
+      reason:
+        | (
+            | 'source_removed'
+            | 'left_out'
+            | 'not_allowed'
+            | 'cant_be_reached'
+            | 'no_longer_in_folder'
+            | 'not_checked_yet'
+            | 'file_changed'
+            | 'still_recording'
+            | 'not_ready'
+            | 'couldnt_be_read'
+            | 'locked'
+            | 'cant_open_here'
+            | 'after_end'
+            | 'in_damaged_part'
+            | 'damaged_ending'
+            | 'perhaps_moved'
+            | 'hidden'
+          )
+        | null;
+      /** Waits For Confirmation */
+      waits_for_confirmation: boolean;
     };
     /** RecentItem */
     RecentItem: {
@@ -10610,6 +10677,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['FileVersionsOut'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  check_file_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        entry_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReadCheckOut'];
         };
       };
       /** @description The request failed. */

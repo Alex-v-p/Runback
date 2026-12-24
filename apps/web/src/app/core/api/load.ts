@@ -34,6 +34,12 @@ export interface Load<Value> {
 
   /** For another subject, such as another search: forgets what is shown. */
   restart(): void;
+
+  /**
+   * After a save of the page itself: an answer that is on its way may be older than the save, so it
+   * is dropped and asked for again. Does nothing while nothing is on its way.
+   */
+  outdate(): void;
 }
 
 export interface LoadOptions<Value> {
@@ -185,6 +191,13 @@ export function createLoad<Value>(
     error: error.asReadonly(),
     loadedAt: loadedAt.asReadonly(),
     reload: () => untracked(() => start(true)),
+    outdate: () =>
+      untracked(() => {
+        if (pending) {
+          pending.unsubscribe();
+          send();
+        }
+      }),
     restart: () =>
       untracked(() => {
         value.set(undefined);

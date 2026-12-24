@@ -5,6 +5,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { ApiClient } from '../../core/api/api-client';
 import { ApiError } from '../../core/api/api-error';
 import { createChange } from '../../core/api/change';
+import { SAVED_CODE } from '../../core/api/request-number';
 import type { components } from '../../core/api/generated/schema';
 import { Messages } from '../../core/messages/messages';
 import { placeWords } from './place-words';
@@ -42,6 +43,9 @@ export class BookmarkActions {
 
   private readonly removing = signal<ReadonlySet<string>>(new Set());
 
+  /** The files whose bookmark is on its way. */
+  private readonly saving = new Set<string>();
+
   /** While its removal is on its way. */
   isRemoving(id: string): boolean {
     return this.removing().has(id);
@@ -52,9 +56,17 @@ export class BookmarkActions {
     const change = createChange((context) =>
       this.api.post<BookmarkChange>('/library/bookmarks', { entry_id: entryId }, context),
     );
-    const attempt = () =>
+    const attempt = () => {
+      // A second press while the first runs is the same one.
+      if (this.saving.has(entryId)) {
+        return;
+      }
+
+      this.saving.add(entryId);
+
       change.run().subscribe({
         next: ({ event_id }) => {
+          this.saving.delete(entryId);
           changed?.();
           this.messages.worked('Saved to bookmarks', {
             undo: event_id
@@ -70,15 +82,23 @@ export class BookmarkActions {
               : undefined,
           });
         },
-        error: (error: unknown) =>
+        error: (error: unknown) => {
+          this.saving.delete(entryId);
+
+          if (error instanceof ApiError && error.code === SAVED_CODE) {
+            changed?.();
+          }
+
           this.messages.saveFailed(error, {
             what: 'The bookmark',
             failed: `${fileName} wasn’t bookmarked.`,
             detail: 'Runback couldn’t save this bookmark.',
             retry: attempt,
             subject: `bookmark ${entryId}`,
-          }),
+          });
+        },
       });
+    };
 
     attempt();
   }
@@ -118,7 +138,7 @@ export class BookmarkActions {
           this.markRemoving(id, false);
 
           // Gone already, which is what was asked; there is no change of ours to undo.
-          if (error instanceof ApiError && error.status === 404) {
+          if (error instanceof ApiError && (error.status === 404 || error.code === SAVED_CODE)) {
             done(null);
 
             return;

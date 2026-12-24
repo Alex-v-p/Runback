@@ -23,6 +23,7 @@ from runback.sources.models import Content, ContentMatch, Dataset, Entry, ScanRu
 from runback.sources.questions import confirm_question
 from runback.sources.registration import register_demo_sources
 from runback.sources.scan_requests import ScanRequest, request_scan
+from tests.demo.volume import new_demo_volume
 
 RECORDINGS = "Recordings"
 ARCHIVE = "Recordings-Archive"
@@ -224,7 +225,7 @@ def shares(db: Session, stores: Path, run_jobs, monkeypatch: pytest.MonkeyPatch)
     """Both demo shares, registered but not scanned. Every file is an hour old."""
     root = stores / "sources"
     settings = get_settings()
-    build_demo_library(root, settings.demo_fixtures_dir, "mixed-smb")
+    build_demo_library(new_demo_volume(root), settings.demo_fixtures_dir, "mixed-smb")
     library = Library(db, root, run_jobs)
 
     for file in root.rglob("*"):

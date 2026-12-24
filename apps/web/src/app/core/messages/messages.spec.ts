@@ -132,13 +132,41 @@ describe('Messages', () => {
     expect(messages.messages()[0].actions.map((action) => action.label)).toEqual(['Show it']);
   });
 
-  // ASSUMPTION(D44): repeating could do it twice while the server ignores the request number.
-  it('offers nothing after no answer, and does not promise that nothing is done twice', () => {
+  it('offers Try again after no answer, and says that nothing is done twice', () => {
     const error = new ApiError(0, NO_ANSWER, 'x', 'x');
 
     messages.saveFailed(error, { what: 'Your note', detail: 'detail', retry: () => undefined });
 
-    expect(texts()).toEqual(['Runback didn’t answer in time.']);
-    expect(messages.messages()[0].actions).toEqual([]);
+    expect(texts()).toEqual(['Runback didn’t answer in time. Try again; nothing is done twice.']);
+    expect(messages.messages()[0].actions.map((action) => action.label)).toEqual(['Try again']);
+  });
+
+  it.each([
+    { code: 'request_saved', kind: 'worked' },
+    { code: 'request_result_unknown', kind: 'failed' },
+    { code: 'request_number_used', kind: 'failed' },
+  ])('never says "wasn’t saved" or offers a repeat for $code', ({ code, kind }) => {
+    const error = new ApiError(409, code, 'x', 'x');
+
+    messages.saveFailed(error, { what: 'Your note', detail: 'detail', retry: () => undefined });
+
+    expect(texts()[0]).not.toContain('wasn’t saved');
+    expect(messages.messages()[0]).toMatchObject({ kind, actions: [] });
+  });
+
+  it('does not say "wasn’t saved" when the sign-in ended after a try without an answer', () => {
+    const error = new ApiError(401, 'not_signed_in', 'x', 'x').asLaterTry();
+
+    messages.saveFailed(error, { what: 'Your note', detail: 'detail', retry: () => undefined });
+
+    expect(texts()[0]).toContain('can’t say whether');
+  });
+
+  it('takes changed_elsewhere as changed on another device', () => {
+    const error = new ApiError(409, 'changed_elsewhere', 'x', 'x');
+
+    messages.saveFailed(error, { what: 'x', detail: 'x', retry: () => undefined });
+
+    expect(texts()[0]).toContain('changed on another device');
   });
 });

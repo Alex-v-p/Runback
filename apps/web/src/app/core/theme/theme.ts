@@ -26,8 +26,7 @@ export class Theme {
 
   private readonly deviceIsLight = signal(this.deviceQuery?.matches ?? false);
 
-  // ASSUMPTION(BE1): the server answers `system` for a new account, but a new account is dark.
-  // The account's preference is connected in a later step.
+  // Until the account's choice is here: the last one of this device, and dark on a new one.
   private readonly chosen = signal<ThemeChoice>(this.remembered() ?? 'dark');
 
   readonly choice = this.chosen.asReadonly();

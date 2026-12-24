@@ -44,12 +44,40 @@ describe('ServerStatus', () => {
     expect(hanging.cancelled).toBe(true);
   });
 
-  it('replaces a check that is still pending', () => {
+  it('leaves a try that runs alone when another request fails', () => {
     const serverStatus = TestBed.inject(ServerStatus);
     const server = TestBed.inject(HttpTestingController);
     const first = server.expectOne('/api/health');
 
     serverStatus.check();
+
+    expect(first.cancelled).toBe(false);
+    server.expectNone('/api/health');
+  });
+
+  it('does not count another failed request as a try while Runback is away', () => {
+    vi.useFakeTimers();
+
+    const serverStatus = TestBed.inject(ServerStatus);
+    const server = TestBed.inject(HttpTestingController);
+
+    server.expectOne('/api/health').error(new ProgressEvent('error'));
+
+    const next = serverStatus.nextTryAt();
+
+    vi.advanceTimersByTime(1_000);
+    serverStatus.check();
+
+    server.expectNone('/api/health');
+    expect(serverStatus.nextTryAt()).toBe(next);
+  });
+
+  it('replaces a try that is still pending on Try now', () => {
+    const serverStatus = TestBed.inject(ServerStatus);
+    const server = TestBed.inject(HttpTestingController);
+    const first = server.expectOne('/api/health');
+
+    serverStatus.tryNow();
 
     expect(first.cancelled).toBe(true);
     server.expectOne('/api/health');
@@ -72,7 +100,7 @@ describe('ServerStatus', () => {
       fail();
     }
 
-    serverStatus.check();
+    serverStatus.tryNow();
 
     // No countdown while the try is running.
     expect(serverStatus.nextTryAt()).toBeNull();

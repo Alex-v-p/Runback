@@ -335,6 +335,151 @@ describe('BookmarkForm', () => {
     expect(TestBed.inject(Drafts).read('bookmark:b7')?.fields['title']).toBe('Second name');
   });
 
+  describe('typed on after a lost answer', () => {
+    const post = () => requests().expectOne({ method: 'POST', url: '/api/library/bookmarks' });
+    const patch = (id: string) => requests().expectOne(`/api/library/bookmarks/${id}`);
+    const look = () =>
+      requests().expectOne((each) => each.method === 'GET' && each.url.endsWith('/bookmarks'));
+    const lost = new ProgressEvent('error');
+    const made = {
+      id: 'b7',
+      content_id: 'c1',
+      position_ms: 4_356_000,
+      page_number: null,
+      title: 'Red wardn',
+      note: null,
+    };
+
+    /** A new bookmark whose answer is lost, corrected and saved again: its repeat. */
+    async function corrected() {
+      const form = await opened({ ...bookmark, id: null });
+
+      await form.type('Red wardn');
+      await form.press('Save');
+      post().error(lost);
+      await form.type('Red warden');
+      await form.press('Save');
+
+      const repeat = post();
+
+      expect(repeat.request.body).toMatchObject({ title: 'Red wardn' });
+
+      return { ...form, repeat };
+    }
+
+    const refuse = (request: ReturnType<typeof post>, code: string, status = 409) =>
+      request.flush({ code }, { status, statusText: 'x' });
+
+    it('changes the bookmark that the first try made', async () => {
+      const { element, closed, repeat } = await corrected();
+
+      repeat.flush({ bookmark: made, event_id: 'e1' });
+
+      const change = patch('b7');
+
+      expect(change.request.method).toBe('PATCH');
+      expect(change.request.body).toEqual({ title: 'Red warden' });
+      change.flush({ bookmark: { id: 'b7' }, event_id: 'e2' });
+
+      expect(element.textContent).not.toContain('There is already a bookmark');
+      expect(closed).toHaveBeenCalledTimes(1);
+      expect(TestBed.inject(Drafts).list()).toEqual([]);
+    });
+
+    it('makes it with the new text when the first try had saved nothing', async () => {
+      const { repeat } = await corrected();
+
+      refuse(repeat, 'internal', 500);
+
+      expect(post().request.body).toMatchObject({ title: 'Red warden' });
+    });
+
+    it('keeps everything while the first try still runs', async () => {
+      const { fixture, element, closed, repeat } = await corrected();
+
+      refuse(repeat, 'request_still_running', 503);
+      await fixture.whenStable();
+
+      requests().expectNone('/api/library/bookmarks');
+      expect(element.textContent).toContain('didn’t answer in time');
+      expect(element.querySelector('input')!.value).toBe('Red warden');
+      expect(closed).not.toHaveBeenCalled();
+    });
+
+    it.each(['request_saved', 'request_result_unknown'])(
+      'looks which one it is after %s, and changes that',
+      async (code) => {
+        const { repeat } = await corrected();
+
+        refuse(repeat, code);
+        look().flush({ items: [made], next_cursor: null, total: 1 });
+
+        expect(patch('b7').request.body).toEqual({ title: 'Red warden' });
+      },
+    );
+
+    it('makes it when nobody could say and it is not there', async () => {
+      const { repeat } = await corrected();
+
+      refuse(repeat, 'request_result_unknown');
+      look().flush({ items: [], next_cursor: null, total: 0 });
+
+      expect(post().request.body).toMatchObject({ title: 'Red warden' });
+    });
+
+    it('does not write over the bookmark of another device', async () => {
+      const { fixture, element, repeat } = await corrected();
+
+      refuse(repeat, 'request_result_unknown');
+      look().flush({ items: [{ ...made, title: 'Theirs' }], next_cursor: null, total: 1 });
+      refuse(post(), 'already_bookmarked');
+      await fixture.whenStable();
+
+      expect(element.textContent).toContain('There is already a bookmark');
+    });
+
+    it('sends nothing when it cannot look', async () => {
+      const { fixture, element, repeat } = await corrected();
+
+      refuse(repeat, 'request_result_unknown');
+      look().error(lost);
+      await fixture.whenStable();
+
+      requests().expectNone('/api/library/bookmarks');
+      expect(element.textContent).toContain('can’t say whether this was saved');
+    });
+
+    it('can put back the old name, which the lost try may have changed', async () => {
+      const { type, press } = await opened();
+
+      await type('Blue warden');
+      await press('Save');
+      patch('b1').error(lost);
+      await type('Red warden');
+      await press('Save');
+      refuse(patch('b1'), 'request_result_unknown');
+
+      expect(patch('b1').request.body).toEqual({ title: 'Red warden' });
+    });
+  });
+
+  it('leaves the text of the form opened again when only the answer was lost', async () => {
+    const { fixture, type, press } = await opened();
+
+    await type('New name');
+    await press('Save');
+    fixture.destroy();
+
+    const again = await opened();
+
+    await again.type('Newer name');
+    requests()
+      .expectOne('/api/library/bookmarks/b1')
+      .flush({ code: 'request_saved' }, { status: 409, statusText: 'x' });
+
+    expect(TestBed.inject(Drafts).read('bookmark:b1')?.fields['title']).toBe('Newer name');
+  });
+
   it('saves with Ctrl Enter in the note', async () => {
     const { element, type } = await opened();
 
