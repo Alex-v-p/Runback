@@ -16,7 +16,7 @@ import { LIBRARY_LINKS } from './menu-entries';
           <li class="flex-1">
             <a
               #tab
-              class="group flex min-h-14 flex-col items-center justify-center gap-0.75 whitespace-nowrap rounded-control border-t-2 border-transparent px-1 py-1 text-center text-tab text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-heading aria-[current=page]:text-text forced-colors:border-[Canvas] forced-colors:aria-[current=page]:border-[Highlight]"
+              class="group scroll-mx-1.5 flex min-h-14 flex-col items-center justify-center gap-0.75 whitespace-nowrap rounded-control border-t-2 border-transparent px-1 py-1 text-center text-tab text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-heading aria-[current=page]:text-text forced-colors:border-[Canvas] forced-colors:aria-[current=page]:border-[Highlight]"
               [routerLink]="link.address.commands"
               [state]="mark"
               routerLinkActive
@@ -27,7 +27,8 @@ import { LIBRARY_LINKS } from './menu-entries';
                 fragment: 'ignored',
                 matrixParams: 'ignored',
               }"
-              (isActiveChange)="$event && showChosen(tab)"
+              (focus)="showWhole(tab)"
+              (isActiveChange)="$event && showWhole(tab)"
             >
               <app-icon
                 class="group-aria-[current=page]:text-accent"
@@ -52,7 +53,8 @@ export class Tabs {
 
   protected readonly mark = { mainMenu: true };
 
-  protected showChosen(tab: HTMLElement): void {
+  /** With its ring: the browser leaves a tab that is half on screen where it is. */
+  protected showWhole(tab: HTMLElement): void {
     tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 }

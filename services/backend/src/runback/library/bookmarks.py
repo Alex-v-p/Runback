@@ -32,7 +32,7 @@ from runback.library.inputs import (
 )
 from runback.library.items import LibraryItem, load_items
 from runback.library.locations import Location, locate_contents
-from runback.library.models import Bookmark
+from runback.library.models import LIVE_ON_FILE, LIVE_ON_PAGE, Bookmark
 from runback.library.paging import make_cursor, read_cursor_values, read_instant
 from runback.library.timeline import (
     current_recording_id,
@@ -237,6 +237,7 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
     existing = select(Bookmark).where(
         Bookmark.entry_id == entry.id,
         Bookmark.deleted_at.is_(None),
+        Bookmark.left_behind_at.is_(None),
         # The database allows one per version of the file. Until the marks of an earlier version are copied
         # instead of moved, one for the whole file is enough, whatever version it was made in.
         Bookmark.page_number.is_(None)
@@ -254,12 +255,12 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
     if page_number is None:
         statement = statement.on_conflict_do_nothing(
             index_elements=[Bookmark.entry_id, Bookmark.content_id],
-            index_where=text("deleted_at IS NULL AND entry_id IS NOT NULL AND page_number IS NULL"),
+            index_where=text(LIVE_ON_FILE),
         )
     else:
         statement = statement.on_conflict_do_nothing(
             index_elements=[Bookmark.entry_id, Bookmark.content_id, Bookmark.page_number],
-            index_where=text("deleted_at IS NULL AND page_number IS NOT NULL"),
+            index_where=text(LIVE_ON_PAGE),
         )
 
     added = db.scalars(statement.returning(Bookmark)).one_or_none()
@@ -444,6 +445,7 @@ def _place_is_taken(db: Session, bookmark: Bookmark) -> bool:
     # A whole file has one bookmark, whatever version it was made in.
     on_the_file = select(Bookmark.id).where(
         Bookmark.deleted_at.is_(None),
+        Bookmark.left_behind_at.is_(None),
         Bookmark.entry_id == bookmark.entry_id,
         Bookmark.page_number.is_(None),
     )
@@ -455,6 +457,7 @@ def is_page_taken(db: Session, entry_id: UUID, content_id: UUID, page_number: in
     """Whether a live bookmark is on this page of this version."""
     on_the_page = select(Bookmark.id).where(
         Bookmark.deleted_at.is_(None),
+        Bookmark.left_behind_at.is_(None),
         Bookmark.entry_id == entry_id,
         Bookmark.content_id == content_id,
         Bookmark.page_number == page_number,

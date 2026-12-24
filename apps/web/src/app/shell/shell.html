@@ -13,7 +13,11 @@
 >
   <div class="mx-auto flex min-h-dvh w-full flex-col" [class]="width()">
     @if (framed() && phone()) {
-      <app-top-bar [brand]="data().top === 'brand'" [untitled]="replaced()" />
+      <app-top-bar
+        [brand]="data().top === 'brand'"
+        [covered]="replaced()"
+        (pageAsked)="showPageUnderneath()"
+      />
     }
 
     <div class="flex flex-1">
@@ -85,15 +89,10 @@
           @if (neverReached()) {
             <app-server-trouble whole [titled]="titleInBar()" />
           } @else if (covering()) {
-            <app-loading [load]="opening" />
-          } @else if (brokenPage(); as address) {
-            <app-state-panel
-              asTitle
-              icon="alert"
-              heading="This page couldn’t be loaded"
-              [text]="brokenText"
-            >
-              <button appButton type="button" (click)="loadAgain(address)">
+            <app-loading data-opening [load]="opening" />
+          } @else if (failed()) {
+            <app-state-panel asTitle icon="alert" [heading]="pageFailed" [text]="brokenText">
+              <button appButton type="button" (click)="opening.reload()">
                 <app-icon name="refresh" [size]="18" />
                 Try again
               </button>

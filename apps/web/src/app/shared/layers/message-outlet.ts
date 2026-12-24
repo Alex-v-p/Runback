@@ -106,10 +106,7 @@ export class MessageOutlet {
   raise(): void {
     const list = this.list()?.nativeElement;
 
-    // The menu of the phone is on top of everything, also of a message that arrives now.
-    const underMenu = this.document.querySelector('dialog[data-menu-sheet][open]') !== null;
-
-    if (typeof list?.showPopover !== 'function' || underMenu) {
+    if (typeof list?.showPopover !== 'function' || this.isUnderMenu()) {
       return;
     }
 
@@ -173,7 +170,10 @@ export class MessageOutlet {
 
     if (event.key === 'F8') {
       event.preventDefault();
-      this.focusNext();
+
+      if (!this.isUnderMenu()) {
+        this.focusNext();
+      }
 
       return;
     }
@@ -192,6 +192,11 @@ export class MessageOutlet {
     // Not the dialog in which it is drawn.
     event.stopPropagation();
     this.close(message);
+  }
+
+  /** The menu of the phone is on top of everything, also of a message that arrives now. */
+  private isUnderMenu(): boolean {
+    return this.document.querySelector('dialog[data-menu-sheet][open]') !== null;
   }
 
   private focusNext(): void {

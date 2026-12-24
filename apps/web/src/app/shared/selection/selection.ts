@@ -192,6 +192,7 @@ export function createSelection<Item extends SelectableItem>({
         selectingAll.set(false);
         messages.failed(ERROR_TEXT.partFailed('The rest of the list'), {
           retry: () => active() && selectAll(),
+          subject: 'select all',
         });
       },
     });
