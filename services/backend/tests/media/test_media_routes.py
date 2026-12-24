@@ -267,7 +267,7 @@ def test_a_version_of_a_matroska_file(
     assert tools.probe(tmp_path / "made.mp4").duration_ms == pytest.approx(11_478, abs=300)
     # The original stays available.
     assert signed_in_client.get(f"{address}/file").content == RECOVERED_MKV.read_bytes()
-    assert actions(db) == ["media.preview_requested"]
+    assert actions(db) == ["media.preview_requested", "work.finished"]
 
 
 def main_tone(video: Path) -> float:
