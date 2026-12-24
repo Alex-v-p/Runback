@@ -22,7 +22,7 @@ from runback.jobs.service import enqueue, find_jobs
 from runback.sources.jobs import REACHABILITY_KIND, ReachabilityRequest
 from runback.sources.models import Source
 from runback.sources.registration import register_demo_sources
-from runback.sources.scan import SCAN_KIND, ScanRequest, request_scan, request_scan_as_owner
+from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan, request_scan_as_owner
 from tests.sources.conftest import (
     ARCHIVE,
     LOOKOUT,

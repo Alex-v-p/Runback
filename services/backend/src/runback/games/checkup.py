@@ -33,14 +33,10 @@ from runback.games.reading import (
     visible_recordings,
 )
 from runback.games.refresh import lock_library
-from runback.games.schemas import (
-    CheckUpItem,
-    CheckUpKind,
-    CheckUpPage,
-    CopySuggestionOut,
-    CorrectionOut,
-    RecordingItem,
-)
+from runback.games.schemas import RecordingItem
+from runback.games.schemas_checkup import CheckUpItem, CheckUpKind, CheckUpPage
+from runback.games.schemas_copies import CopySuggestionOut
+from runback.games.schemas_rules import CorrectionOut
 from runback.games.titlebook import SAME_NAME
 from runback.sources.models import Entry, EntryContent
 

@@ -16,7 +16,7 @@ from runback.core.errors import Conflict, NotFound
 from runback.jobs import service as jobs_service
 from runback.jobs.models import Job
 from runback.sources.models import Entry, Source
-from runback.sources.scan import SCAN_KIND
+from runback.sources.scan_requests import SCAN_KIND
 
 FAILURES_SHOWN_PER_KIND = 50
 

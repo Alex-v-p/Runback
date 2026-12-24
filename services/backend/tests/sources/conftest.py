@@ -20,8 +20,9 @@ from runback.jobs.models import Job
 from runback.library.models import Bookmark
 from runback.sources import fingerprints
 from runback.sources.models import Content, ContentMatch, Dataset, Entry, ScanRun, Source
+from runback.sources.questions import confirm_question
 from runback.sources.registration import register_demo_sources
-from runback.sources.scan import ScanRequest, confirm_question, request_scan
+from runback.sources.scan_requests import ScanRequest, request_scan
 
 RECORDINGS = "Recordings"
 ARCHIVE = "Recordings-Archive"

@@ -13,7 +13,7 @@ from runback.jobs.models import Job
 from runback.sources import scan
 from runback.sources.fingerprints import take_fingerprint
 from runback.sources.models import Content, Dataset, Entry, EntryContent, ScanRun
-from runback.sources.scan import ScanRequest, request_scan
+from runback.sources.scan_requests import ScanRequest, request_scan
 from runback.sources.settings import ScanSettings, save_scan_settings
 from tests.sources.conftest import (
     ARCHIVE,

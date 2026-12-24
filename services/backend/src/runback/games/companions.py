@@ -4,7 +4,6 @@ A link never makes the file evidence of what happened in the game: recaps use fo
 """
 
 from dataclasses import dataclass
-from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -12,14 +11,18 @@ from sqlalchemy.orm import Session
 
 from runback.activity.service import OWNER, Actor
 from runback.core.errors import Conflict, InvalidRequest, NotFound
+from runback.core.names import natural_sort_key
 from runback.games.changes import ChangeSet, save_event
 from runback.games.decisions import Saved, live_game, recording_label, resolve_recording
-from runback.games.models import CompanionLink, Game, Playthrough, Recording
+from runback.games.link_targets import LinkTargetType
+from runback.games.models import CompanionLink, Playthrough, Recording
 from runback.games.playthroughs import get_playthrough
+from runback.games.reading import game_refs, load_files, visible_recordings
 from runback.games.refresh import lock_library
+from runback.games.schemas_playthroughs import LinkCandidate
 from runback.sources.models import Entry
 
-LinkTargetType = Literal["game", "playthrough", "recording"]
+MAX_LINK_CANDIDATES = 50
 
 
 @dataclass(frozen=True)
@@ -100,40 +103,6 @@ def _resolve(db: Session, target: LinkTarget) -> tuple[UUID, str]:
     return recording.id, recording_label(db, recording)
 
 
-def link_target(db: Session, link: CompanionLink) -> tuple[LinkTargetType, UUID, str] | None:
-    """Where the link leads now, after merges. None when that is gone."""
-    if link.recording_id is not None:
-        recording = resolve_recording(db, link.recording_id)
-        return "recording", recording.id, recording_label(db, recording)
-
-    if link.playthrough_id is not None:
-        playthrough = db.get(Playthrough, link.playthrough_id)
-
-        if playthrough is None or playthrough.removed_at is not None:
-            return None
-
-        return "playthrough", playthrough.id, playthrough.title
-
-    game = db.get(Game, link.game_id) if link.game_id else None
-
-    while game is not None and game.merged_into_id is not None:
-        game = db.get(Game, game.merged_into_id)
-
-    return None if game is None or game.removed_at is not None else ("game", game.id, game.title)
-
-
-def merged_recording_ids(db: Session, recording_id: UUID) -> set[UUID]:
-    """The recording and every one that was confirmed as a copy of it."""
-    found = {recording_id}
-    added = found
-
-    while added:
-        added = set(db.scalars(select(Recording.id).where(Recording.merged_into_id.in_(added)))) - found
-        found = found | added
-
-    return found
-
-
 def _save(
     db: Session,
     link: CompanionLink,
@@ -155,3 +124,86 @@ def _save(
     )
 
     return Saved(event.id)
+
+
+def link_candidates(db: Session, entry_id: UUID, query: str | None) -> list[LinkCandidate]:
+    """Where a file may belong: near it first, then the rest of its game; or whatever the words match."""
+    rows = load_files(db, Entry.id == entry_id)
+
+    if not rows:
+        return []
+
+    row = rows[0]
+    games = game_refs(db)
+    path = row.entry.relative_path
+    playthroughs = {
+        playthrough.id: playthrough
+        for playthrough in db.scalars(select(Playthrough).where(Playthrough.removed_at.is_(None)))
+    }
+    ranked: list[tuple[int, LinkCandidate]] = []
+
+    for item in visible_recordings(db, Recording.id.is_not(None)):
+        file = item.versions[0].files[0] if item.versions[0].files else None
+        same_game = (
+            row.game_id is not None and item.game.game is not None and item.game.game.id == row.game_id
+        )
+        shared = _shared_folders(path, file.path) if file and file.source.id == row.source.id else 0
+        reason = (
+            f"{shared} folders in common" if shared > 1 else "Same game" if same_game else "Other recording"
+        )
+        ranked.append(
+            (
+                shared * 2 + same_game,
+                LinkCandidate(
+                    target_type="recording",
+                    target_id=item.id,
+                    title=item.title,
+                    game_title=item.game.game.title if item.game.game else None,
+                    path=file.path if file else None,
+                    reason=reason,
+                ),
+            )
+        )
+
+        if item.playthrough is not None and item.playthrough.id in playthroughs:
+            playthrough = playthroughs.pop(item.playthrough.id)
+            game = games.get(playthrough.game_id)
+            ranked.append(
+                (
+                    shared * 2 + same_game,
+                    LinkCandidate(
+                        target_type="playthrough",
+                        target_id=playthrough.id,
+                        title=playthrough.title,
+                        game_title=game.title if game else None,
+                        path=None,
+                        reason=reason,
+                    ),
+                )
+            )
+
+    if query:
+        words = query.casefold().split()
+        ranked = [
+            (rank, item)
+            for rank, item in ranked
+            if all(word in f"{item.title} {item.game_title} {item.path}".casefold() for word in words)
+        ]
+    else:
+        ranked = [(rank, item) for rank, item in ranked if rank > 0]
+
+    ranked.sort(key=lambda pair: (-pair[0], natural_sort_key(pair[1].path or pair[1].title)))
+
+    return [item for _, item in ranked[:MAX_LINK_CANDIDATES]]
+
+
+def _shared_folders(first: str, second: str) -> int:
+    count = 0
+
+    for left, right in zip(first.split("/")[:-1], second.split("/")[:-1], strict=False):
+        if left != right:
+            break
+
+        count += 1
+
+    return count

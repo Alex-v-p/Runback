@@ -22,7 +22,7 @@ from runback.games.models import GameAlias
 from runback.games.pairs import AcceptedPair, accept_pairs
 from runback.games.reading import get_game, list_games
 from runback.games.refresh import refresh_library
-from runback.games.schemas import GameItem
+from runback.games.schemas_reading import GameItem
 from runback.games.totals import recorded_time_by_game
 from runback.sources.models import Entry
 from tests.conftest import FIXTURES

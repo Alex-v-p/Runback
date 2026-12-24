@@ -10,8 +10,8 @@ from runback.activity import undo
 from runback.activity.service import APP, record
 from runback.core import clock
 from runback.games.changes import EVENT_SOURCE
-from runback.games.companions import merged_recording_ids
 from runback.games.decisions import resolve_recording
+from runback.games.link_targets import merged_recording_ids
 from runback.games.reading import playthrough_order
 from runback.games.refresh import add_recordings, refresh_library
 from runback.games.totals import (

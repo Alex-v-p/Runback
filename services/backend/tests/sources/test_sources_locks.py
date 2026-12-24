@@ -16,7 +16,7 @@ from runback.sources import scan
 from runback.sources.locks import require_no_scan, scan_lock
 from runback.sources.models import Dataset, ScanRun
 from runback.sources.registration import register_demo_sources
-from runback.sources.scan import ScanRequest, request_scan
+from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan
 from runback.worker.loop import LEASE, WorkerLoop
 
 
@@ -96,6 +96,6 @@ def test_two_scans_of_one_dataset_never_run_together(
     assert second.run_once()
 
     with session_scope() as db:
-        assert set(db.scalars(select(Job.state).where(Job.kind == scan.SCAN_KIND))) == {"succeeded"}
+        assert set(db.scalars(select(Job.state).where(Job.kind == SCAN_KIND))) == {"succeeded"}
         runs = db.scalars(select(ScanRun.state).where(ScanRun.dataset_id == year_id))
         assert runs.all() == ["complete"] * 3
