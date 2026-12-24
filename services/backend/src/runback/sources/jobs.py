@@ -13,7 +13,8 @@ from runback.core.db import Json
 from runback.jobs.contracts import JobContext, JobHandler, PeriodicJob
 from runback.sources.comparison import COMPARE_KIND, CompareRequest, run_comparison
 from runback.sources.models import Dataset, Source
-from runback.sources.scan import SCAN_KIND, ScanRequest, request_scan, run_scan
+from runback.sources.scan import run_scan
+from runback.sources.scan_requests import SCAN_KIND, ScanRequest, request_scan
 from runback.sources.service import file_source
 from runback.sources.settings import rescan_interval
 

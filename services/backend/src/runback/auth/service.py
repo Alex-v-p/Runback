@@ -13,10 +13,11 @@ from sqlalchemy.orm import Session
 
 from runback.activity import service as activity
 from runback.auth import known_devices, limits, passwords
-from runback.auth.models import OWNER_ID, AuthSession, Owner
+from runback.auth.models import OWNER_ID, AuthSession, EndReason, Owner
 from runback.core import clock
+from runback.core.browser import Browser, current_browser
 from runback.core.config import get_settings
-from runback.core.db import session_scope
+from runback.core.db import Json, session_scope
 from runback.core.errors import AppError, Conflict, Forbidden, InvalidRequest, NotFound
 from runback.core.models import AppSetting
 
@@ -103,8 +104,9 @@ def list_sessions(db: Session) -> list[AuthSession]:
 
 def sign_out(db: Session, session: AuthSession) -> None:
     session.revoked_at = clock.now()
+    session.end_reason = "sign_out"
 
-    _record(db, "auth.sign_out", "Signed out.")
+    _record(db, "auth.sign_out", "Signed out.", session=session)
 
 
 def end_session(db: Session, session_id: UUID) -> None:
@@ -116,8 +118,11 @@ def end_session(db: Session, session_id: UUID) -> None:
         raise NotFound("That device is already signed out.")
 
     session.revoked_at = clock.now()
+    session.end_reason = "other_device"
 
-    _record(db, "auth.session_ended", "Signed out a device.")
+    _record(
+        db, "auth.session_ended", "Signed out a device.", facts={"signed_out": [_device_of_then(session)]}
+    )
 
 
 def csrf_token_matches(session: AuthSession, csrf_token: str) -> bool:
@@ -169,8 +174,20 @@ def _sign_in_browser(db: Session, client_label: str | None, device_token: str | 
     )
 
 
-def _end_all_sessions(db: Session) -> None:
-    db.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=clock.now()))
+def _end_all_sessions(db: Session, reason: EndReason) -> list[AuthSession]:
+    """Returns those that were still signed in."""
+    active = list_sessions(db)
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.revoked_at.is_(None))
+        .values(revoked_at=clock.now(), end_reason=reason)
+    )
+
+    return active
+
+
+def _device_of_then(session: AuthSession) -> Json:
+    return {"id": str(session.id), "name": session.client_label}
 
 
 # ---------------------------------------------------------------- first setup
@@ -232,7 +249,9 @@ def set_up(
     # else's guessing could otherwise keep the owner out.
     if expected is None or not _same_secret(setup_token, expected.get_secret_value()):
         limits.begin_attempt("setup", client_key)
-        _record_refusal("auth.setup", "A first setup with a wrong setup token was refused.")
+        _record_refusal(
+            "auth.setup", "A first setup with a wrong setup token was refused.", client_label=client_label
+        )
 
         raise Forbidden("That setup token is not right.", code="wrong_setup_token")
 
@@ -250,9 +269,10 @@ def set_up(
         if created is None:
             raise _already_set_up()
 
-        _record(db, "auth.setup", "Set up Runback and chose a password.")
+        signed_in = _sign_in_browser(db, client_label, device_token)
+        _record(db, "auth.setup", "Set up Runback and chose a password.", session=signed_in.issued.session)
 
-        return _sign_in_browser(db, client_label, device_token)
+        return signed_in
 
 
 def _already_set_up() -> Conflict:
@@ -283,11 +303,12 @@ def sign_in(
 
             if current_hash == password_hash:
                 limits.attempt_succeeded(db, attempt_id)
-                _record(db, "auth.sign_in", "Signed in.")
+                signed_in = _sign_in_browser(db, client_label, device_token)
+                _record(db, "auth.sign_in", "Signed in.", session=signed_in.issued.session)
 
-                return _sign_in_browser(db, client_label, device_token)
+                return signed_in
 
-    _record_refusal("auth.sign_in", "A sign-in with a wrong password was refused.")
+    _record_refusal("auth.sign_in", "A sign-in with a wrong password was refused.", client_label=client_label)
 
     raise SignInFailed("That password is not right.")
 
@@ -310,8 +331,13 @@ def change_password(db: Session, *, current_password: str, new_password: str, cl
         raise InvalidRequest("Your current password is not right.", code="wrong_password")
 
     limits.attempt_succeeded(db, attempt_id)
-    _replace_password(db, owner, new_password)
-    _record(db, "auth.password_changed", "Changed the password and signed out all devices.")
+    ended = _replace_password(db, owner, new_password, "password_changed")
+    _record(
+        db,
+        "auth.password_changed",
+        "Changed the password and signed out all devices.",
+        facts={"signed_out": [_device_of_then(session) for session in ended]},
+    )
 
 
 def create_reset_code(db: Session) -> str:
@@ -358,31 +384,46 @@ def reset_password(
             and datetime.fromisoformat(stored.value["expires_at"]) > clock.now()
         ):
             db.delete(stored)
-            _replace_password(db, db.get_one(Owner, OWNER_ID, with_for_update=True), new_password)
-            _record(db, "auth.password_reset", "Reset the password and signed out all devices.")
+            owner = db.get_one(Owner, OWNER_ID, with_for_update=True)
+            ended = _replace_password(db, owner, new_password, "password_reset")
+            signed_in = _sign_in_browser(db, client_label, device_token)
+            _record(
+                db,
+                "auth.password_reset",
+                "Reset the password and signed out all devices.",
+                session=signed_in.issued.session,
+                facts={"signed_out": [_device_of_then(session) for session in ended]},
+            )
 
-            return _sign_in_browser(db, client_label, device_token)
+            return signed_in
 
     limits.begin_attempt("password_reset", client_key)
 
-    _record_refusal("auth.password_reset", "A password reset with a wrong or old code was refused.")
+    _record_refusal(
+        "auth.password_reset",
+        "A password reset with a wrong or old code was refused.",
+        client_label=client_label,
+    )
 
     raise InvalidRequest(
         "That code is not right or no longer valid. Create a new one on the server.", code="wrong_reset_code"
     )
 
 
-def _replace_password(db: Session, owner: Owner, new_password: str) -> None:
+def _replace_password(db: Session, owner: Owner, new_password: str, reason: EndReason) -> list[AuthSession]:
+    """Returns the sign-ins that this ended."""
     owner.password_hash = passwords.hash_password(new_password)
     owner.password_changed_at = clock.now()
 
-    _end_all_sessions(db)
+    ended = _end_all_sessions(db, reason)
 
     # A code asked for before this change must not undo it.
     stored = db.get(AppSetting, RESET_CODE_KEY)
 
     if stored is not None:
         db.delete(stored)
+
+    return ended
 
 
 # ---------------------------------------------------------------- helpers
@@ -393,7 +434,16 @@ def _same_secret(given: str, expected: str) -> bool:
     return hmac.compare_digest(hash_token(given), hash_token(expected))
 
 
-def _record(db: Session, action: str, summary: str, *, source: str = "api") -> None:
+def _record(
+    db: Session,
+    action: str,
+    summary: str,
+    *,
+    source: str = "api",
+    session: AuthSession | None = None,
+    facts: Json | None = None,
+) -> None:
+    """`session`: the sign-in that this event is about, when the request did not come with it."""
     activity.record(
         db,
         actor=activity.OWNER,
@@ -401,10 +451,13 @@ def _record(db: Session, action: str, summary: str, *, source: str = "api") -> N
         target_type="account",
         summary=summary,
         source=source,
+        facts=facts,
+        browser=None if session is None else Browser(session.client_label, session.id),
     )
 
 
-def _record_refusal(action: str, summary: str) -> None:
+def _record_refusal(action: str, summary: str, *, client_label: str | None = None) -> None:
+    """`client_label`: for a browser that is not signed in."""
     # Its own transaction: the error that follows rolls the request back.
     with session_scope() as db:
         activity.record(
@@ -412,7 +465,9 @@ def _record_refusal(action: str, summary: str) -> None:
             actor=activity.APP,
             action=action,
             target_type="account",
-            outcome="rejected",
+            outcome="failed",
             summary=summary,
             source="api",
+            # The event is of the app, so the browser is named here.
+            browser=Browser(client_label, None) if client_label else current_browser(),
         )

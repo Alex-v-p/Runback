@@ -142,8 +142,10 @@ def _record_blocked(db: Session, purpose: AttemptPurpose, now: datetime) -> None
         actor=activity.APP,
         action="auth.attempts_blocked",
         target_type="account",
-        outcome="rejected",
+        # The pause itself worked. "rejected" is only the owner's no.
+        outcome="succeeded",
         summary=BLOCKED_SUMMARIES[purpose],
+        facts={"purpose": purpose},
         source="api",
         # The purpose comes last: "password_reset:" and a value would look like a password in a key.
         idempotency_key=f"auth.attempts_blocked:{window_number}:{purpose}",

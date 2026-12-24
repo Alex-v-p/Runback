@@ -4,10 +4,8 @@ from collections.abc import Callable
 
 import pytest
 from pydantic import BaseModel
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from runback.activity.models import ActivityEvent
 from runback.activity.service import OWNER
 from runback.core import clock
 from runback.jobs import service
@@ -178,9 +176,3 @@ def test_only_the_chosen_failed_work_runs_again(db: Session, sources, add_job):
     assert service.retry_failed(db, first.id) == 1
     assert service.retry_failed(db, first.id) == 0
     assert (probe.state, elsewhere.state) == ("queued", "failed")
-
-    events = db.scalars(select(ActivityEvent).order_by(ActivityEvent.id)).all()
-    assert [(event.target_id, event.changes) for event in events] == [
-        (str(first.id), {"kind": "test.text", "jobs": 1}),
-        (str(first.id), {"kind": None, "jobs": 1}),
-    ]

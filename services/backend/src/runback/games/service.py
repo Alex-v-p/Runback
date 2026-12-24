@@ -7,11 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from runback.activity import undo
-from runback.activity.service import APP, record
+from runback.activity.service import APP
 from runback.core import clock
-from runback.games.changes import EVENT_SOURCE
-from runback.games.companions import merged_recording_ids
 from runback.games.decisions import resolve_recording
+from runback.games.link_targets import merged_recording_ids
 from runback.games.reading import playthrough_order
 from runback.games.refresh import add_recordings, refresh_library
 from runback.games.totals import (
@@ -107,23 +106,11 @@ def request_refresh(db: Session, run_after: datetime | None = None) -> None:
 
 def run_refresh(context: JobContext, _payload: RefreshPayload) -> dict[str, object]:
     with context.db() as db:
+        # No line in the history: only what the owner answers about its suggestions gets one.
         result = refresh_library(db)
-        new_games = [game.title for game in result.new_games]
-
-        # No event for a refresh that found nothing: it runs every few minutes.
-        if new_games or result.new_copy_suggestions:
-            record(
-                db,
-                actor=APP,
-                action="library.recognised",
-                target_type="library",
-                summary=f"Found {len(new_games)} new games, {result.new_copy_suggestions} possible copies.",
-                changes={"new_games": new_games[:100], "possible_copies": result.new_copy_suggestions},
-                source=EVENT_SOURCE,
-            )
 
     return {
-        "new_games": len(new_games),
+        "new_games": len(result.new_games),
         "possible_copies": result.new_copy_suggestions,
         "changed_entries": len(result.entries),
     }

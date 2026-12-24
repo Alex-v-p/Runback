@@ -26,6 +26,7 @@ def record_change(
     changes: Mapping[str, Any] | None = None,
     parent_event_id: UUID | None = None,
     corrects_event_id: UUID | None = None,
+    facts: Mapping[str, Any] | None = None,
 ) -> ActivityEvent:
     """`corrects_event_id` is set when this change undoes an earlier one.
 
@@ -46,6 +47,7 @@ def record_change(
         idempotency_key=f"{UNDO_KEY_PREFIX}{corrects_event_id}" if corrects_event_id else None,
         parent_event_id=parent_event_id,
         corrects_event_id=corrects_event_id,
+        facts=facts,
     )
 
 

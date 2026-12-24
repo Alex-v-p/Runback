@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Computed, DateTime, ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy import REAL, Computed, DateTime, ForeignKey, Index, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,6 +20,7 @@ TextSource = Literal["embedded", "ocr"]
 RecognitionState = Literal["pending", "found", "nothing", "failed"]
 ReadableKind = Literal["image", "pdf"]
 ReadingState = Literal["running", "failed"]
+PagePictureState = Literal["pending", "ready", "failed"]
 
 
 class ImageInfo(Base):
@@ -35,6 +36,9 @@ class ImageInfo(Base):
     taken_local: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     # Only when the file states it.
     taken_utc_offset_minutes: Mapped[int | None]
+    # Whether the file states where it was taken. The place itself is never stored.
+    has_location: Mapped[bool | None]
+    is_animated: Mapped[bool | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
 
@@ -69,6 +73,8 @@ class DocumentPage(Base):
     page_number: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
     text_source: Mapped[TextSource] = mapped_column(Text)
+    # Where each word stands on the page: `[word, left, top, width, height]` as parts of the page size.
+    word_boxes: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
     # 'simple': no stemming, because names and languages are mixed.
     search: Mapped[Any] = mapped_column(
         TSVECTOR, Computed("to_tsvector('simple'::regconfig, text)", persisted=True)
@@ -80,6 +86,22 @@ class DocumentPage(Base):
         UniqueConstraint("content_id", "page_number", "text_source"),
         Index("ix_document_page_search", "search", postgresql_using="gin"),
     )
+
+
+class DocumentPageInfo(Base):
+    """A page of a PDF apart from its text, which a scan may not have."""
+
+    __tablename__ = "document_page_info"
+
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), primary_key=True)
+    page_number: Mapped[int] = mapped_column(primary_key=True)
+    # The paper size as shown, so after rotation. A point is 1/72 inch.
+    width_points: Mapped[float | None] = mapped_column(REAL)
+    height_points: Mapped[float | None] = mapped_column(REAL)
+    picture_state: Mapped[PagePictureState] = mapped_column(Text, default="pending")
+    picture_error_code: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (one_of("picture_state", PagePictureState),)
 
 
 class TextRecognition(Base):
@@ -117,6 +139,10 @@ class DocumentReading(Base):
     state: Mapped[ReadingState] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
+    # After the third try nothing happens until the next check. An absent source uses up no try.
+    tries: Mapped[int] = mapped_column(default=0)
+    last_tried_at: Mapped[datetime | None]
+    next_try_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(default=clock.now)
 
     __table_args__ = (one_of("kind", ReadableKind), one_of("state", ReadingState))

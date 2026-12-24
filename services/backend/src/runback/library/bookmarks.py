@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from runback.core import clock
+from runback.core.db import Json
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.ids import new_id
 from runback.core.pagination import Page
@@ -170,6 +171,7 @@ def add_bookmark(db: Session, given: BookmarkInput) -> BookmarkChange:
         "bookmark.added",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Bookmarked {_describe(db, bookmark)}",
         changes={"title": (None, holder.title), "note": (None, holder.note)},
@@ -232,13 +234,27 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
 
     # The version is kept for a whole file too: it shows that the file changed since.
     values = {"entry_id": entry.id, "content_id": entry.content_id, "page_number": page_number}
+    existing = select(Bookmark).where(
+        Bookmark.entry_id == entry.id,
+        Bookmark.deleted_at.is_(None),
+        # The database allows one per version of the file. Until the marks of an earlier version are copied
+        # instead of moved, one for the whole file is enough, whatever version it was made in.
+        Bookmark.page_number.is_(None)
+        if page_number is None
+        else (Bookmark.page_number == page_number) & (Bookmark.content_id == entry.content_id),
+    )
+    earlier = db.scalars(existing).first()
+
+    if earlier is not None:
+        return earlier, False
+
     now = clock.now()
     statement = insert(Bookmark).values(id=new_id(), created_at=now, updated_at=now, **values)
 
     if page_number is None:
         statement = statement.on_conflict_do_nothing(
-            index_elements=[Bookmark.entry_id],
-            index_where=text("deleted_at IS NULL AND page_number IS NULL"),
+            index_elements=[Bookmark.entry_id, Bookmark.content_id],
+            index_where=text("deleted_at IS NULL AND entry_id IS NOT NULL AND page_number IS NULL"),
         )
     else:
         statement = statement.on_conflict_do_nothing(
@@ -250,14 +266,6 @@ def _mark_file(db: Session, entry: Entry, page_number: int | None) -> tuple[Book
 
     if added is not None:
         return added, True
-
-    existing = select(Bookmark).where(
-        Bookmark.entry_id == entry.id,
-        Bookmark.deleted_at.is_(None),
-        Bookmark.page_number.is_(None)
-        if page_number is None
-        else (Bookmark.page_number == page_number) & (Bookmark.content_id == entry.content_id),
-    )
 
     return db.scalars(existing).one(), False
 
@@ -332,6 +340,7 @@ def change_bookmark(
         "bookmark.changed",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Changed the bookmark on {_describe(db, bookmark)}",
         changes=changes,
@@ -360,6 +369,7 @@ def remove_bookmark(
         "bookmark.removed",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=summary,
         changes={
@@ -407,6 +417,7 @@ def restore_bookmark(
         "bookmark.restored",
         target_type="bookmark",
         target_id=bookmark.id,
+        facts=_place_of_then(db, bookmark),
         target_label=holder.title,
         summary=f"Brought back the bookmark on {_describe(db, bookmark)}",
         changes={"title": (None, holder.title), "note": (None, holder.note)},
@@ -498,6 +509,16 @@ def _live_bookmark(db: Session, bookmark_id: UUID) -> Bookmark:
 
 def _text_holder(db: Session, bookmark: Bookmark) -> Bookmark | Moment:
     return bookmark if bookmark.moment_id is None else db.get_one(Moment, bookmark.moment_id)
+
+
+def _place_of_then(db: Session, bookmark: Bookmark) -> Json:
+    """The second or page, for the sentence. The second is on the clock of the version it was made in."""
+    if bookmark.moment_id is None:
+        return {"content_id": bookmark.content_id, "page_number": bookmark.page_number}
+
+    moment = db.get_one(Moment, bookmark.moment_id)
+
+    return {"content_id": moment.content_id, "position_ms": moment.start_ms}
 
 
 def _describe(db: Session, bookmark: Bookmark) -> str:

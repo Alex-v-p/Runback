@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from runback.jobs.models import ACTIVE_STATES, Job
 from runback.sources.models import Dataset, Entry, ScanRun, Source
-from runback.sources.scan import SCAN_KIND
+from runback.sources.scan_requests import SCAN_KIND
 from runback.sources.work import WorkOfKind, work_by_source
 
 

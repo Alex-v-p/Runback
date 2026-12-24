@@ -16,8 +16,8 @@ from runback.core.enums import MediaKind
 from runback.core.errors import InvalidRequest, NotFound
 from runback.core.names import name_key, natural_sort_key
 from runback.core.pagination import CursorValue, decode_cursor, encode_cursor
-from runback.games.companions import link_target, merged_recording_ids
 from runback.games.decisions import live_game, resolve_recording, rule_label
+from runback.games.link_targets import link_target, merged_recording_ids
 from runback.games.models import (
     CompanionLink,
     CopyCandidate,
@@ -37,38 +37,40 @@ from runback.games.playthroughs import (
     shown_order,
 )
 from runback.games.schemas import (
-    AliasOut,
     Availability,
-    CompanionOut,
-    CopySuggestionOut,
-    CorrectionOut,
     DateClueOut,
     FileRef,
-    FolderRef,
     GameCandidateOut,
-    GameDetail,
-    GameItem,
     GameLine,
-    GameList,
     GameOptionOut,
     GameRef,
-    GameYear,
-    Gap,
-    LinkCandidate,
-    NoGameSummary,
-    Organisation,
-    OrganisedPlaythrough,
-    PlaythroughDetail,
-    PlaythroughItem,
     PlaythroughRef,
-    PlaythroughStep,
     RecordedTimeOut,
     RecordingDate,
-    RecordingDetail,
     RecordingItem,
     SourceRef,
     VersionOut,
 )
+from runback.games.schemas_copies import CopySuggestionOut
+from runback.games.schemas_playthroughs import (
+    CompanionOut,
+    Gap,
+    Organisation,
+    OrganisedPlaythrough,
+    PlaythroughDetail,
+    PlaythroughItem,
+    PlaythroughStep,
+)
+from runback.games.schemas_reading import (
+    FolderRef,
+    GameDetail,
+    GameItem,
+    GameList,
+    GameYear,
+    NoGameSummary,
+    RecordingDetail,
+)
+from runback.games.schemas_rules import AliasOut, CorrectionOut
 from runback.games.titlebook import TitleBook
 from runback.games.totals import (
     RecordedTime,
@@ -82,7 +84,6 @@ from runback.sources.models import Dataset, Entry, Source
 GameSort = Literal["title", "recorded_time", "newest"]
 RecordingSort = Literal["oldest", "newest", "name"]
 
-MAX_LINK_CANDIDATES = 50
 
 SortKey = tuple[CursorValue, ...]
 
@@ -924,77 +925,6 @@ def companions(db: Session, condition: ColumnElement[bool]) -> list[CompanionOut
     return found
 
 
-def link_candidates(db: Session, entry_id: UUID, query: str | None) -> list[LinkCandidate]:
-    """Where a file may belong: near it first, then the rest of its game; or whatever the words match."""
-    rows = load_files(db, Entry.id == entry_id)
-
-    if not rows:
-        return []
-
-    row = rows[0]
-    games = game_refs(db)
-    path = row.entry.relative_path
-    playthroughs = {
-        playthrough.id: playthrough
-        for playthrough in db.scalars(select(Playthrough).where(Playthrough.removed_at.is_(None)))
-    }
-    ranked: list[tuple[int, LinkCandidate]] = []
-
-    for item in visible_recordings(db, Recording.id.is_not(None)):
-        file = item.versions[0].files[0] if item.versions[0].files else None
-        same_game = (
-            row.game_id is not None and item.game.game is not None and item.game.game.id == row.game_id
-        )
-        shared = _shared_folders(path, file.path) if file and file.source.id == row.source.id else 0
-        reason = (
-            f"{shared} folders in common" if shared > 1 else "Same game" if same_game else "Other recording"
-        )
-        ranked.append(
-            (
-                shared * 2 + same_game,
-                LinkCandidate(
-                    target_type="recording",
-                    target_id=item.id,
-                    title=item.title,
-                    game_title=item.game.game.title if item.game.game else None,
-                    path=file.path if file else None,
-                    reason=reason,
-                ),
-            )
-        )
-
-        if item.playthrough is not None and item.playthrough.id in playthroughs:
-            playthrough = playthroughs.pop(item.playthrough.id)
-            game = games.get(playthrough.game_id)
-            ranked.append(
-                (
-                    shared * 2 + same_game,
-                    LinkCandidate(
-                        target_type="playthrough",
-                        target_id=playthrough.id,
-                        title=playthrough.title,
-                        game_title=game.title if game else None,
-                        path=None,
-                        reason=reason,
-                    ),
-                )
-            )
-
-    if query:
-        words = query.casefold().split()
-        ranked = [
-            (rank, item)
-            for rank, item in ranked
-            if all(word in f"{item.title} {item.game_title} {item.path}".casefold() for word in words)
-        ]
-    else:
-        ranked = [(rank, item) for rank, item in ranked if rank > 0]
-
-    ranked.sort(key=lambda pair: (-pair[0], natural_sort_key(pair[1].path or pair[1].title)))
-
-    return [item for _, item in ranked[:MAX_LINK_CANDIDATES]]
-
-
 def corrections(db: Session, condition: ColumnElement[bool] | None = None) -> list[CorrectionOut]:
     """Active corrections, the newest first."""
     query = select(GameRule).where(GameRule.revoked_at.is_(None))
@@ -1138,15 +1068,3 @@ def _has_file(item: RecordingItem, *, year: int | None, source_id: UUID | None) 
         for version in item.versions
         for file in version.files
     )
-
-
-def _shared_folders(first: str, second: str) -> int:
-    count = 0
-
-    for left, right in zip(first.split("/")[:-1], second.split("/")[:-1], strict=False):
-        if left != right:
-            break
-
-        count += 1
-
-    return count

@@ -1,11 +1,12 @@
 """Which folders are sources: the demo registers its own, the owner chooses the others."""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,10 @@ from runback.sources.models import Source, SourceOrigin
 from runback.sources.observe import year_folders
 
 WHOLE_FOLDER_NAME = "Recordings"
+
+# `/view/files` and the like have a meaning of their own.
+RESERVED_KEYS = {"files"}
+KEY_LOCK = "runback.sources.key"
 
 
 @dataclass(frozen=True)
@@ -264,22 +269,40 @@ def _default_name(root_path: str) -> str:
 
 def _insert(db: Session, root_path: str, display_name: str, origin: SourceOrigin) -> Source | None:
     """None when it exists. The API and the owner may add the same folder at the same moment."""
+    # So that two sources with one name do not choose the same key.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(KEY_LOCK, 0))))
     values = {
         "id": new_id(),
-        "key": _key(root_path),
+        "key": _new_key(db, display_name),
         "display_name": display_name,
         "root_path": root_path,
         "origin": origin,
     }
 
     return db.scalars(
-        insert(Source).values(values).on_conflict_do_nothing(index_elements=[Source.key]).returning(Source)
+        insert(Source)
+        .values(values)
+        .on_conflict_do_nothing(index_elements=[Source.root_path])
+        .returning(Source)
     ).one_or_none()
 
 
-def _key(root_path: str) -> str:
-    """Stable for one folder and different for every other: readable, but the path itself decides."""
-    return re.sub(r"[^\w./ -]", lambda found: f"%{ord(found.group()):x}", root_path) or "."
+def _new_key(db: Session, display_name: str) -> str:
+    """What stands in addresses: made once from the first name, so a rename breaks no link.
+
+    ASSUMPTION(sources-17): several other signs in a row become one dash, and accents are dropped.
+    """
+    keys = set(db.scalars(select(Source.key)))
+    plain = unicodedata.normalize("NFKD", display_name).encode("ascii", "ignore").decode().lower()
+    wanted = re.sub(r"[^a-z0-9]+", "-", plain).strip("-") or f"source-{len(keys) + 1}"
+    key = wanted
+    copy = 2
+
+    while key in keys | RESERVED_KEYS:
+        key = f"{wanted}-{copy}"
+        copy += 1
+
+    return key
 
 
 def _record_added(db: Session, source: Source, actor: Actor) -> None:

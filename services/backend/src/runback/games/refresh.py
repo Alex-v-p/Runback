@@ -32,6 +32,7 @@ from runback.core.db import Json
 from runback.core.enums import Origin
 from runback.core.ids import new_id
 from runback.core.names import name_key
+from runback.games.clues import GameCandidate, candidate_for, file_name_candidates, folder_candidates
 from runback.games.copies import CopySuggestion, VideoFile, find_copies
 from runback.games.dates import read_dates
 from runback.games.models import (
@@ -45,13 +46,11 @@ from runback.games.models import (
     Recording,
     Rendition,
 )
-from runback.games.recognition import CONFIDENCE, ClueKind, TitleClue, read_folders
+from runback.games.recognition import CONFIDENCE, read_folders
 from runback.games.titlebook import TitleBook
 from runback.games.titles import (
     is_container_name,
     is_run_name,
-    relation_by_abbreviation,
-    titles_in_file_name,
 )
 from runback.media.models import MediaProbe
 from runback.sources.models import Dataset, Entry, EntryContent, Source
@@ -61,16 +60,6 @@ LIBRARY_LOCK = "runback.games.library"
 BATCH_SIZE = 2000
 
 RecordingState = Literal["known", "conflict", "none"]
-
-
-class GameCandidate(TypedDict):
-    """A game the file may belong to. `game_id` is None when the title has no game yet."""
-
-    game_id: str | None
-    title: str
-    kind: ClueKind
-    reason: str
-    confidence: float
 
 
 class GameOption(TypedDict):
@@ -575,49 +564,14 @@ class _Refresh:
         if game is not None:
             return Verdict(game.id, "suggested", clue.reason, clue.kind, CONFIDENCE[clue.kind])
 
-        candidates = self._folder_candidates(clue)
+        candidates = folder_candidates(clue, self.titles)
 
         if row.kind == "file":
-            candidates += self._file_name_candidates(row)
+            candidates += file_name_candidates(row.stem, self.game_titles)
 
         candidates = self._without_refused(row, candidates)
 
         return Verdict(None, "suggested", clue.reason, clue.kind, candidates=tuple(candidates))
-
-    def _folder_candidates(self, clue: TitleClue) -> list[GameCandidate]:
-        candidates: list[GameCandidate] = []
-
-        for title in (clue.title, clue.other_title):
-            if title is None:
-                continue
-
-            game = self.titles.find(title)
-            candidates.append(_candidate(game, title, clue.kind, clue.reason))
-
-            if game is not None:
-                continue
-
-            for other in self.titles.live_games():
-                kind = relation_by_abbreviation(title, other.title)
-
-                if kind is not None:
-                    reason = f"The folder name “{title}” may be short for “{other.title}”."
-                    candidates.append(
-                        _candidate(
-                            other, other.title, "initials" if kind == "initials" else "numeral", reason
-                        )
-                    )
-
-        return candidates
-
-    def _file_name_candidates(self, row: FileRow) -> list[GameCandidate]:
-        found = titles_in_file_name(row.stem, self.game_titles)
-        games = [self.game_titles[key] for key in sorted(found)]
-
-        return [
-            _candidate(game, game.title, "file_name", f"The file name contains “{game.title}”.")
-            for game in games
-        ]
 
     def _without_refused(self, row: FileRow, candidates: list[GameCandidate]) -> list[GameCandidate]:
         recording_id = self._recording_id(row)
@@ -658,7 +612,7 @@ class _Refresh:
                     reason = (
                         f"It may be the same recording as “{other_row.name}”, which is in “{game.title}”."
                     )
-                    hint = _candidate(game, game.title, "possible_copy", reason)
+                    hint = candidate_for(game, game.title, "possible_copy", reason)
 
                     for row in rows_of[mine]:
                         if not verdicts[row.id].sure:
@@ -1036,16 +990,6 @@ def matches_pattern(name: str, pattern: str) -> bool:
         return fnmatch.fnmatchcase(name.casefold(), literal)
 
     return name_key(pattern) in name_key(name)
-
-
-def _candidate(game: Game | None, title: str, kind: ClueKind, reason: str) -> GameCandidate:
-    return GameCandidate(
-        game_id=None if game is None else str(game.id),
-        title=title if game is None else game.title,
-        kind=kind,
-        reason=reason,
-        confidence=CONFIDENCE[kind],
-    )
 
 
 def _copy_evidence(suggestion: CopySuggestion) -> Json:

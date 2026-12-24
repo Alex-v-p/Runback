@@ -15,6 +15,7 @@ from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
+from runback.core.browser import Browser
 from runback.core.config import JobResource
 from runback.core.db import Json
 from runback.jobs.contracts import LeaseLost
@@ -35,6 +36,8 @@ class ClaimedJob:
     payload: Json
     correlation_id: UUID | None
     lease_token: UUID
+    # Where the owner asked for it.
+    browser: Browser | None = None
 
 
 def claim_next(
@@ -71,6 +74,7 @@ def claim_next(
             payload=job.payload,
             correlation_id=job.correlation_id,
             lease_token=lease_token,
+            browser=Browser(job.device_label, job.auth_session_id) if job.device_label else None,
         )
 
 
@@ -257,6 +261,9 @@ def _queue_again(db: Session, job: Job) -> None:
             max_attempts=handler.max_attempts if handler else 1,
             correlation_id=correlation_id,
             requested_by=request["requested_by"] if request else job.requested_by,
+            asked_event_id=job.asked_event_id,
+            device_label=job.device_label,
+            auth_session_id=job.auth_session_id,
             parent_id=job.parent_id,
             source_id=job.source_id,
             target_type=job.target_type,

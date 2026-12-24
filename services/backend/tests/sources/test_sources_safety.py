@@ -19,7 +19,7 @@ from runback.sources.contracts import (
 )
 from runback.sources.local import LocalFileSource
 from runback.sources.models import Entry
-from runback.sources.scan import confirm_question
+from runback.sources.questions import confirm_question
 from runback.sources.service import availability, open_content
 from runback.sources.service import file_source as open_source
 from tests.sources.conftest import (

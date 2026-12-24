@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from runback.activity.service import OWNER, record
+from runback.activity.service import OWNER
 from runback.core import clock
 from runback.core.db import Json
 from runback.core.errors import Conflict, NotFound
@@ -35,6 +35,7 @@ def request_comparison(db: Session, match_id: UUID) -> Job:
     if match.reason != "possible_duplicate" or match.state != "suggested":
         raise Conflict("Only two files that are both here can be compared.", code="cannot_compare")
 
+    # No line in the history: only the answer about these files gets one.
     job = enqueue(
         db,
         COMPARE_KIND,
@@ -44,18 +45,6 @@ def request_comparison(db: Session, match_id: UUID) -> Job:
         target_type="content_match",
         target_id=str(match_id),
     )
-    record(
-        db,
-        actor=OWNER,
-        action="match.comparison_requested",
-        target_type="content_match",
-        target_id=match_id,
-        outcome="pending",
-        summary="Asked for a full comparison of two files",
-        source="sources",
-        idempotency_key=f"match.comparison:{job.id}",
-    )
-
     return job
 
 

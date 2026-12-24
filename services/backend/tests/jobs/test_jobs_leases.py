@@ -12,7 +12,6 @@ from pydantic import BaseModel
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import OperationalError
 
-from runback.activity.models import ActivityEvent
 from runback.activity.service import APP, OWNER
 from runback.core.db import session_scope
 from runback.core.errors import Conflict
@@ -413,9 +412,10 @@ def test_two_clicks_at_once_are_one_retry():
     for thread in clicks:
         thread.join()
 
+    assert results == ["queued", "queued"]
+
     with session_scope() as session:
-        assert results == ["queued", "queued"]
-        assert session.scalar(select(func.count()).select_from(ActivityEvent)) == 1
+        assert session.scalars(select(Job.state)).all() == ["queued"]
 
 
 def test_a_retry_is_refused_when_the_same_work_is_being_queued_at_that_moment():

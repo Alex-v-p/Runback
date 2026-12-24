@@ -1,8 +1,8 @@
 """What the owner decides about games: corrections, titles, aliases, and reviewing new recordings."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import batched
 from typing import Any
 from uuid import UUID
@@ -10,11 +10,15 @@ from uuid import UUID
 from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
+from runback.activity.models import Mark, Outcome
 from runback.activity.service import Actor
 from runback.core import clock
+from runback.core.db import Json
+from runback.core.enums import Answer
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.ids import new_id
 from runback.core.names import name_key
+from runback.games.answers import answer_about_game
 from runback.games.changes import OWN_PLACE, ChangeSet, Part, save_event
 from runback.games.models import (
     CompanionLink,
@@ -23,6 +27,7 @@ from runback.games.models import (
     GameAlias,
     GameAssignment,
     GameRule,
+    NoGame,
     Playthrough,
     Recording,
     Rendition,
@@ -36,11 +41,12 @@ from runback.games.refresh import (
     refused_game_key,
 )
 from runback.games.titlebook import TitleBook
-from runback.sources.models import Entry, EntryContent, Source
+from runback.sources.models import Entry, EntryContent, NewFile, Source
 
 MAX_BULK_ITEMS = 500
 MIN_PATTERN_LETTERS = 2
 SAMPLE_SIZE = 20
+NEW_FILES: tuple[Mark, ...] = ("new-files",)
 
 # The playthrough of a recording that does not fit in it, and the other game that the recording has.
 type Mismatch = tuple[UUID | None, UUID | None]
@@ -111,15 +117,20 @@ def correct_game(db: Session, target: CorrectionTarget, choice: GameChoice, *, a
 
     for rule, target_type, target_id, label in _new_rules(db, target, game):
         changes = ChangeSet(db)
+        rule.answer = _answer_of(db, rule, game)
+        marks = NEW_FILES if _is_about_new_file(db, rule) else ()
         changes.add(rule)
 
         if rule.recording_id is not None:
             changes.set(_get(db, Recording, rule.recording_id), reviewed_at=clock.now())
 
         summary = f"“{label}” is now {f'“{title}”' if title else 'without a game'}."
-        parts.append(Part(target_type, target_id, label, summary, changes))
+        parts.append(
+            Part(target_type, target_id, label, summary, changes, facts=_rule_facts(rule), marks=marks)
+        )
 
     result, left = refresh_and_regroup(db, shared)
+    parts = [_with_earlier_games(db, part, result, target.scope) for part in parts]
     rule_ids = [UUID(change.row_id) for part in parts for change in part.changes.fields if _is_rule(change)]
 
     event = save_event(
@@ -267,6 +278,9 @@ def refuse_candidate(
         target_label=label,
         summary=f"“{label}” is not “{title}”.",
         changes=changes,
+        outcome="rejected",
+        facts={"refused_game": {"id": None if game_id is None else str(game_id), "name": title}},
+        marks=NEW_FILES if _is_new(db, recording) else (),
     )
 
     return Saved(event.id)
@@ -295,6 +309,7 @@ def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor)
         changes = ChangeSet(db)
         label = recording_label(db, recording)
         summary = f"“{label}” was reviewed."
+        facts: Json = {}
         confirms = item.choice is None and recording.game_origin == "suggested"
 
         if item.choice is not None or confirms:
@@ -308,16 +323,26 @@ def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor)
                 if item.choice.new_title is not None and game is not None:
                     made[item.choice.new_title] = game
 
-            changes.add(
-                GameRule(scope="recording", recording_id=recording.id, game_id=game.id if game else None)
+            rule = GameRule(
+                scope="recording",
+                recording_id=recording.id,
+                game_id=game.id if game else None,
+                no_game=None if game else "not_a_game",
             )
+            rule.answer = _answer_of(db, rule, game)
+            facts = _rule_facts(rule)
+            changes.add(rule)
             title = f"“{game.title}”" if game else "without a game"
             summary = f"“{label}” is {title}, {'confirmed' if confirms else 'corrected'}."
 
         changes.set(recording, reviewed_at=now)
-        parts.append(Part("recording", recording.id, label, summary, changes))
+        # Whatever a check made of it: this is the list of new recordings.
+        parts.append(
+            Part("recording", recording.id, label, summary, changes, facts=facts, marks=("new-files",))
+        )
 
     result, left = refresh_and_regroup(db, shared)
+    parts = [_with_earlier_games(db, part, result, "recording") for part in parts]
     event = save_event(
         db,
         actor=actor,
@@ -327,6 +352,7 @@ def review_recordings(db: Session, items: Sequence[ReviewItem], *, actor: Actor)
         target_label=None,
         summary=f"{len(parts)} new recordings reviewed.",
         changes=shared,
+        marks=NEW_FILES,
         parts=[*parts, *left.parts],
     )
 
@@ -408,7 +434,13 @@ def add_alias(db: Session, game_id: UUID, alias: str, *, actor: Actor) -> Saved:
     _accept_alias(db, game, alias, changes)
 
     return _save_alias_change(
-        db, game, changes, "game.alias_added", f"“{alias}” now also means “{game.title}”.", actor
+        db,
+        game,
+        changes,
+        "game.alias_added",
+        f"“{alias}” now also means “{game.title}”.",
+        actor,
+        alias=alias,
     )
 
 
@@ -431,15 +463,25 @@ def decide_alias(db: Session, alias_id: UUID, *, accept: bool, actor: Actor) -> 
             _merge(db, other, game, changes)
 
         summary = f"“{alias.alias}” is the same game as “{game.title}”."
-        return _save_alias_change(db, game, changes, "game.alias_accepted", summary, actor)
+        return _save_alias_change(db, game, changes, "game.alias_accepted", summary, actor, alias=alias.alias)
 
     summary = f"“{alias.alias}” is another game than “{game.title}”."
 
-    return _save_alias_change(db, game, changes, "game.alias_rejected", summary, actor)
+    return _save_alias_change(
+        db, game, changes, "game.alias_rejected", summary, actor, outcome="rejected", alias=alias.alias
+    )
 
 
 def _save_alias_change(
-    db: Session, game: Game, changes: ChangeSet, action: str, summary: str, actor: Actor
+    db: Session,
+    game: Game,
+    changes: ChangeSet,
+    action: str,
+    summary: str,
+    actor: Actor,
+    *,
+    alias: str,
+    outcome: Outcome = "succeeded",
 ) -> Saved:
     result, left = refresh_and_regroup(db, changes)
 
@@ -457,6 +499,8 @@ def _save_alias_change(
         summary=summary,
         changes=changes,
         parts=left.parts,
+        outcome=outcome,
+        facts={"alias": alias},
     )
 
     return Saved(
@@ -526,6 +570,8 @@ def _new_rules(
 ) -> list[tuple[GameRule, str, UUID, str]]:
     """The rules with the type, id and name of what each is about."""
     game_id = game.id if game else None
+    # The page has no other answer without a game yet.
+    no_game: NoGame | None = None if game else "not_a_game"
 
     if target.scope == "pattern":
         pattern = (target.pattern or "").strip()
@@ -539,7 +585,13 @@ def _new_rules(
             _get(db, Source, target.source_id)
 
         rule = GameRule(
-            id=new_id(), scope="pattern", pattern=pattern, source_id=target.source_id, game_id=game_id
+            id=new_id(),
+            scope="pattern",
+            pattern=pattern,
+            match=None if "*" in pattern or "?" in pattern else "contains",
+            source_id=target.source_id,
+            game_id=game_id,
+            no_game=no_game,
         )
         # Not the pattern as the id: the history refuses ids that look like a credential.
         return [(rule, "game_rule", rule.id, pattern)]
@@ -550,7 +602,7 @@ def _new_rules(
     for item_id in dict.fromkeys(target.ids):
         if target.scope == "recording":
             recording = resolve_recording(db, item_id)
-            rule = GameRule(scope="recording", recording_id=recording.id, game_id=game_id)
+            rule = GameRule(scope="recording", recording_id=recording.id, game_id=game_id, no_game=no_game)
             rules.append((rule, "recording", recording.id, recording_label(db, recording)))
             continue
 
@@ -566,6 +618,7 @@ def _new_rules(
             entry_id=entry.id,
             content_id=entry.content_id,
             game_id=game_id,
+            no_game=no_game,
         )
         rules.append((rule, "entry", entry.id, entry.name))
 
@@ -607,6 +660,94 @@ def covered_files(db: Session, target: CorrectionTarget) -> set[UUID]:
         for entry_id, name, source_id in names
         if target.source_id in (None, source_id) and matches_pattern(name, target.pattern or "")
     }
+
+
+def _answer_of(db: Session, rule: GameRule, game: Game | None) -> Answer:
+    """Call it before the rule is saved: it compares with what counted until now."""
+    if rule.scope == "recording":
+        recording = _get(db, Recording, rule.recording_id)
+
+        return answer_about_game(
+            game,
+            current_game_id=recording.game_id,
+            current_origin=recording.game_origin,
+            evidence=recording.game_evidence,
+        )
+
+    if rule.scope == "entry":
+        assignment = db.get(GameAssignment, rule.entry_id)
+
+        return answer_about_game(
+            game,
+            current_game_id=assignment.game_id if assignment else None,
+            current_origin=assignment.origin if assignment else None,
+            evidence=assignment.evidence if assignment else None,
+        )
+
+    # For a folder or a name it is a rule, also for files that come later.
+    return "chosen"
+
+
+def _rule_facts(rule: GameRule) -> Json:
+    return {"scope": rule.scope, "answer": rule.answer, "no_game": rule.no_game}
+
+
+def _is_about_new_file(db: Session, rule: GameRule) -> bool:
+    if rule.recording_id is not None:
+        return _is_new(db, _get(db, Recording, rule.recording_id))
+
+    if rule.scope != "entry":
+        return False
+
+    return db.scalar(_open_new_files().where(NewFile.entry_id == rule.entry_id).limit(1)) is not None
+
+
+def _is_new(db: Session, recording: Recording) -> bool:
+    contents = select(Rendition.content_id).where(Rendition.recording_id == recording.id)
+
+    return db.scalar(_open_new_files().where(NewFile.content_id.in_(contents)).limit(1)) is not None
+
+
+def _open_new_files() -> Select[UUID]:
+    return select(NewFile.id).where(NewFile.answered_at.is_(None))
+
+
+def _with_earlier_games(db: Session, part: Part, result: RefreshResult, scope: RuleScope) -> Part:
+    """Adds which game the recording or files had before. The rule alone does not tell afterwards."""
+    if scope == "recording":
+        moved = {UUID(str(part.target_id)): result.recordings.get(UUID(str(part.target_id)))}
+    elif scope == "entry":
+        moved = {UUID(str(part.target_id)): result.entries.get(UUID(str(part.target_id)))}
+    else:
+        rule_ids = {UUID(change.row_id) for change in part.changes.fields if _is_rule(change)}
+        covered = db.scalars(select(GameAssignment.entry_id).where(GameAssignment.rule_id.in_(rule_ids)))
+        files = select(Entry.id).where(Entry.id.in_(covered.all()), Entry.kind == "file").order_by(Entry.id)
+        moved = {entry_id: result.entries.get(entry_id) for entry_id in db.scalars(files)}
+
+    changed = {item_id: games for item_id, games in moved.items() if games is not None}
+    earlier_ids = sorted({before for before, _ in changed.values() if before is not None})
+    titles = dict(db.execute(select(Game.id, Game.title).where(Game.id.in_(earlier_ids))).all())
+    counts = Counter(before for before, _ in changed.values())
+    facts: Json = {
+        "changed": len(changed),
+        "earlier_games": [
+            {
+                "id": None if game_id is None else str(game_id),
+                "name": titles.get(game_id) if game_id else None,
+                "count": count,
+            }
+            for game_id, count in counts.most_common()
+        ],
+    }
+
+    if scope in ("folder", "pattern"):
+        # Per file, for the list below the line. The first ones only: the size of an event is limited.
+        facts["earlier_game_of_files"] = {
+            str(entry_id): None if before is None else str(before)
+            for entry_id, (before, _) in list(changed.items())[:MAX_BULK_ITEMS]
+        }
+
+    return replace(part, facts={**part.facts, **facts}, earlier_game_ids=tuple(earlier_ids))
 
 
 def _chosen_game(db: Session, choice: GameChoice, changes: ChangeSet) -> Game | None:
@@ -811,6 +952,7 @@ def _leave_playthroughs(
 
         if playthrough.origin == "owner" and db.scalar(members.limit(1)) is None:
             changes.deactivate(playthrough)
+            playthrough.closed_reason = "other_game"
 
         if changes.fields:
             summary = f"“{playthrough.title}” went, because it was empty."

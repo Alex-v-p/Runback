@@ -522,22 +522,33 @@ def request_full_check(db: Session, content_id: UUID) -> UUID:
     _require_checked(db, content_id)
     handle = open_for_api(db, content_id)
 
+    asked_event_id: UUID | None = None
+
     if describe_full_check(db, probe) not in ("waiting", "running"):
-        activity.record(
+        event = activity.record(
             db,
             actor=activity.OWNER,
             action="media.full_check_requested",
             target_type="content",
             target_id=content_id,
             target_label=handle.entry.name,
+            outcome="pending",
             summary="Asked to check the whole video",
             source=ACTIVITY_SOURCE,
         )
+        asked_event_id = event.id
 
-    return queue_full_check(db, probe, handle.entry.source_id, by_owner=True)
+    return queue_full_check(db, probe, handle.entry.source_id, by_owner=True, asked_event_id=asked_event_id)
 
 
-def queue_full_check(db: Session, probe: MediaProbe, source_id: UUID, *, by_owner: bool = False) -> UUID:
+def queue_full_check(
+    db: Session,
+    probe: MediaProbe,
+    source_id: UUID,
+    *,
+    by_owner: bool = False,
+    asked_event_id: UUID | None = None,
+) -> UUID:
     job = db.get(Job, probe.full_check_job_id) if probe.full_check_job_id else None
 
     # Asking again must not make a running check start over afterwards.
@@ -548,6 +559,7 @@ def queue_full_check(db: Session, probe: MediaProbe, source_id: UUID, *, by_owne
     job = _enqueue_for_content(
         db, FULL_CHECK_JOB, probe.content_id, source_id, FULL_CHECK_PRIORITY, actor=actor
     )
+    job.asked_event_id = asked_event_id
     probe.full_check_job_id = job.id
     db.flush()
 
@@ -607,13 +619,14 @@ def request_preview(
             status=507,
         )
 
-    activity.record(
+    event = activity.record(
         db,
         actor=activity.OWNER,
         action="media.preview_requested",
         target_type="content",
         target_id=content_id,
         target_label=handle.entry.name,
+        outcome="pending",
         summary="Asked for a version that browsers can play",
         changes={"picture": version.picture, "sound": version.sound, "audio_track": version.audio_track},
         source=ACTIVITY_SOURCE,
@@ -627,6 +640,7 @@ def request_preview(
     db.flush()
 
     job = _enqueue(db, PREVIEW_JOB, AssetPayload(asset_id=asset.id), handle.entry.source_id, content_id)
+    job.asked_event_id = event.id
     asset.detail = {
         **(asset.detail or {}),
         "audio_track": version.audio_track,

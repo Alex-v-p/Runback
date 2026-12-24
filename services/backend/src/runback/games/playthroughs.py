@@ -14,9 +14,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from runback.activity.service import Actor
+from runback.core import clock
 from runback.core.errors import Conflict, InvalidRequest, NotFound
 from runback.core.names import natural_sort_key
 from runback.core.pagination import CursorValue
+from runback.games.answers import answer_about_date
 from runback.games.changes import OWN_DATE, OWN_PLACE, ChangeSet, Part, own_date, own_place, save_event
 from runback.games.decisions import (
     MAX_BULK_ITEMS,
@@ -111,6 +113,7 @@ def save_organisation(
         _require_game(playthrough, game.id)
         changes = ChangeSet(db)
         changes.deactivate(playthrough)
+        playthrough.closed_reason = "ungrouped"
         summary = f"“{playthrough.title}” was taken apart."
         parts.append(Part("playthrough", playthrough.id, playthrough.title, summary, changes))
         members = [
@@ -232,11 +235,13 @@ def set_recording_date(
         )
 
     text = "unknown" if value is None else value.isoformat(sep=" ")
+    evidence = resolve_recording(db, recording_id).date_evidence
+    answer = answer_about_date(value, precision, evidence)
 
     return _change_recording(
         db,
         recording_id,
-        {OWN_DATE: own_date(value, precision)},
+        {OWN_DATE: own_date(value, precision), "date_answer": answer, "date_answered_at": clock.now()},
         "recording.date_set",
         f"date is {text}",
         actor,

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from runback.activity.models import Outcome
 from runback.activity.service import OWNER, Actor
 from runback.core import clock
 from runback.core.db import Json
@@ -104,7 +105,7 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
 
     for pair, candidate in _outermost_first(pairs, candidates):
         changes = ChangeSet(db)
-        changes.set(candidate, state="accepted", decided_at=clock.now())
+        changes.set(candidate, state="accepted", decided_at=clock.now(), answer_relation=candidate.relation)
         original, copy = _names(db, candidate)
 
         if candidate.relation == "same_timeline":
@@ -115,7 +116,9 @@ def accept_pairs(db: Session, pairs: Sequence[AcceptedPair], *, actor: Actor = O
             # An excerpt does not replace the recording: both stay, linked by this decision.
             summary = f"“{copy}” is part of “{original}”."
 
-        parts.append(Part("copy_candidate", candidate.id, copy, summary, changes))
+        parts.append(
+            Part("copy_candidate", candidate.id, copy, summary, changes, facts=_pair_facts(db, candidate))
+        )
 
     result, left = refresh_and_regroup(db, ChangeSet(db), parts, known=known)
     event = _save(db, "copy.accepted", f"{len(parts)} copies confirmed.", [*parts, *left.parts], actor)
@@ -143,11 +146,15 @@ def reject_pairs(db: Session, candidate_ids: Sequence[UUID], *, actor: Actor = O
         changes.set(candidate, state="rejected", decided_at=clock.now())
         original, copy = _names(db, candidate)
         summary = f"“{copy}” is not a copy of “{original}”."
-        parts.append(Part("copy_candidate", candidate.id, copy, summary, changes))
+        facts = _pair_facts(db, candidate)
+        parts.append(
+            Part("copy_candidate", candidate.id, copy, summary, changes, outcome="rejected", facts=facts)
+        )
 
     refresh_library(db)
+    summary = f"{len(parts)} possible copies refused."
 
-    return Saved(_save(db, "copy.rejected", f"{len(parts)} possible copies refused.", parts, actor))
+    return Saved(_save(db, "copy.rejected", summary, parts, actor, outcome="rejected"))
 
 
 def separate(db: Session, content_id: UUID, *, actor: Actor = OWNER) -> Saved:
@@ -421,8 +428,13 @@ def _merge_recordings(
     _settle_playthrough(db, original, copy, chosen_playthrough_id, changes)
 
     # What the owner wrote on the copy is not lost when the original has nothing of its own.
-    if read_field(original, OWN_DATE) is None:
-        changes.set(original, **{OWN_DATE: read_field(copy, OWN_DATE)})
+    if read_field(original, OWN_DATE) is None and read_field(copy, OWN_DATE) is not None:
+        changes.set(
+            original,
+            **{OWN_DATE: read_field(copy, OWN_DATE)},
+            date_answer=copy.date_answer,
+            date_answered_at=copy.date_answered_at,
+        )
 
     if original.title is None:
         changes.set(original, title=copy.title)
@@ -612,6 +624,17 @@ def _names(db: Session, candidate: CopyCandidate) -> tuple[str, str]:
     return names.get(candidate.content_id, "Recording"), names.get(candidate.other_content_id, "Recording")
 
 
+def _pair_facts(db: Session, candidate: CopyCandidate) -> Json:
+    """The other file of the pair: the event itself is about the copy."""
+    original, copy = _names(db, candidate)
+
+    return {
+        "relation": candidate.relation,
+        "original": {"content_id": str(candidate.content_id), "name": original},
+        "copy": {"content_id": str(candidate.other_content_id), "name": copy},
+    }
+
+
 def _rendition(db: Session, content_id: UUID) -> Rendition:
     rendition = db.scalars(
         select(Rendition).where(Rendition.content_id == content_id).execution_options(populate_existing=True)
@@ -629,6 +652,8 @@ def _save(
     summary: str,
     parts: list[Part],
     actor: Actor,
+    *,
+    outcome: Outcome = "succeeded",
 ) -> UUID:
     return save_event(
         db,
@@ -639,4 +664,5 @@ def _save(
         target_label=None,
         summary=summary,
         parts=parts,
+        outcome=outcome,
     ).id

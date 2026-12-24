@@ -27,7 +27,7 @@ from runback.sources.models import Entry
 # What the owner can set on a recording, in groups that belong together: the column that says who set
 # it, and the values it is about.
 TITLE_FIELDS = ("title",)
-DATE_FIELDS = ("recorded_local", "recorded_precision", "recorded_origin")
+DATE_FIELDS = ("recorded_local", "recorded_precision", "recorded_origin", "date_answer", "date_answered_at")
 PLAYTHROUGH_FIELDS = ("playthrough_id", "playthrough_origin", "position")
 FIELDS_BY_NAME = {"title": TITLE_FIELDS, "date": DATE_FIELDS, "playthrough": PLAYTHROUGH_FIELDS}
 
@@ -462,7 +462,8 @@ def _move_owner_fields_back(
     for change in moved:
         group = change["group"]
 
-        if _values(new, FIELDS_BY_NAME[group]) == change["after"]:
+        # By the names that were saved: an earlier version of Runback kept fewer.
+        if _values(new, change["after"]) == change["after"]:
             _set_values(db, new, change["before"])
         else:
             kept.append(group)
@@ -476,8 +477,9 @@ def _move_owner_fields_back(
 def _set_values(db: Session, recording: Recording, saved: Mapping[str, Any]) -> None:
     values = dict(saved)
 
-    if values.get("recorded_local") is not None:
-        values["recorded_local"] = datetime.fromisoformat(values["recorded_local"])
+    for name in ("recorded_local", "date_answered_at"):
+        if values.get(name) is not None:
+            values[name] = datetime.fromisoformat(values[name])
 
     if values.get("playthrough_id") is not None:
         values["playthrough_id"] = UUID(values["playthrough_id"])

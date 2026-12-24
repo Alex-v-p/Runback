@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from runback.api.problems import app_error_response
 from runback.auth import service as auth_service
 from runback.auth.models import AuthSession
+from runback.core.browser import Browser, acting_in
 from runback.core.db import DbSession, session_scope
 from runback.core.errors import AppError, Forbidden, NotSignedIn
 
@@ -24,6 +25,11 @@ CSRF_COOKIE = "runback_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# The page that an answer comes from. The same calls serve several pages, and history keeps where an answer
+# was given. Not part of the contract of a route: it changes nothing else, and an unknown page is ignored.
+PAGE_HEADER = "X-Answered-From"
+CHECK_UP_PAGE = "check-up"
 
 session_cookie = APIKeyCookie(
     name=SESSION_COOKIE, scheme_name="session", description="Set by signing in.", auto_error=False
@@ -69,6 +75,8 @@ class SessionBeforeBodyMiddleware:
 
     FastAPI reads and parses the body before it runs the dependencies above. On their own they would
     let anyone send a body, and answer a malformed one with a 422 instead of a 401.
+
+    The change then runs with the browser it comes from, for the history.
     """
 
     def __init__(self, app: ASGIApp, public_routes: Sequence[PublicRoute]) -> None:
@@ -80,10 +88,17 @@ class SessionBeforeBodyMiddleware:
             request = Request(scope)
 
             try:
-                await run_in_threadpool(_require_signed_in_change, request)
+                session = await run_in_threadpool(_require_signed_in_change, request)
             except AppError as error:
                 await app_error_response(request, error)(scope, receive, send)
                 return
+
+            browser = Browser(session.client_label, session.id)
+
+            with acting_in(browser, in_check_up=request.headers.get(PAGE_HEADER) == CHECK_UP_PAGE):
+                await self._app(scope, receive, send)
+
+            return
 
         await self._app(scope, receive, send)
 
@@ -94,7 +109,9 @@ class SessionBeforeBodyMiddleware:
         )
 
 
-def _require_signed_in_change(request: Request) -> None:
+def _require_signed_in_change(request: Request) -> AuthSession:
     with session_scope() as db:
         session = require_session(db, request.cookies.get(SESSION_COOKIE))
         require_csrf_token(request, session)
+
+        return session
