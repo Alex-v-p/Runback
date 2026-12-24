@@ -14,10 +14,12 @@ from runback.core import clock
 from runback.jobs.models import Job, JobAttempt, JobCheckpoint
 
 KEEP_FINISHED_JOBS = timedelta(days=14)
+# PostgreSQL takes at most 65,535 values in one statement, and short transactions hold up nobody.
+JOBS_PER_STEP = 5_000
 
 
 def remove_old_jobs(db: Session) -> int:
-    """Returns how many jobs went."""
+    """Removes a limited number of them and returns how many went. Call it until that is 0."""
     # Only a finished job that is saved as done has no use for what it remembered for a next try.
     db.execute(
         delete(JobCheckpoint).where(JobCheckpoint.job_id.in_(select(Job.id).where(Job.state == "succeeded")))
@@ -47,6 +49,9 @@ def remove_old_jobs(db: Session) -> int:
             # A job that others were started by stays as long as they do.
             ~exists().where(child.parent_id == Job.id),
         )
+        .limit(JOBS_PER_STEP)
+        # The owner may be trying one of them again right now.
+        .with_for_update(skip_locked=True, of=Job)
     ).all()
 
     if not old:

@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -17,7 +17,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as NoFreeConnection
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from runback.core import clock
 from runback.core.browser import acting_in
@@ -36,6 +36,7 @@ from runback.jobs.contracts import (
 from runback.jobs.leases import ClaimedJob
 from runback.jobs.models import Job, JobCheckpoint
 from runback.jobs.registry import find_handler
+from runback.jobs.watch import Watch, break_connections_of, database_works_for, give_sign, watch_this_thread
 
 logger = logging.getLogger(__name__)
 
@@ -44,17 +45,17 @@ UUID_LENGTH = 36
 # The job's row is only locked for long by a handler that waits for itself: see `service.enqueue`.
 LONGEST_LOCK_WAIT = timedelta(seconds=30)
 SAVE_AGAIN_SECONDS = 1.0
+LONGEST_SAVE_PAUSE_SECONDS = 30.0
 DEFAULT_LEASE = timedelta(seconds=60)
-# Before work runs again that the database broke off.
-AFTER_OUTAGE_DELAY = timedelta(seconds=10)
 
-# A handler that gives no sign of life for this long hangs, such as on a share that never answers.
+# A handler that makes no progress for this long hangs, such as on a share that never answers.
 STALLED_AFTER = timedelta(minutes=15)
-STALLED_DETAIL = "The work stopped answering. A folder may be hanging."
-RETRY_AFTER_STALL = timedelta(hours=1)
+# So often in a row must the work on a source that did not answer make progress, to be sure.
+LOOKS_UNTIL_ANSWERED = 3
 
-# PostgreSQL's codes for a server that shuts down, crashed or does not take connections yet.
-SERVER_GOING_AWAY = ("57P01", "57P02", "57P03")
+# PostgreSQL's codes for a server that is stopped, starts or has no room for another connection.
+SERVER_AWAY = ("57P01", "57P03", "53300")
+SERVER_CRASHED = "57P02"
 
 # These say nothing about what is being saved, so the same save may work a moment later.
 DATABASE_UNAVAILABLE = (OperationalError, InterfaceError, NoFreeConnection)
@@ -72,9 +73,8 @@ class LeasedJobContext:
     ) -> None:
         self._claimed = claimed
         self._lease = lease
-        self._away_since: float | None = None
-        # When the handler last asked anything of the job.
-        self.last_sign = time.monotonic()
+        # Whether the handler changed anything in the database that is saved now.
+        self.has_saved = False
         self._scratch_dir = scratch_dir
         self._worker_stopping = worker_stopping or threading.Event()
         self._reported: tuple[str, str, float] | None = None
@@ -93,8 +93,26 @@ class LeasedJobContext:
 
     @contextmanager
     def db(self) -> Iterator[Session]:
-        self.last_sign = time.monotonic()
+        give_sign()
+        has_changes = False
 
+        def note_statement(state: ORMExecuteState) -> None:
+            nonlocal has_changes
+            has_changes = has_changes or not state.is_select
+
+        def note_flush(*_arguments: object) -> None:
+            nonlocal has_changes
+            has_changes = True
+
+        with self._fenced_transaction() as session:
+            event.listen(session, "do_orm_execute", note_statement)
+            event.listen(session, "after_flush", note_flush)
+            yield session
+
+        self.has_saved = self.has_saved or has_changes
+
+    @contextmanager
+    def _fenced_transaction(self) -> Iterator[Session]:
         with new_session() as session:
             event.listen(session, "before_commit", self._fence)
 
@@ -122,7 +140,7 @@ class LeasedJobContext:
         values = {"data": data, "created_at": clock.now()}
 
         def save() -> None:
-            with self.db() as session:
+            with self._fenced_transaction() as session:
                 limit_lock_wait(session, LONGEST_LOCK_WAIT)
                 session.execute(
                     insert(JobCheckpoint)
@@ -161,8 +179,11 @@ class LeasedJobContext:
             raise JobInterrupted
 
     def _unless_database_is_away(self, action: Callable[[], None]) -> None:
-        """Skips this round while the database is away: the work goes on, for up to one lease."""
-        self.last_sign = time.monotonic()
+        """Skips this round while the database is away: the work goes on.
+
+        When another worker took over meanwhile, the first round after that says so.
+        """
+        give_sign()
 
         try:
             action()
@@ -170,21 +191,15 @@ class LeasedJobContext:
             if not is_database_away(error):
                 raise
 
-            self._away_since = self._away_since or time.monotonic()
-
-            if time.monotonic() - self._away_since >= self._lease.total_seconds():
-                raise
-
             logger.warning("Job %s: the database is away, going on", self.job_id)
-        else:
-            self._away_since = None
 
     def _once_database_is_back[Result](self, action: Callable[[], Result]) -> Result:
         """For what the work cannot go on without, such as a checkpoint."""
-        self.last_sign = time.monotonic()
         give_up_at = time.monotonic() + self._lease.total_seconds()
 
         while True:
+            give_sign()
+
             try:
                 return action()
             except DATABASE_UNAVAILABLE as error:
@@ -203,18 +218,36 @@ class LeasedJobContext:
             leases.lock_owned(session, self._claimed)
 
 
-def is_database_away(error: Exception) -> bool:
-    """Whether the database could not be reached, and not that it refused what was asked."""
-    if isinstance(error, NoFreeConnection | InterfaceError):
-        return True
+def database_trouble(error: Exception) -> Literal["away", "broken_off"] | None:
+    """Tells a database that is away for a moment from one that refused what was asked: None.
+
+    `broken_off`: the connection was lost during a statement. The server may have gone away by itself,
+    or that statement made it crash.
+    """
+    if isinstance(error, NoFreeConnection):
+        return "away"
 
     if not isinstance(error, DBAPIError):
-        return False
+        return None
 
-    # A connection that could not be made at all has no code.
     code = getattr(error.orig, "sqlstate", None)
 
-    return error.connection_invalidated or code is None or code.startswith("08") or code in SERVER_GOING_AWAY
+    if code is not None:
+        if code.startswith("08") or code in SERVER_AWAY:
+            return "away"
+
+        return "broken_off" if code == SERVER_CRASHED else None
+
+    if error.connection_invalidated:
+        return "broken_off"
+
+    # Without a code and a statement: no connection could be made. With a statement: the driver refused
+    # it, such as one with too many values, and would do so every time.
+    return "away" if error.statement is None and isinstance(error, OperationalError) else None
+
+
+def is_database_away(error: Exception) -> bool:
+    return database_trouble(error) is not None
 
 
 def limit_lock_wait(session: Session, longest: timedelta) -> None:
@@ -229,20 +262,24 @@ def run_claimed_job(
     scratch_root: Path,
     lease: timedelta,
     worker_stopping: threading.Event | None = None,
-    on_stalled: Callable[[], None] | None = None,
+    on_stalled: Callable[[bool], None] | None = None,
 ) -> None:
     """Runs the job and saves how it ended. Only a database failure is raised.
 
-    `on_stalled` is called when the handler hangs. The job has then been taken from it already.
+    `on_stalled` is called when the handler hangs, from another thread. The job has then been taken
+    from it already. Its argument tells whether the source now counts as not answering.
     """
-    signs: list[LeasedJobContext] = []
+    watch = Watch()
+    watch_this_thread(watch)
 
     with correlation(claimed.correlation_id), acting_in(claimed.browser):
         try:
-            with _keep_lease(claimed, lease, signs, on_stalled):
-                _run_and_finish(claimed, scratch_root, lease, worker_stopping, signs)
+            with _keep_lease(claimed, lease, watch, on_stalled):
+                _run_and_finish(claimed, scratch_root, lease, worker_stopping)
         except LeaseLost:
             logger.warning("Job %s (%s): another worker took over", claimed.id, claimed.kind)
+        finally:
+            watch_this_thread(None)
 
 
 def _run_and_finish(
@@ -250,10 +287,9 @@ def _run_and_finish(
     scratch_root: Path,
     lease: timedelta,
     worker_stopping: threading.Event | None,
-    signs: list[LeasedJobContext],
 ) -> None:
     try:
-        _run_and_save(claimed, scratch_root, lease, worker_stopping, signs)
+        _run_and_save(claimed, scratch_root, lease, worker_stopping)
     except (LeaseLost, *DATABASE_UNAVAILABLE):
         raise
     except Exception:
@@ -270,10 +306,17 @@ def _run_and_save(
     scratch_root: Path,
     lease: timedelta,
     worker_stopping: threading.Event | None,
-    signs: list[LeasedJobContext],
 ) -> None:
+    has_saved = False
+
     try:
-        result = _run_handler(claimed, scratch_root, lease, worker_stopping, signs)
+        with _scratch_folder(scratch_root, claimed) as scratch_dir:
+            context = LeasedJobContext(claimed, scratch_dir, worker_stopping, lease)
+
+            try:
+                result = _run_handler(claimed, context)
+            finally:
+                has_saved = context.has_saved
     except LeaseLost:
         raise
     except JobCancelled:
@@ -285,32 +328,31 @@ def _run_and_save(
     except JobError as error:
         _finish_failed(claimed, error, lease)
     except DATABASE_UNAVAILABLE as error:
-        if not is_database_away(error):
-            _finish_unexpected(claimed, lease)
+        trouble = database_trouble(error)
+
+        if trouble is None:
+            _finish_unexpected(claimed, lease, has_saved)
             return
 
-        # Not the work's fault, so it uses up no try.
         logger.warning("Job %s (%s): the database went away, queued again", claimed.id, claimed.kind)
-        _save_end(
-            lambda session: leases.finish_stopped(session, claimed, "interrupted", delay=AFTER_OUTAGE_DELAY),
-            lease,
-        )
+        is_certain = trouble == "away"
+        _save_end(lambda session: leases.finish_database_away(session, claimed, is_certain=is_certain), lease)
     except (Exception, SystemExit):
         # SystemExit too: a library that calls sys.exit() must not take the worker along.
-        _finish_unexpected(claimed, lease)
+        _finish_unexpected(claimed, lease, has_saved)
     else:
         storable = None if result is None else to_jsonable_python(_without_unstorable_text(result))
         _save_end(lambda session: leases.finish_succeeded(session, claimed, storable), lease)
 
 
-def _finish_unexpected(claimed: ClaimedJob, lease: timedelta) -> None:
+def _finish_unexpected(claimed: ClaimedJob, lease: timedelta, has_saved: bool) -> None:
     """Call it while the error is being handled, so the log gets its traceback."""
     # The owner sees this text; the traceback stays in the log.
     logger.exception("Job %s (%s) failed unexpectedly", claimed.id, claimed.kind)
     unexpected = RetryableJobError(
         "unexpected_error", "Something unexpected went wrong. The log has the details."
     )
-    _finish_failed(claimed, unexpected, lease)
+    _finish_failed(claimed, unexpected, lease, may_have_saved=has_saved)
 
 
 def _without_unstorable_text(value: Any) -> Any:
@@ -328,34 +370,33 @@ def _without_unstorable_text(value: Any) -> Any:
 
 
 def _save_end(save: Callable[[Session], None], lease: timedelta) -> None:
-    """Saves how the attempt ended, also when the database is just restarting.
+    """Saves how the attempt ended, also when the database is away for a while.
 
     Otherwise hours of finished work would run again. When an earlier try did reach the database, the
     next one raises `LeaseLost`, which changes nothing.
     """
     give_up_at = time.monotonic() + lease.total_seconds()
+    pause = SAVE_AGAIN_SECONDS
 
     while True:
+        give_sign()
+
         try:
             with session_scope() as session:
                 save(session)
 
             return
-        except DATABASE_UNAVAILABLE:
-            if time.monotonic() >= give_up_at:
+        except DATABASE_UNAVAILABLE as error:
+            # While the database is away there is nothing else to do. A worker that stops ends this.
+            if database_trouble(error) != "away" and time.monotonic() >= give_up_at:
                 raise
 
             logger.warning("Could not save how a job ended, trying again")
-            time.sleep(SAVE_AGAIN_SECONDS)
+            time.sleep(pause)
+            pause = min(pause * 2, LONGEST_SAVE_PAUSE_SECONDS)
 
 
-def _run_handler(
-    claimed: ClaimedJob,
-    scratch_root: Path,
-    lease: timedelta,
-    worker_stopping: threading.Event | None,
-    signs: list[LeasedJobContext],
-) -> Json | None:
+def _run_handler(claimed: ClaimedJob, context: LeasedJobContext) -> Json | None:
     handler = find_handler(claimed.kind)
 
     if handler is None:
@@ -366,14 +407,12 @@ def _run_handler(
     except ValidationError as error:
         raise PermanentJobError("invalid_payload", "The job was saved with unusable input.") from error
 
-    with _scratch_folder(scratch_root, claimed) as scratch_dir:
-        context = LeasedJobContext(claimed, scratch_dir, worker_stopping, lease)
-        signs.append(context)
-
-        return handler.run(context, payload)
+    return handler.run(context, payload)
 
 
-def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> None:
+def _finish_failed(
+    claimed: ClaimedJob, error: JobError, lease: timedelta, *, may_have_saved: bool = False
+) -> None:
     retry_after = error.retry_after if isinstance(error, RetryableJobError) else None
 
     def save(session: Session) -> None:
@@ -384,6 +423,7 @@ def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> No
             detail=_without_unstorable_text(error.detail),
             retryable=isinstance(error, RetryableJobError),
             retry_after=retry_after,
+            may_have_saved=may_have_saved,
         )
 
     _save_end(save, lease)
@@ -391,40 +431,35 @@ def _finish_failed(claimed: ClaimedJob, error: JobError, lease: timedelta) -> No
 
 @contextmanager
 def _keep_lease(
-    claimed: ClaimedJob,
-    lease: timedelta,
-    signs: list[LeasedJobContext],
-    on_stalled: Callable[[], None] | None,
+    claimed: ClaimedJob, lease: timedelta, watch: Watch, on_stalled: Callable[[bool], None] | None
 ) -> Iterator[None]:
     """Renews the lease in the background, so a handler may take longer than one lease.
 
-    It also watches `signs`, the context of the handler: one that hangs loses its job.
+    It also watches the handler: one that hangs loses its job. That goes on after the lease was lost,
+    because the handler still occupies its slot.
     """
     stopped = threading.Event()
 
     def renew_until_stopped() -> None:
+        keeper = _LeaseKeeper(claimed, lease, watch)
         wait_seconds = lease.total_seconds() / 3
 
         while not stopped.wait(wait_seconds):
             wait_seconds = lease.total_seconds() / 3
 
             try:
-                if signs and time.monotonic() - signs[0].last_sign >= STALLED_AFTER.total_seconds():
-                    _give_up_on_stalled(claimed)
-
-                    if on_stalled is not None:
-                        on_stalled()
-
-                    return
-
-                with session_scope() as session:
-                    leases.renew(session, claimed, lease)
-            except LeaseLost:
-                return
+                is_source_held = keeper.keep()
             except Exception:
                 logger.exception("Job %s: could not renew the lease, trying again", claimed.id)
                 # Soon: a lease that runs out lets another worker take the job from this one.
                 wait_seconds = min(wait_seconds, SAVE_AGAIN_SECONDS)
+                continue
+
+            if is_source_held is not None:
+                if on_stalled is not None:
+                    on_stalled(is_source_held)
+
+                return
 
     renewal = threading.Thread(target=renew_until_stopped, name=f"lease-{claimed.id}", daemon=True)
     renewal.start()
@@ -436,20 +471,68 @@ def _keep_lease(
         renewal.join()
 
 
-def _give_up_on_stalled(claimed: ClaimedJob) -> None:
-    """Ends the attempt as failed. Whatever the handler still tries to save is refused."""
-    logger.error("Job %s (%s) gives no sign of life", claimed.id, claimed.kind)
+class _LeaseKeeper:
+    def __init__(self, claimed: ClaimedJob, lease: timedelta, watch: Watch) -> None:
+        self._claimed = claimed
+        self._lease = lease
+        self._watch = watch
+        self._has_lease = True
+        self._is_trying_source = claimed.is_trying_source
+        self._looks_with_progress = 0
 
-    with session_scope() as session:
-        limit_lock_wait(session, LONGEST_LOCK_WAIT)
-        leases.finish_failed(
-            session,
-            claimed,
-            code="stalled",
-            detail=STALLED_DETAIL,
-            retryable=True,
-            retry_after=RETRY_AFTER_STALL,
-        )
+    def keep(self) -> bool | None:
+        """One round. Not None when the handler hangs: whether its source counts as not answering."""
+        has_progress = self._watch.look()
+
+        if self._watch.silent_seconds >= STALLED_AFTER.total_seconds():
+            if not database_works_for(self._watch.thread_id):
+                return self._give_up()
+
+            self._watch.excuse()
+
+        if self._has_lease:
+            try:
+                self._renew(has_progress)
+            except LeaseLost:
+                self._has_lease = False
+
+        return None
+
+    def _renew(self, has_progress: bool) -> None:
+        with session_scope() as session:
+            leases.renew(session, self._claimed, self._lease)
+
+        if not self._is_trying_source:
+            return
+
+        self._looks_with_progress = self._looks_with_progress + 1 if has_progress else 0
+
+        if self._looks_with_progress >= LOOKS_UNTIL_ANSWERED:
+            with session_scope() as session:
+                limit_lock_wait(session, LONGEST_LOCK_WAIT)
+                leases.source_answers(session, self._claimed)
+
+            self._is_trying_source = False
+
+    def _give_up(self) -> bool:
+        """Takes the job from the handler. Whatever that still tries to save is refused."""
+        logger.error("Job %s (%s) hangs", self._claimed.id, self._claimed.kind)
+        finish = leases.finish_stalled if self._has_lease else leases.note_stall
+
+        try:
+            with session_scope() as session:
+                limit_lock_wait(session, LONGEST_LOCK_WAIT)
+                is_source_held = finish(session, self._claimed)
+        except LeaseLost:
+            with session_scope() as session:
+                is_source_held = leases.note_stall(session, self._claimed)
+
+        try:
+            break_connections_of(self._watch.thread_id)
+        except Exception:
+            logger.exception("Job %s: could not free what it holds in the database", self._claimed.id)
+
+        return is_source_held
 
 
 @contextmanager

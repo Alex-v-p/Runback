@@ -126,7 +126,14 @@ def test_a_handler_can_use_savepoints_and_report_progress_in_one_transaction(tmp
 def test_a_job_whose_workers_keep_disappearing_fails():
     assert claim("first", EXPIRED)
     assert claim("second", EXPIRED)
-    assert claim("third", LONG) is None
+
+    with session_scope() as session:
+        recover_lost_jobs(session)
+        # The result may be saved: the next run looks.
+        assert session.scalars(select(Job.state)).one() == "queued"
+
+    assert claim("third", EXPIRED)
+    assert claim("fourth", LONG) is None
 
     with session_scope() as session:
         job = session.scalars(select(Job)).one()
@@ -136,6 +143,7 @@ def test_a_job_whose_workers_keep_disappearing_fails():
         assert [(attempt.worker, attempt.outcome) for attempt in attempts] == [
             ("first", "lost"),
             ("second", "lost"),
+            ("third", "failed"),
         ]
 
 

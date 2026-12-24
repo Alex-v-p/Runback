@@ -17,6 +17,7 @@ from runback.core.browser import current_browser
 from runback.core.correlation import current_correlation_id
 from runback.core.errors import Conflict, NotFound
 from runback.jobs.contracts import JobHandler
+from runback.jobs.hanging import NOT_ANSWERING
 from runback.jobs.models import (
     ACTIVE_JOB_PREDICATE,
     ACTIVE_STATES,
@@ -29,6 +30,8 @@ from runback.jobs.models import (
 from runback.jobs.registry import find_handler, is_periodic
 from runback.jobs.results import record_end, record_retry
 
+# Open pages ask often, and "more than a thousand" says enough.
+MOST_AHEAD = 1000
 # Just behind what the owner asked for.
 VISIBLE_PRIORITY = 15
 # The work that gives a file in a list its picture.
@@ -150,14 +153,25 @@ def _move_up(job: Job, *, priority: int, run_after: datetime | None, requested_b
     is_retry_wait = job.error_code is not None
 
     if requested_by.type == "owner":
-        browser = current_browser()
         job.run_after = run_after
-        job.waiting_reason = None
-        job.requested_by = _requester(requested_by)
-        job.device_label = browser.label if browser else job.device_label
-        job.auth_session_id = browser.auth_session_id if browser else job.auth_session_id
+        _stop_waiting(job)
+        _make_it_the_owners(job)
     elif not is_retry_wait and job.run_after is not None:
         job.run_after = None if run_after is None else min(job.run_after, run_after)
+
+
+def _make_it_the_owners(job: Job) -> None:
+    """Its result is then written to the history and shown to the owner, whoever asked at first."""
+    browser = current_browser()
+    job.requested_by = OWNER.type
+    job.device_label = browser.label if browser else job.device_label
+    job.auth_session_id = browser.auth_session_id if browser else job.auth_session_id
+
+
+def _stop_waiting(job: Job) -> None:
+    """The mark of a source that does not answer stays: this job then goes to look, ahead of others."""
+    if job.waiting_reason != NOT_ANSWERING:
+        job.waiting_reason = None
 
 
 def _may_have_read_its_input(db: Session, job: Job) -> bool:
@@ -196,17 +210,22 @@ def request_cancel(db: Session, job_id: UUID) -> Job:
         job.state = "cancelled"
         job.finished_at = clock.now()
         job.waiting_reason = None
+        _name_who_stops(job)
         db.flush()
         record_end(db, job, after_attempt=False)
     elif job.state == "running" and job.cancel_requested_at is None:
-        browser = current_browser()
         job.cancel_requested_at = clock.now()
-        # For the entry about the stop, which the work itself writes.
-        job.device_label = browser.label if browser else None
-        job.auth_session_id = browser.auth_session_id if browser else None
+        _name_who_stops(job)
 
     db.flush()
     return job
+
+
+def _name_who_stops(job: Job) -> None:
+    """For the entry about the stop: not the browser in which the work was asked for."""
+    browser = current_browser()
+    job.device_label = browser.label if browser else None
+    job.auth_session_id = browser.auth_session_id if browser else None
 
 
 def request_pause(db: Session, job_id: UUID) -> Job:
@@ -253,12 +272,15 @@ def retry(db: Session, job_id: UUID) -> Job:
         raise _wrong_state(job, "retried")
 
     waits_for_automatic_retry = (
-        job.state == "queued" and job.error_code is not None and job.run_after is not None
+        job.state == "queued"
+        and job.run_after is not None
+        and (job.error_code is not None or job.waiting_reason is not None)
     )
 
     if waits_for_automatic_retry:
         job.run_after = None
-        job.waiting_reason = None
+        _stop_waiting(job)
+        _make_it_the_owners(job)
     elif job.state in ("failed", "cancelled"):
         if db.scalars(_active_jobs(job.kind, job.dedupe_key)).one_or_none() is not None:
             raise _already_active()
@@ -324,6 +346,7 @@ def _queue_with_fresh_attempts(db: Session, jobs: Sequence[Job]) -> None:
                 job.error_detail = None
                 job.finished_at = None
                 job.waiting_reason = None
+                _make_it_the_owners(job)
                 record_retry(db, job)
     except IntegrityError as error:
         # The same work was queued by someone else after the caller looked.
@@ -507,7 +530,7 @@ def find_jobs(
 def jobs_ahead(db: Session, jobs: Sequence[Job]) -> dict[UUID, int]:
     """For each job that waits for its turn: how many of its resource run or start before it.
 
-    Jobs that run, wait for later or are not queued are left out.
+    Jobs that run, wait for later or are not queued are left out. Counts no further than `MOST_AHEAD`.
     """
     other = aliased(Job)
     starts_before = or_(
@@ -518,12 +541,14 @@ def jobs_ahead(db: Session, jobs: Sequence[Job]) -> dict[UUID, int]:
             tuple_(other.priority, other.created_at, other.id) < tuple_(Job.priority, Job.created_at, Job.id),
         ),
     )
-    ahead = (
-        select(func.count())
-        .select_from(other)
+    counted = (
+        select(other.id)
         .where(other.resource == Job.resource, other.id != Job.id, starts_before)
-        .scalar_subquery()
+        .correlate(Job)
+        .limit(MOST_AHEAD)
+        .subquery()
     )
+    ahead = select(func.count()).select_from(counted).scalar_subquery()
     statement = select(Job.id, ahead.label("ahead")).where(
         Job.id.in_([job.id for job in jobs]),
         Job.state == "queued",

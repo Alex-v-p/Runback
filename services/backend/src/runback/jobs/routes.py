@@ -128,7 +128,16 @@ def _summary(db: Session, job: Job) -> JobSummary:
 def _summaries(db: Session, jobs: Sequence[Job]) -> list[JobSummary]:
     ahead = service.jobs_ahead(db, jobs)
 
-    return [JobSummary.model_validate(job).model_copy(update={"ahead": ahead.get(job.id)}) for job in jobs]
+    return [
+        JobSummary.model_validate(job).model_copy(
+            update={
+                "ahead": ahead.get(job.id),
+                # A running job keeps it while it looks whether its source answers again.
+                "waiting_reason": None if job.state == "running" else job.waiting_reason,
+            }
+        )
+        for job in jobs
+    ]
 
 
 def _last_job_id(cursor: str | None) -> UUID | None:

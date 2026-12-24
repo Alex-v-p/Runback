@@ -6,14 +6,16 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from runback.activity.service import APP, OWNER, Actor
 from runback.core import clock
-from runback.jobs import service
+from runback.jobs import cleanup, service
 from runback.jobs.cleanup import remove_old_jobs
 from runback.jobs.contracts import JobHandler, RetryableJobError
+from runback.jobs.hanging import wake_work_of_healthy_sources
+from runback.jobs.jobs import CleanUpPayload
 from runback.jobs.models import Job, JobAttempt, JobCheckpoint, JobState
 from runback.jobs.playing import something_plays
 from runback.library.models import PlaybackPosition
@@ -189,3 +191,79 @@ def test_something_plays_for_half_a_minute_after_a_saved_place(db: Session):
     db.execute(update(PlaybackPosition).values(updated_at=clock.now() - timedelta(seconds=31)))
 
     assert not something_plays(db)
+
+
+def test_work_whose_source_was_removed_ends(db: Session, add_job_handler, run_jobs):
+    def no_source(_context, _work) -> None:
+        raise RetryableJobError("source_unknown", "Its source may be offline.", timedelta(seconds=-1))
+
+    add_job_handler(JobHandler(kind="test.gone", payload=Work, resource="cpu", run=no_source))
+    job = add_job(db, "test.gone")
+
+    run_jobs()
+
+    db.refresh(job)
+    assert (job.state, job.error_code) == ("failed", "source_unknown")
+    assert job.error_detail is not None
+    assert "offline" not in job.error_detail
+
+
+def test_a_long_absence_keeps_one_attempt_and_looks_less_often(db: Session, run_jobs):
+    job = add_job(db)
+    pauses: list[float] = []
+
+    for _ in range(12):
+        run_jobs()
+        db.refresh(job)
+        assert job.run_after is not None
+        pause = job.run_after - db.scalars(select(func.clock_timestamp())).one()
+        pauses.append(round(pause.total_seconds() / 60))
+        # The pause passes.
+        db.execute(update(JobAttempt).values(started_at=JobAttempt.started_at - pause))
+        db.execute(update(Job).values(run_after=None))
+        db.commit()
+
+    assert pauses[:4] == [10, 10, 20, 40]
+    assert set(pauses[4:]) == {60}
+    assert len(service.attempts_of(db, job.id)) == 1
+
+
+def test_a_missed_wake_up_is_made_up_for(db: Session, run_jobs):
+    source = Source(key="nas", display_name="NAS", root_path="nas", origin="configured", health="offline")
+    db.add(source)
+    db.flush()
+    job = add_job(db, source_id=source.id)
+    run_jobs()
+    assert wake_work_of_healthy_sources(db) == 0
+
+    source.health = "healthy"
+    source.health_checked_at = clock.now() + timedelta(seconds=1)
+    db.flush()
+
+    assert wake_work_of_healthy_sources(db) == 1
+    db.refresh(job)
+    assert (job.run_after, job.waiting_reason) == (None, None)
+
+
+def test_old_jobs_go_in_steps(db: Session, run_jobs, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cleanup, "JOBS_PER_STEP", 2)
+    long_ago = clock.now() - timedelta(days=30)
+
+    for number in range(6):
+        job = add_job(db, key=str(number))
+        job.state = "succeeded"
+        job.finished_at = long_ago + timedelta(minutes=number)
+
+    service.enqueue(db, "jobs.clean_up", CleanUpPayload(), dedupe_key="now", requested_by=APP)
+    db.commit()
+    run_jobs()
+
+    assert db.scalar(select(func.count()).where(Job.kind == "test.away")) == 1
+    assert db.scalars(select(Job.result).where(Job.kind == "jobs.clean_up")).one() == {"removed": 5}
+
+
+def test_counting_the_jobs_ahead_stops_somewhere(db: Session, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(service, "MOST_AHEAD", 2)
+    jobs = [add_job(db, key=str(number)) for number in range(5)]
+
+    assert service.jobs_ahead(db, jobs)[jobs[-1].id] == 2

@@ -7,7 +7,6 @@ itself and that keeps failing has one entry until it works again, which gets an 
 
 import hashlib
 import json
-from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -16,7 +15,7 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent, Outcome
 from runback.activity.service import APP, OWNER, Actor, record
 from runback.core.browser import Browser
-from runback.jobs.models import Job, JobState
+from runback.jobs.models import Job, JobAttempt, JobState
 
 WORK_FINISHED = "work.finished"
 WORK_FAILED = "work.failed"
@@ -32,8 +31,6 @@ MADE_ID_KEYS = ("asset_id", "frame_id")
 
 # Handlers that write the entry about a stop themselves, with what they know about it. By job kind.
 OWN_STOP_ENTRIES = {"sources.scan": "scan.stopped"}
-# The entry and the job take their times from two clocks.
-CLOCK_SLACK = timedelta(minutes=1)
 
 
 def record_end(db: Session, job: Job, *, after_attempt: bool) -> None:
@@ -180,14 +177,19 @@ def _is_asked_by_owner(job: Job) -> bool:
 def _handler_wrote_the_stop(db: Session, job: Job) -> bool:
     action = OWN_STOP_ENTRIES.get(job.kind)
 
-    if action is None or job.started_at is None:
+    # Not `job.started_at`: the same scan may have been stopped before, and started again.
+    started_at = db.scalar(
+        select(JobAttempt.started_at).where(JobAttempt.job_id == job.id, JobAttempt.number == job.attempts)
+    )
+
+    if action is None or started_at is None:
         return False
 
     written = select(ActivityEvent.id).where(
         ActivityEvent.action == action,
         # Also equal when neither has one.
         ActivityEvent.correlation_id.is_not_distinct_from(job.correlation_id),
-        ActivityEvent.occurred_at >= job.started_at - CLOCK_SLACK,
+        ActivityEvent.occurred_at >= started_at,
     )
 
     return db.scalar(written.limit(1)) is not None

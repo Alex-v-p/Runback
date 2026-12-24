@@ -16,8 +16,18 @@ class CleanUpPayload(BaseModel):
 
 
 def clean_up(context: JobContext, _payload: CleanUpPayload) -> Json:
-    with context.db() as db:
-        return {"removed": remove_old_jobs(db)}
+    removed = 0
+
+    while True:
+        context.check_stop()
+
+        with context.db() as db:
+            removed_now = remove_old_jobs(db)
+
+        if removed_now == 0:
+            return {"removed": removed}
+
+        removed += removed_now
 
 
 HANDLERS: list[JobHandler] = [

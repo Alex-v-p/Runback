@@ -31,7 +31,9 @@ class JobSummary(BaseModel):
     ]
     ahead: Annotated[
         int | None,
-        Field(description="Jobs of the same kind of resource that run or start first. Null: not in line."),
+        Field(
+            description="Jobs of the same resource that run or start first, 1000 at most. Null: not in line."
+        ),
     ] = None
     attempts: int
     run_after: Annotated[

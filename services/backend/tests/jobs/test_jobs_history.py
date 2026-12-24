@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session
 from runback.activity.models import ActivityEvent
 from runback.activity.service import APP, OWNER, Actor, record
 from runback.core import clock
+from runback.core.browser import Browser, acting_in
+from runback.core.models import AppSetting
 from runback.jobs import service
 from runback.jobs.contracts import JobHandler, PermanentJobError, RetryableJobError
-from runback.jobs.leases import claim_next, recover_lost_jobs
+from runback.jobs.leases import claim_next, finish_cancelled, recover_lost_jobs
 from runback.jobs.models import Job
-from runback.jobs.results import WORK_ACTIONS
+from runback.jobs.results import OWN_STOP_ENTRIES, WORK_ACTIONS
 
 
 class Work(BaseModel):
@@ -107,7 +109,9 @@ def test_a_failure_is_written_once_after_the_last_try(db: Session, outcome, run_
 def test_work_whose_worker_died_on_its_last_try_is_written_as_failed(db: Session, outcome):
     add_job(db, asked=True)
 
-    for _ in range(2):
+    # Two tries, and one more look whether the work was done.
+    for _ in range(3):
+        assert entries(db) == []
         claim_next(db, worker="killed", resources=["cpu"], lease=timedelta(seconds=-1))
         recover_lost_jobs(db)
 
@@ -178,3 +182,96 @@ def test_the_entry_about_a_preview_names_its_asset(db: Session, add_job_handler)
 
     [entry] = entries(db)
     assert facts(entry)["asset_id"] == "a1"
+
+
+def test_a_result_that_was_saved_before_the_worker_died_is_not_called_failed(db: Session, outcome, run_jobs):
+    job = add_job(db, asked=True)
+    db.execute(update(Job).where(Job.id == job.id).values(max_attempts=1))
+    claim_next(db, worker="killed", resources=["cpu"], lease=timedelta(seconds=-1))
+    recover_lost_jobs(db)
+    db.commit()
+
+    # The handler sees that the result is there.
+    run_jobs()
+
+    assert [entry.action for entry in entries(db)] == ["work.finished"]
+
+
+def test_a_failure_after_the_result_was_saved_is_looked_at_once_more(db: Session, add_job_handler, run_jobs):
+    def work(context, _work) -> None:
+        with context.db() as session:
+            if session.get(AppSetting, "result") is not None:
+                return
+
+            session.add(AppSetting(key="result", value=1))
+
+        raise RuntimeError("Could not remove the older file")
+
+    add_job_handler(JobHandler(kind="test.saves", payload=Work, resource="cpu", run=work, max_attempts=1))
+    job = service.enqueue(db, "test.saves", Work(), dedupe_key="one", requested_by=OWNER)
+    db.commit()
+    run_jobs()
+    db.execute(update(Job).values(run_after=None))
+    db.commit()
+    run_jobs()
+
+    db.refresh(job)
+    assert job.state == "succeeded"
+    assert entries(db) == []
+
+
+def test_work_of_the_app_that_the_owner_tries_again_is_theirs(db: Session, outcome, run_jobs):
+    outcome["error"] = PermanentJobError("damaged", "Damaged.")
+    job = add_job(db, requested_by=APP)
+    run_jobs()
+
+    service.retry(db, job.id)
+    db.commit()
+    run_jobs()
+
+    assert [entry.action for entry in entries(db)] == ["work.failed", "work.failed"]
+    assert service.find_jobs(db, limit=9, only_asked_by_owner=True) == [job]
+
+
+def test_the_entry_names_the_browser_that_stopped_waiting_work(db: Session, outcome):
+    with acting_in(Browser("Phone", None)):
+        job = add_job(db, asked=True)
+
+    with acting_in(Browser("TV", None)):
+        service.request_cancel(db, job.id)
+
+    [entry] = entries(db)
+    assert entry.device_label == "TV"
+
+
+def test_a_second_stop_of_the_same_scan_is_written(db: Session, outcome, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setitem(OWN_STOP_ENTRIES, "test.work", "test.stopped")
+    job = add_job(db)
+
+    def stop(*, handler_writes: bool) -> None:
+        claimed = claim_next(db, worker="test", resources=["cpu"], lease=timedelta(minutes=1))
+        assert claimed
+
+        if handler_writes:
+            record(
+                db,
+                actor=OWNER,
+                action="test.stopped",
+                target_type="library",
+                target_id=None,
+                outcome="cancelled",
+                summary="Stopped",
+                source="test",
+                correlation_id=job.correlation_id,
+            )
+
+        finish_cancelled(db, claimed)
+        db.commit()
+
+    stop(handler_writes=True)
+    assert entries(db) == []
+
+    service.retry(db, job.id)
+    db.commit()
+    stop(handler_writes=False)
+    assert [entry.action for entry in entries(db)] == ["work.cancelled"]
