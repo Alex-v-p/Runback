@@ -2,6 +2,8 @@
 
 import logging
 import time
+from dataclasses import asdict
+from datetime import datetime
 from http import HTTPStatus
 from typing import Any
 from uuid import UUID
@@ -24,6 +26,14 @@ PROBLEM_MEDIA_TYPE = "application/problem+json"
 CORRELATION_HEADER = "X-Correlation-ID"
 
 
+class AnsweredAlready(BaseModel):
+    """What stands there already, when a save came too late."""
+
+    label: str | None
+    device: str | None
+    answered_at: datetime | None
+
+
 class Problem(BaseModel):
     """What every failed request returns. `code` is stable; `detail` is written for the owner."""
 
@@ -33,6 +43,10 @@ class Problem(BaseModel):
     code: str
     detail: str
     correlation_id: UUID | None
+    # The three below are left out when there is nothing to say.
+    ids: list[str] | None = None
+    answered: AnsweredAlready | None = None
+    activity_event_id: UUID | None = None
 
 
 class ProblemResponse(JSONResponse):
@@ -95,6 +109,9 @@ def app_error_response(request: Request, error: AppError) -> ProblemResponse:
         title=error.title,
         detail=error.detail,
         headers=error.headers,
+        ids=error.ids or None,
+        answered=None if error.answered is None else AnsweredAlready(**asdict(error.answered)),
+        activity_event_id=error.activity_event_id,
     )
 
 
@@ -154,11 +171,22 @@ def _problem(
     title: str,
     detail: str,
     headers: dict[str, str] | None = None,
+    ids: list[str] | None = None,
+    answered: AnsweredAlready | None = None,
+    activity_event_id: UUID | None = None,
 ) -> ProblemResponse:
     problem = Problem(
-        title=title, status=status, code=code, detail=detail, correlation_id=_correlation_id(request)
+        title=title,
+        status=status,
+        code=code,
+        detail=detail,
+        correlation_id=_correlation_id(request),
+        ids=ids,
+        answered=answered,
+        activity_event_id=activity_event_id,
     )
-    content: dict[str, Any] = problem.model_dump(mode="json")
+    absent = {name for name in ("ids", "answered", "activity_event_id") if getattr(problem, name) is None}
+    content: dict[str, Any] = problem.model_dump(mode="json", exclude=absent)
 
     return ProblemResponse(content, status_code=status, headers=headers)
 
