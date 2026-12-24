@@ -1,12 +1,13 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { WritableSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { apiInterceptors } from '../../core/api/interceptors';
 import { Drafts } from '../../core/drafts/drafts';
 import { ServerStatus } from '../../core/server/server-status';
+import { UnsavedChanges } from '../layers/unsaved';
 import { BookmarkForm } from './bookmark-form';
 import type { BookmarkSubject } from './subject';
 
@@ -259,5 +260,47 @@ describe('BookmarkForm', () => {
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
 
     requests().expectOne('/api/library/bookmarks/b1');
+  });
+
+  it('asks only about its own text when the form beside the video is cancelled', async () => {
+    TestBed.inject(UnsavedChanges).register(() => ({
+      line: 'The name of a card is not saved.',
+      discard: () => expect.unreachable(),
+    }));
+
+    const { closed, press } = await opened(bookmark, true);
+
+    await press('Cancel');
+
+    expect(closed).toHaveBeenCalled();
+    expect(TestBed.inject(UnsavedChanges).question()).toBeNull();
+  });
+
+  it('lets the browser close without a warning, as the text is kept here', async () => {
+    const { type } = await opened();
+
+    await type('New name');
+
+    const leaving = new Event('beforeunload', { cancelable: true });
+
+    window.dispatchEvent(leaving);
+
+    expect(leaving.defaultPrevented).toBe(false);
+  });
+
+  it('keeps the picture above the part of the sheet that scrolls', async () => {
+    const { element } = await opened({ ...bookmark, stillSrc: '/still.jpg' });
+
+    expect(element.querySelector('[pinned] img')).not.toBeNull();
+    expect(element.querySelector('form img')).toBeNull();
+  });
+
+  it('says that the typed text stays while Runback can’t be reached', async () => {
+    const { fixture, element } = await opened();
+
+    (TestBed.inject(ServerStatus).isAway as WritableSignal<boolean>).set(true);
+    await fixture.whenStable();
+
+    expect(element.textContent).toContain('Runback can’t be reached. What you typed stays here.');
   });
 });

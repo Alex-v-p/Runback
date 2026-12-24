@@ -44,7 +44,7 @@ type CarryOver = components['schemas']['CarryOver'];
       @if (save.line()) {
         <app-save-failed-line
           [text]="save.line()"
-          [withDetails]="!!save.failure()?.hasDetails"
+          [withDetails]="save.withDetails()"
           (detailsAsked)="save.seeDetails()"
         />
       }
@@ -122,7 +122,8 @@ export class CarryOverDialog {
       this.messages.note('Nothing was carried over.');
     } else {
       const undone = this.undone();
-      const words = { failed: 'The undo wasn’t saved.' };
+      // Several things were carried over, so S-5 can't name a single one.
+      const words = { failed: 'The undo wasn’t saved.', what: 'what was carried over' };
 
       this.messages.worked(carriedMessage(carriedFacts(this.facts(), answer)), {
         undo: () => this.undo.run(eventId, words, undone),

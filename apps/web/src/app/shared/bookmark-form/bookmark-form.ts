@@ -35,7 +35,7 @@ import { createDialogSave } from '../layers/dialog-save';
 import type { MenuItem } from '../layers/menus';
 import { MenuFor } from '../layers/menu-for';
 import { SaveFailedLine } from '../layers/save-failed-line';
-import { UnsavedChanges } from '../layers/unsaved';
+import { UnsavedChanges, UnsavedSource } from '../layers/unsaved';
 import { Button } from '../ui/button';
 import { Field } from '../ui/field';
 import { Icon } from '../ui/icon';
@@ -57,6 +57,8 @@ interface Text {
 const UNSAVED_LINE = 'The changes to this bookmark are not saved.';
 
 const REMOVED_ELSEWHERE = 'This bookmark was removed on another device.';
+
+const AWAY_TEXT = 'Runback can’t be reached. What you typed stays here.';
 
 const NOTE_LINES = 3;
 
@@ -150,6 +152,9 @@ export class BookmarkForm implements OnInit {
 
   private destroyed = false;
 
+  /** False when the device couldn't keep what was typed. */
+  private onDevice = true;
+
   private thenNext = false;
 
   private sent: Text = { title: '', note: '' };
@@ -219,6 +224,7 @@ export class BookmarkForm implements OnInit {
     what: 'Your bookmark',
     detail: () => 'Runback couldn’t save this bookmark.',
     label: 'Save',
+    awayText: AWAY_TEXT,
     saved: ({ bookmark }) => this.onSaved(bookmark),
   });
 
@@ -244,7 +250,7 @@ export class BookmarkForm implements OnInit {
   });
 
   protected readonly withDetails = computed(
-    () => !this.showsTaken() && !this.showsRemoval() && !!this.save.failure()?.hasDetails,
+    () => !this.showsTaken() && !this.showsRemoval() && this.save.withDetails(),
   );
 
   protected readonly mainLabel = computed(() => {
@@ -269,10 +275,14 @@ export class BookmarkForm implements OnInit {
     return `Not saved yet. Kept on this device since ${since}.`;
   });
 
+  /** The text of this form alone, for closing it. */
+  private readonly unsavedText: UnsavedSource = () =>
+    this.dirty()
+      ? { line: UNSAVED_LINE, discard: () => this.discard(), keptOnDevice: this.onDevice }
+      : null;
+
   constructor() {
-    const stop = this.unsavedChanges.register(() =>
-      this.dirty() ? { line: UNSAVED_LINE, discard: () => this.discard() } : null,
-    );
+    const stop = this.unsavedChanges.register(this.unsavedText);
 
     const opener = this.document.activeElement;
 
@@ -355,7 +365,7 @@ export class BookmarkForm implements OnInit {
     if (dialog) {
       // The dialog asks about what was typed, then says `closed`.
       dialog.requestClose();
-    } else if (!this.save.busy() && (await this.unsavedChanges.mayLeave())) {
+    } else if (!this.save.busy() && (await this.unsavedChanges.mayLeave(this.unsavedText))) {
       this.close();
     }
   }
@@ -452,7 +462,9 @@ export class BookmarkForm implements OnInit {
 
   private keepDraft(): void {
     if (this.dirty()) {
-      this.drafts.keep(this.draftKey(), `The changes to a bookmark in ${this.subject().fileName}`, {
+      const subject = `The changes to a bookmark in ${this.subject().fileName}`;
+
+      this.onDevice = this.drafts.keep(this.draftKey(), subject, {
         title: this.title(),
         note: this.note(),
         // What the typing started from, to tell which fields the owner changed.

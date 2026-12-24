@@ -34,6 +34,24 @@
   }
 </ng-template>
 
+<ng-template #picture>
+  @if (subject().target === 'moment' && subject().stillSrc) {
+    <div class="relative">
+      <img
+        class="aspect-video w-full rounded-control object-cover"
+        alt=""
+        [src]="subject().stillSrc"
+      />
+
+      <span
+        class="absolute bottom-2 right-2 rounded-length bg-plate px-1.5 text-plate text-on-picture"
+      >
+        {{ time() }}
+      </span>
+    </div>
+  }
+</ng-template>
+
 <ng-template #fields>
   <!-- Enter in the name saves, as the main button does. -->
   <form
@@ -41,22 +59,6 @@
     (submit)="$event.preventDefault(); press()"
     (keydown.control.enter)="$event.preventDefault(); press()"
   >
-    @if (subject().target === 'moment' && subject().stillSrc) {
-      <div class="relative">
-        <img
-          class="aspect-video w-full rounded-control object-cover"
-          alt=""
-          [src]="subject().stillSrc"
-        />
-
-        <span
-          class="absolute bottom-2 right-2 rounded-length bg-plate px-1.5 text-plate text-on-picture"
-        >
-          {{ time() }}
-        </span>
-      </div>
-    }
-
     <div class="flex flex-wrap items-center justify-between gap-2 text-small">
       <span class="min-w-0 text-muted wrap-anywhere">{{ fileLine() }}</span>
 
@@ -191,6 +193,8 @@
       </button>
     </div>
 
+    <ng-container [ngTemplateOutlet]="picture" />
+
     <ng-container [ngTemplateOutlet]="fields" />
 
     <div class="flex flex-wrap items-center justify-end gap-3">
@@ -209,6 +213,13 @@
     <span class="contents" head>
       <ng-container [ngTemplateOutlet]="tools" />
     </span>
+
+    <!-- Stays in place on the phone, while the fields scroll. -->
+    @if (subject().target === 'moment' && subject().stillSrc) {
+      <div pinned>
+        <ng-container [ngTemplateOutlet]="picture" />
+      </div>
+    }
 
     <ng-container [ngTemplateOutlet]="fields" />
 
