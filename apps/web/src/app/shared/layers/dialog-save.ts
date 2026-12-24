@@ -1,9 +1,10 @@
 import { HttpContext } from '@angular/common/http';
-import { Signal, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Signal, computed, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { createChange } from '../../core/api/change';
 import { ERROR_TEXT } from '../../core/format/errors';
+import { Messages } from '../../core/messages/messages';
 import { ProblemReport } from '../../core/messages/report';
 import { SaveFailure, failureOf } from '../../core/messages/save-failure';
 import { ServerStatus } from '../../core/server/server-status';
@@ -26,6 +27,11 @@ export interface DialogSaveOptions<Result> {
   isNow?: () => string | null;
   /** `changedSince`: the form was changed after it was sent, so it still holds unsaved text. */
   saved: (result: Result, changedSince: boolean) => void;
+  /**
+   * It was saved, but its answer is lost: a message says so, and this closes what is open. Without
+   * it the line says so and the main button is greyed until the form is changed.
+   */
+  savedWithoutAnswer?: (changedSince: boolean) => void;
 }
 
 export interface DialogSave {
@@ -50,6 +56,7 @@ const AWAY = 'Runback can’t be reached';
 export function createDialogSave<Result>(options: DialogSaveOptions<Result>): DialogSave {
   const serverStatus = inject(ServerStatus);
   const problems = inject(ProblemReport);
+  const messages = inject(Messages);
   const change = createChange(options.send);
 
   const busy = signal(false);
@@ -57,6 +64,10 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
   /** The form was changed since the last press, which the answer to it doesn't know. */
   const changedSince = signal(false);
   let failedAt = new Date();
+  /** The form is gone, so a failure has no line to stand in. */
+  let left = false;
+
+  inject(DestroyRef).onDestroy(() => (left = true));
 
   const line = computed(() => {
     if (serverStatus.isAway()) {
@@ -74,6 +85,58 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
     return now ? `${failed.text} ${ERROR_TEXT.isNow(now)}` : failed.text;
   });
 
+  const run = () => {
+    if (busy() || serverStatus.isAway()) {
+      return;
+    }
+
+    busy.set(true);
+    changedSince.set(false);
+    // A second failure is only read out when its line is new.
+    failure.set(null);
+
+    change.run().subscribe({
+      next: (result) => {
+        busy.set(false);
+        options.saved(result, changedSince());
+      },
+      error: (error: unknown) => {
+        busy.set(false);
+        failed(error);
+      },
+    });
+  };
+
+  function failed(error: unknown): void {
+    const found = failureOf(error, options.what, options.failedText);
+
+    if (found.kind === 'saved' && options.savedWithoutAnswer) {
+      messages.note(found.text);
+      options.savedWithoutAnswer(changedSince());
+
+      return;
+    }
+
+    if (left) {
+      messages.saveFailed(error, {
+        what: options.what,
+        failed: options.failedText,
+        detail: options.detail(),
+        retry: run,
+      });
+
+      return;
+    }
+
+    failedAt = new Date();
+    failure.set(found);
+
+    // The next press is a new change, which goes over what the other device did.
+    if (found.kind === 'changedElsewhere') {
+      change.contentsChanged();
+    }
+  }
+
   return {
     busy: busy.asReadonly(),
     failure: failure.asReadonly(),
@@ -84,35 +147,18 @@ export function createDialogSave<Result>(options: DialogSaveOptions<Result>): Di
 
       return offersRetry ? 'Try again' : options.label;
     }),
-    blocked: computed(() => (serverStatus.isAway() ? AWAY : '')),
-    run: () => {
-      if (busy() || serverStatus.isAway()) {
-        return;
+    blocked: computed(() => {
+      if (serverStatus.isAway()) {
+        return AWAY;
       }
 
-      busy.set(true);
-      changedSince.set(false);
-      // A second failure is only read out when its line is new.
-      failure.set(null);
-
-      change.run().subscribe({
-        next: (result) => {
-          busy.set(false);
-          options.saved(result, changedSince());
-        },
-        error: (error: unknown) => {
-          const failed = failureOf(error, options.what, options.failedText);
-
-          busy.set(false);
-          failedAt = new Date();
-          failure.set(failed);
-
-          // The next press is a new change, which goes over what the other device did.
-          if (failed.kind === 'changedElsewhere') {
-            change.contentsChanged();
-          }
-        },
-      });
+      // Pressing again would save it a second time.
+      return failure()?.kind === 'saved' ? ERROR_TEXT.savedWithoutAnswer : '';
+    }),
+    run: () => {
+      if (failure()?.kind !== 'saved') {
+        run();
+      }
     },
     changed: () => {
       change.contentsChanged();

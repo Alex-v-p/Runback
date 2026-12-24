@@ -88,7 +88,7 @@ export class Messages {
   /** The newest first, which stands on top. */
   readonly messages = this.shown.asReadonly();
 
-  // ASSUMPTION(BE1): kept in this tab only, as the server refuses the field.
+  /** A setting of the account, set by `AccountSettings`. */
   readonly keepUntilClosed = this.keep.asReadonly();
 
   constructor() {
@@ -128,6 +128,12 @@ export class Messages {
     const { what, failed, detail, retry, showIt, about, subject } = options;
     const failure = failureOf(error, what, failed);
     const when = new Date();
+
+    if (failure.kind === 'saved') {
+      this.announcer.say(failure.text);
+
+      return this.add({ kind: 'worked', text: failure.text, actions: [], about, subject });
+    }
 
     const elsewhere = failure.kind === 'changedElsewhere' && showIt;
 

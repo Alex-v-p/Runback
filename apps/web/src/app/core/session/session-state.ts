@@ -1,4 +1,15 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
+
+import type { components } from '../api/generated/schema';
+import { ERROR_TEXT, SignOutCause } from '../format/errors';
+
+type AuthStatus = components['schemas']['AuthStatus'];
+
+/** What the server says about a sign-in that ended. */
+export type SessionEnd = Pick<
+  AuthStatus,
+  'signed_out_because' | 'session_idle_days' | 'session_max_days'
+>;
 
 /** Whether the API has told us there is no valid session. Sign-in screens react to this. */
 @Injectable({ providedIn: 'root' })
@@ -9,6 +20,11 @@ export class SessionState {
 
   private readonly endedByOwnerState = signal(false);
 
+  private readonly endState = signal<SessionEnd | null>(null);
+
+  /** Counts the sign-ins seen, to tell an old reason from one about the present session. */
+  private signIns = 0;
+
   readonly signedOut = this.signedOutState.asReadonly();
 
   /** A page was opened with a session: when it ends, the owner signs in again over that page. */
@@ -17,11 +33,24 @@ export class SessionState {
   /** Signed out by hand: that goes to Sign in by itself and keeps no page to return to. */
   readonly endedByOwner = this.endedByOwnerState.asReadonly();
 
-  markSignedOut(): void {
+  /** Why the sign-in ended; null while it holds, or when the server couldn't be asked. */
+  readonly sessionEnd = this.endState.asReadonly();
+
+  /** The first words of Sign in again (S-2). */
+  readonly signedOutText = computed(() => signedOutText(this.endState()));
+
+  get signInCount(): number {
+    return this.signIns;
+  }
+
+  markSignedOut(end: SessionEnd | null = null): void {
+    this.endState.set(end);
     this.signedOutState.set(true);
   }
 
   markSignedIn(): void {
+    this.signIns += 1;
+    this.endState.set(null);
     this.signedOutState.set(false);
     this.hadSessionState.set(true);
     this.endedByOwnerState.set(false);
@@ -34,8 +63,26 @@ export class SessionState {
 
   /** The owner signed out: the next page goes to Sign in. */
   end(): void {
+    this.endState.set(null);
     this.signedOutState.set(true);
     this.hadSessionState.set(false);
     this.endedByOwnerState.set(true);
   }
+}
+
+function signedOutText(end: SessionEnd | null): string {
+  let cause: SignOutCause = 'unknown';
+  let days = 0;
+
+  if (end?.signed_out_because === 'not_used') {
+    cause = 'thirty-days';
+    days = end.session_idle_days;
+  } else if (end?.signed_out_because === 'too_old') {
+    cause = 'ninety-days';
+    days = end.session_max_days;
+  } else if (end?.signed_out_because === 'other_device') {
+    cause = 'other-device';
+  }
+
+  return ERROR_TEXT.signedOut(cause, days || undefined);
 }

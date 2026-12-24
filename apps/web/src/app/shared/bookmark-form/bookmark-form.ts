@@ -235,6 +235,7 @@ export class BookmarkForm implements OnInit {
     label: 'Save',
     awayText: AWAY_TEXT,
     saved: ({ bookmark }) => this.onSaved(bookmark),
+    savedWithoutAnswer: (changedSince) => this.onSavedWithoutAnswer(changedSince),
   });
 
   protected readonly unreachable = computed(() =>
@@ -477,6 +478,22 @@ export class BookmarkForm implements OnInit {
     if (this.thenNext) {
       this.next.emit();
     } else {
+      this.closed.emit();
+    }
+  }
+
+  /** Saved, but the server's copy didn't come: the page looks again and shows it. */
+  private onSavedWithoutAnswer(changedSince: boolean): void {
+    // What was typed since stays, on the device and in the form.
+    if (changedSince) {
+      return;
+    }
+
+    this.stored.set(this.sent);
+    this.keptAt.set(null);
+    this.drafts.remove(this.draftKey());
+
+    if (!this.destroyed) {
       this.closed.emit();
     }
   }

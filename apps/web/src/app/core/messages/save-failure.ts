@@ -2,9 +2,11 @@
 
 import { mayTryAgain } from '../api/change';
 import { ApiError, NO_ANSWER } from '../api/api-error';
+import { NUMBER_USED_CODE, SAVED_CODE, UNKNOWN_CODE } from '../api/request-number';
 import { ERROR_TEXT } from '../format/errors';
 
-export type SaveFailureKind = 'notSaved' | 'changedElsewhere' | 'noAnswer';
+/** `saved`: it was saved, only its answer is lost. `unknown`: nobody can say whether it was. */
+export type SaveFailureKind = 'notSaved' | 'changedElsewhere' | 'noAnswer' | 'saved' | 'unknown';
 
 export interface SaveFailure {
   kind: SaveFailureKind;
@@ -17,8 +19,10 @@ export interface SaveFailure {
   reference: string | null;
 }
 
-// ASSUMPTION(D67): the API has no general version check yet; this is the code of the one it has.
-const CHANGED_ELSEWHERE_CODES: ReadonlySet<string> = new Set(['organisation_changed']);
+const CHANGED_ELSEWHERE_CODES: ReadonlySet<string> = new Set([
+  'organisation_changed',
+  'changed_elsewhere',
+]);
 
 /**
  * `what` starts the sentence, for example "The new name". `failed` is the whole sentence where the
@@ -35,14 +39,16 @@ export function failureOf(error: unknown, what: string, failed?: string): SaveFa
     };
   }
 
+  if (error instanceof ApiError && error.code === SAVED_CODE) {
+    return withoutButton('saved', ERROR_TEXT.savedWithoutAnswer);
+  }
+
+  if (error instanceof ApiError && isUnknown(error)) {
+    return withoutButton('unknown', ERROR_TEXT.unknownResult);
+  }
+
   if (error instanceof ApiError && CHANGED_ELSEWHERE_CODES.has(error.code)) {
-    return {
-      kind: 'changedElsewhere',
-      text: ERROR_TEXT.changedElsewhere,
-      canTryAgain: false,
-      hasDetails: false,
-      reference: null,
-    };
+    return withoutButton('changedElsewhere', ERROR_TEXT.changedElsewhere);
   }
 
   const id = error instanceof ApiError ? error.correlationId : null;
@@ -54,6 +60,18 @@ export function failureOf(error: unknown, what: string, failed?: string): SaveFa
     hasDetails: true,
     reference: id ? formatReference(id) : null,
   };
+}
+
+function isUnknown({ code, status, afterNoAnswer }: ApiError): boolean {
+  // Signed out on a later try: the one without an answer may have saved it.
+  const signedOutSince = status === 401 && afterNoAnswer;
+
+  return code === UNKNOWN_CODE || code === NUMBER_USED_CODE || signedOutSince;
+}
+
+/** A sentence alone: there is nothing to repeat and nothing that went wrong to show. */
+function withoutButton(kind: SaveFailureKind, text: string): SaveFailure {
+  return { kind, text, canTryAgain: false, hasDetails: false, reference: null };
 }
 
 /** The last 8 characters in two groups of four: the one technical thing that is shown. */

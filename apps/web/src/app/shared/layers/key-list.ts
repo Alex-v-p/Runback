@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 
+import { AccountSettings } from '../../core/account/account-settings';
 import { KeyRow, Shortcuts } from '../../core/keyboard/shortcuts';
+import { ServerStatus } from '../../core/server/server-status';
 import { Switch } from '../ui/switch';
 import { Dialog } from './dialog';
 
@@ -53,7 +55,8 @@ const EVERYWHERE: KeyRow[] = [
         label="Use single-key shortcuts"
         help="Turn this off if letters set things off by accident. Tab, arrows, Space, Enter, Esc, Home, End, Page Up, Page Down, Del and keys with Ctrl or Alt always work."
         [on]="shortcuts.singleKeys()"
-        (onChange)="shortcuts.setSingleKeys($event)"
+        [blocked]="serverStatus.isAway() ? 'Runback can’t be reached' : ''"
+        (onChange)="account.change({ single_keys: $event })"
       />
     </app-dialog>
   `,
@@ -61,6 +64,10 @@ const EVERYWHERE: KeyRow[] = [
 })
 export class KeyList {
   protected readonly shortcuts = inject(Shortcuts);
+
+  protected readonly account = inject(AccountSettings);
+
+  protected readonly serverStatus = inject(ServerStatus);
 
   protected readonly groups = computed(() => {
     const page = this.shortcuts.pageKeys();

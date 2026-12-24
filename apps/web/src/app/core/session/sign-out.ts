@@ -7,7 +7,7 @@ import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
 import { ApiError } from '../api/api-error';
 import { Change, createChange } from '../api/change';
-import { QUIET_CHANGE } from '../api/request-number';
+import { QUIET_CHANGE, UNKNOWN_CODE } from '../api/request-number';
 import { ERROR_TEXT } from '../format/errors';
 import { Messages } from '../messages/messages';
 import { ProblemReport } from '../messages/report';
@@ -71,6 +71,10 @@ export class SignOut {
         // Signing out needs a session, so 401 means that it has ended already.
         if (error instanceof ApiError && error.status === 401) {
           this.done();
+        } else if (error instanceof ApiError && error.code === UNKNOWN_CODE) {
+          // Signing out twice changes nothing, so it is simply sent again, under a new number.
+          this.busy = false;
+          void this.attempt(change);
         } else {
           this.busy = false;
           this.failed(error, wasAway, () => void this.attempt(change));

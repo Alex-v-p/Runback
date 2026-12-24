@@ -38,7 +38,7 @@ export class Shortcuts {
   /** Per key, the latest last; it is the one that runs. */
   private readonly handlers = new Map<string, KeyHandler[]>();
 
-  // ASSUMPTION(BE1): kept in this tab only, as the server refuses the field.
+  /** A setting of the account, set by `AccountSettings`. */
   readonly singleKeys = this.single.asReadonly();
 
   readonly pageKeys = this.page.asReadonly();

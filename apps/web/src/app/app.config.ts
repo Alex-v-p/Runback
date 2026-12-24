@@ -9,6 +9,7 @@ import {
 import { provideRouter, withInMemoryScrolling, withRouterConfig } from '@angular/router';
 
 import { routes } from './app.routes';
+import { AccountSettings } from './core/account/account-settings';
 import { apiInterceptors } from './core/api/interceptors';
 import { Messages } from './core/messages/messages';
 import { PageLocation } from './core/navigation/page-location';
@@ -65,6 +66,10 @@ export const appConfig: ApplicationConfig = {
     // Creating the service puts the theme on the document before the first page.
     provideAppInitializer(() => {
       inject(Theme);
+    }),
+    // The settings of the account, which then take over what this device remembered.
+    provideAppInitializer(() => {
+      inject(AccountSettings);
     }),
   ],
 };

@@ -1,0 +1,79 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+
+import { ApiClient } from '../api/api-client';
+import { apiInterceptors } from '../api/interceptors';
+import { SessionState } from './session-state';
+
+describe('the end of a session', () => {
+  let api: ApiClient;
+  let server: HttpTestingController;
+  let session: SessionState;
+  let heard: boolean[];
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(withInterceptors(apiInterceptors)), provideHttpClientTesting()],
+    });
+
+    api = TestBed.inject(ApiClient);
+    server = TestBed.inject(HttpTestingController);
+    session = TestBed.inject(SessionState);
+    heard = [];
+  });
+
+  afterEach(() => server.verify());
+
+  /** A request that is refused; `heard` notes whether the session was marked when it says so. */
+  function refused(): void {
+    api.get('/thing').subscribe({ error: () => heard.push(session.signedOut()) });
+    server.expectOne('/api/thing').flush({}, { status: 401, statusText: 'x' });
+  }
+
+  const status = () => server.expectOne('/api/auth/status');
+
+  const because = (reason: string) => ({
+    signed_out_because: reason,
+    session_idle_days: 14,
+    session_max_days: 60,
+  });
+
+  it('asks why before anything is marked or said, once for everything that is refused', () => {
+    session.markSignedIn();
+    refused();
+    refused();
+
+    expect(session.signedOut()).toBe(false);
+    expect(heard).toEqual([]);
+
+    status().flush(because('not_used'));
+
+    expect(heard).toEqual([true, true]);
+    expect(session.signedOutText()).toContain('You were signed out after 14 days.');
+  });
+
+  it('marks it also when the reason cannot be asked', () => {
+    session.markSignedIn();
+    refused();
+    status().error(new ProgressEvent('error'));
+
+    expect(heard).toEqual([true]);
+    expect(session.signedOutText()).toContain('You were signed out.');
+  });
+
+  it('asks nothing where there was no session on this visit', () => {
+    refused();
+
+    expect(heard).toEqual([true]);
+  });
+
+  it('drops a reason that comes after signing in again', () => {
+    session.markSignedIn();
+    refused();
+    session.markSignedIn();
+    status().flush(because('other_device'));
+
+    expect(session.signedOut()).toBe(false);
+  });
+});

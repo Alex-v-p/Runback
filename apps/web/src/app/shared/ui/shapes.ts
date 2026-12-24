@@ -1,7 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
-/** `cards`, `rows` with pictures, or `lines` of text with a small box, as in a dialog. */
-export type ShapeKind = 'cards' | 'rows' | 'lines';
+/**
+ * `cards`, `rows` with pictures, `lines` of text with a small box, as in a dialog, or `field`, a
+ * box the size of a text field.
+ */
+export type ShapeKind = 'cards' | 'rows' | 'lines' | 'field';
 
 /** Grey shapes in the final layout while something loads (S10). Never read out. */
 @Component({
@@ -27,6 +30,10 @@ export type ShapeKind = 'cards' | 'rows' | 'lines';
               </span>
             </div>
           </div>
+        }
+
+        @case ('field') {
+          <span class="block h-11 rounded-control bg-shape"></span>
         }
 
         @default {
@@ -61,9 +68,11 @@ export class Shapes {
     Array.from({ length: this.count() }, (_, place) => place),
   );
 
-  protected readonly classes = computed(() =>
-    this.kind() === 'cards'
-      ? 'grid grid-cols-[repeat(auto-fill,minmax(--spacing(56),1fr))] gap-x-5 gap-y-6'
-      : 'flex flex-col',
-  );
+  protected readonly classes = computed(() => {
+    if (this.kind() === 'cards') {
+      return 'grid grid-cols-[repeat(auto-fill,minmax(--spacing(56),1fr))] gap-x-5 gap-y-6';
+    }
+
+    return this.kind() === 'field' ? 'flex flex-col gap-3' : 'flex flex-col';
+  });
 }

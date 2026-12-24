@@ -1,9 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import {
+  EnvironmentInjector,
+  createEnvironmentInjector,
+  runInInjectionContext,
+  signal,
+} from '@angular/core';
 import { Subject } from 'rxjs';
 
 import { REQUEST_NUMBER } from '../../core/api/request-number';
 import { ApiError } from '../../core/api/api-error';
+import { Messages } from '../../core/messages/messages';
 import { ServerStatus } from '../../core/server/server-status';
 import { createDialogSave } from './dialog-save';
 
@@ -137,5 +143,64 @@ describe('createDialogSave', () => {
 
     isAway.set(true);
     expect(dialog.withDetails()).toBe(false);
+  });
+
+  const savedAnswerLost = new ApiError(409, 'request_saved', 'x', 'x');
+
+  it('does not send again what was saved, until the form is changed', () => {
+    const dialog = save();
+
+    dialog.run();
+    answers[0].error(savedAnswerLost);
+    dialog.run();
+
+    expect(answers).toHaveLength(1);
+    expect(dialog.line()).toContain('was saved');
+    expect(dialog.blocked()).not.toBe('');
+
+    dialog.changed();
+    dialog.run();
+
+    expect(answers).toHaveLength(2);
+  });
+
+  it('sends once while the first press still runs', () => {
+    const dialog = save();
+
+    dialog.run();
+    dialog.run();
+
+    expect(answers).toHaveLength(1);
+  });
+
+  it('says in a message when a save fails after the form has gone', () => {
+    const form = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+    const dialog = runInInjectionContext(form, () =>
+      createDialogSave<void>({
+        send: () => {
+          const answer = new Subject<void>();
+
+          answers.push(answer);
+
+          return answer;
+        },
+        what: 'The new name',
+        detail: () => 'detail',
+        label: 'Save',
+        saved: () => undefined,
+      }),
+    );
+
+    dialog.run();
+    form.destroy();
+    answers[0].error(refused);
+
+    const [message] = TestBed.inject(Messages).messages();
+
+    expect(message.text).toBe('The new name wasn’t saved.');
+
+    TestBed.inject(Messages).press(message.id, 'Try again');
+
+    expect(answers).toHaveLength(2);
   });
 });

@@ -9,7 +9,10 @@ export interface Draft {
   /** How "Sign out without saving?" names it, for example "Your note in Session 10.mp4". */
   subject: string;
 
-  /** When it was last typed in. */
+  /**
+   * When these very fields were first kept, which is when they were last typed in: keeping them
+   * again doesn't start the 30 days anew.
+   */
   typedAt: number;
 }
 
@@ -37,7 +40,13 @@ export class Drafts {
     const harmless = Object.fromEntries(
       Object.entries(fields).filter(([name]) => !SECRET_FIELD.test(name)),
     );
-    const draft: Draft = { fields: harmless, subject, typedAt: Date.now() };
+    const kept = parse(this.window?.localStorage.getItem(PREFIX + key));
+    const unchanged = kept !== null && sameFields(kept.fields, harmless);
+    const draft: Draft = {
+      fields: harmless,
+      subject,
+      typedAt: unchanged ? kept.typedAt : Date.now(),
+    };
 
     try {
       this.window?.localStorage.setItem(PREFIX + key, JSON.stringify(draft));
@@ -86,6 +95,15 @@ export class Drafts {
       .filter((name): name is string => !!name?.startsWith(PREFIX))
       .map((name) => name.slice(PREFIX.length));
   }
+}
+
+function sameFields(first: Record<string, string>, second: Record<string, string>): boolean {
+  const names = Object.keys(first);
+
+  return (
+    names.length === Object.keys(second).length &&
+    names.every((name) => first[name] === second[name])
+  );
 }
 
 function parse(text: string | null | undefined): Draft | null {

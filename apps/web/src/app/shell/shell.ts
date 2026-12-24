@@ -103,7 +103,8 @@ export class Shell {
 
   private readonly signInAgainDialog = inject(SIGN_IN_AGAIN);
 
-  protected readonly demoMode = this.appInfo.demoMode;
+  /** A page without a menu draws its own mark, where its boards put it. */
+  protected readonly demoMode = computed(() => this.framed() && this.appInfo.demoMode());
 
   protected readonly line = this.wayBack.line;
 

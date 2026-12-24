@@ -4,11 +4,12 @@ import { SERVER_KEEPS_REQUEST_NUMBERS } from '../api/request-number';
 
 export type SignOutCause = 'thirty-days' | 'ninety-days' | 'other-device' | 'unknown';
 
-const SIGN_OUT_SENTENCES: Record<SignOutCause, string> = {
-  'thirty-days': 'You were signed out after 30 days.',
-  'ninety-days': 'You were signed out after 90 days.',
-  'other-device': 'You were signed out on another device.',
-  unknown: 'You were signed out.',
+// The numbers of days come from the server (rule 141).
+const SIGN_OUT_SENTENCES: Record<SignOutCause, (days?: number) => string> = {
+  'thirty-days': (days = 30) => `You were signed out after ${days} days.`,
+  'ninety-days': (days = 90) => `You were signed out after ${days} days.`,
+  'other-device': () => 'You were signed out on another device.',
+  unknown: () => 'You were signed out.',
 };
 
 export type CopiedThing = 'link' | 'path' | 'command';
@@ -22,8 +23,8 @@ export const ERROR_TEXT = {
   unreachable: (loadedAt: string) =>
     `Runback can’t be reached. You’re looking at what was loaded at ${loadedAt}.`,
   /** S-2 */
-  signedOut: (cause: SignOutCause) =>
-    `${SIGN_OUT_SENTENCES[cause]} You’ll continue exactly here, and what you typed is kept.`,
+  signedOut: (cause: SignOutCause, days?: number) =>
+    `${SIGN_OUT_SENTENCES[cause](days)} You’ll continue exactly here, and what you typed is kept.`,
   /** S-3; `what` starts the sentence, for example "The new name". */
   notSaved: (what: string) => `${what} wasn’t saved.`,
   /** S-4 */
@@ -75,9 +76,10 @@ export const ERROR_TEXT = {
   folderGone: (folder: string, lastSeen: string) =>
     `This folder isn’t here any more. Runback last saw ${folder} on ${lastSeen}.`,
   /** S-19 */
-  // ASSUMPTION(D44): the board's second sentence is only true once the server keeps results by
-  // request number; until then a change that got no answer is not offered again.
   noAnswer: SERVER_KEEPS_REQUEST_NUMBERS
     ? 'Runback didn’t answer in time. Try again; nothing is done twice.'
     : 'Runback didn’t answer in time.',
+  // ASSUMPTION(BE1-r8): no board has words for these two.
+  savedWithoutAnswer: 'This was saved, but Runback’s answer got lost.',
+  unknownResult: 'Runback can’t say whether this was saved. Reload the page to see.',
 } as const;

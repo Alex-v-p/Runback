@@ -113,6 +113,10 @@ export class CarryOverDialog {
     detail: () => 'Runback couldn’t carry over to the new version.',
     label: 'Carry over',
     saved: (answer) => this.done(answer),
+    savedWithoutAnswer: () => {
+      this.carried.emit();
+      this.closed.emit();
+    },
   });
 
   private done(answer: CarryOver): void {

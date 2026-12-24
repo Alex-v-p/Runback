@@ -199,4 +199,19 @@ describe('createLoad', () => {
 
     expect(answers).toHaveLength(2);
   });
+
+  it('drops an answer that is older than what the page saved meanwhile', () => {
+    const page = load();
+
+    page.outdate();
+    answers[0].next('old');
+
+    expect(page.value()).toBeUndefined();
+
+    answers[1].next('new');
+    page.outdate();
+
+    expect(page.value()).toBe('new');
+    expect(answers).toHaveLength(2);
+  });
 });

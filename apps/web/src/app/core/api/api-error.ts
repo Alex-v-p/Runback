@@ -27,9 +27,19 @@ export class ApiError extends Error {
     readonly title: string,
     readonly detail: string,
     readonly correlationId: string | null = null,
+    /** From `Retry-After`: how long a refusal for too many tries lasts. */
+    readonly retryAfterSeconds: number | null = null,
+    /** An earlier try of this press got no answer, so this one says nothing about that try. */
+    readonly afterNoAnswer = false,
   ) {
     super(detail);
     this.name = 'ApiError';
+  }
+
+  asLaterTry(): ApiError {
+    const { status, code, title, detail, correlationId, retryAfterSeconds } = this;
+
+    return new ApiError(status, code, title, detail, correlationId, retryAfterSeconds, true);
   }
 }
 
@@ -40,6 +50,7 @@ export function toApiError(response: HttpErrorResponse): ApiError {
   }
 
   const problem = readProblem(response.error);
+  const retryAfter = readSeconds(response.headers.get('Retry-After'));
 
   if (problem) {
     return new ApiError(
@@ -48,11 +59,24 @@ export function toApiError(response: HttpErrorResponse): ApiError {
       problem.title ?? 'Request failed',
       problem.detail ?? 'The request failed.',
       problem.correlation_id ?? null,
+      retryAfter,
     );
   }
 
   // For example an HTML error page from the proxy while the API is down.
-  return new ApiError(response.status, 'unexpected', 'Request failed', 'The request failed.');
+  return new ApiError(
+    response.status,
+    'unexpected',
+    'Request failed',
+    'The request failed.',
+    null,
+    retryAfter,
+  );
+}
+
+/** The server sends whole seconds; the date form of the header isn't used. */
+function readSeconds(header: string | null): number | null {
+  return header !== null && /^\d+$/.test(header) ? Number(header) : null;
 }
 
 function readProblem(body: unknown): ProblemDetails | null {

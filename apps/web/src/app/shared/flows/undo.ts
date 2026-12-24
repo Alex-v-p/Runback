@@ -5,8 +5,12 @@ import { Injectable, inject } from '@angular/core';
 import { ApiClient } from '../../core/api/api-client';
 import { ApiError } from '../../core/api/api-error';
 import { createChange } from '../../core/api/change';
+import { NUMBER_USED_CODE, SAVED_CODE, UNKNOWN_CODE } from '../../core/api/request-number';
 import { ERROR_TEXT } from '../../core/format/errors';
 import { Messages } from '../../core/messages/messages';
+
+// Also sent as 409, but they are about the request and not a refusal of the undo.
+const REQUEST_CODES: ReadonlySet<string> = new Set([SAVED_CODE, UNKNOWN_CODE, NUMBER_USED_CODE]);
 
 export interface UndoWords {
   /** The whole sentence when the Undo didn't get through. */
@@ -33,10 +37,17 @@ export class LibraryUndo {
         next: () => undone?.(),
         error: (error: unknown) => {
           // A refusal stays one, so it has no Try again.
-          if (error instanceof ApiError && error.status === 409) {
+          const refused =
+            error instanceof ApiError && error.status === 409 && !REQUEST_CODES.has(error.code);
+
+          if (refused) {
             this.refused(error.code, words, undone);
 
             return;
+          }
+
+          if (error instanceof ApiError && error.code === SAVED_CODE) {
+            undone?.();
           }
 
           this.messages.saveFailed(error, {

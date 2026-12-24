@@ -91,4 +91,29 @@ describe('BookmarkActions', () => {
     expect(removed).toHaveBeenCalledTimes(1);
     expect(restored).toHaveBeenCalledTimes(1);
   });
+
+  it('saves once while the first press still runs', () => {
+    const actions = TestBed.inject(BookmarkActions);
+
+    actions.saveWhole('f1', 'Map.png');
+    actions.saveWhole('f1', 'Map.png');
+
+    requests().expectOne('/api/library/bookmarks').flush({ event_id: null });
+    actions.saveWhole('f1', 'Map.png');
+    requests().expectOne('/api/library/bookmarks');
+  });
+
+  it('takes a lost answer of a saved Undo as undone, not as refused', () => {
+    const restored = vi.fn();
+
+    TestBed.inject(BookmarkActions).remove(second, { restored });
+    requests().expectOne('/api/library/bookmarks/b1').flush({ event_id: 'e1' });
+    TestBed.inject(Messages).undoNewest();
+    requests()
+      .expectOne('/api/library/undo/e1')
+      .flush({ code: 'request_saved' }, { status: 409, statusText: 'x' });
+
+    expect(restored).toHaveBeenCalled();
+    expect(message().text).toContain('was saved');
+  });
 });
