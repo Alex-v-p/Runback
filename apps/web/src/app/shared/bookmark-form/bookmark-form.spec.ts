@@ -251,6 +251,89 @@ describe('BookmarkForm', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('gives the focus to the button that came back in its place', async () => {
+    const { fixture } = await opened(bookmark, true);
+    const pencil = document.createElement('button');
+
+    fixture.componentRef.setInput('focusAfter', () => pencil);
+    await fixture.whenStable();
+    fixture.destroy();
+    document.body.append(pencil);
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(pencil);
+  });
+
+  it('does not follow its link while it saves', async () => {
+    const { fixture, element, closed, type, press } = await opened();
+
+    fixture.componentRef.setInput('link', { commands: ['/'], queryParams: {} });
+    await type('New name');
+    await press('Save');
+    element.querySelector<HTMLAnchorElement>('form a')!.click();
+    await fixture.whenStable();
+
+    expect(TestBed.inject(UnsavedChanges).question()).toBeNull();
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'keeps no old text when the answer comes after Leave (form gone: %s)',
+    async (isGone) => {
+      const { fixture, type, press } = await opened();
+
+      await type('New name');
+      await press('Save');
+
+      const unsaved = TestBed.inject(UnsavedChanges);
+      const mayLeave = unsaved.mayLeave();
+
+      unsaved.question()!.answer(true);
+      await mayLeave;
+
+      if (isGone) {
+        fixture.destroy();
+      }
+
+      requests()
+        .expectOne('/api/library/bookmarks/b1')
+        .flush({ bookmark: { id: 'b1' }, event_id: 'e1' });
+
+      expect(TestBed.inject(Drafts).list()).toEqual([]);
+    },
+  );
+
+  it('leaves the text alone that was typed in the form opened again', async () => {
+    const { fixture, type, press } = await opened();
+
+    await type('New name');
+    await press('Save');
+    fixture.destroy();
+
+    const again = await opened();
+
+    await again.type('Newer name');
+    requests()
+      .expectOne('/api/library/bookmarks/b1')
+      .flush({ bookmark: { id: 'b1' }, event_id: 'e1' });
+
+    expect(TestBed.inject(Drafts).read('bookmark:b1')?.fields['title']).toBe('Newer name');
+  });
+
+  it('keeps what was typed while a new bookmark was made under its id', async () => {
+    const { type, press } = await opened({ ...bookmark, id: null });
+
+    await type('First name');
+    await press('Save');
+    await type('Second name');
+    requests()
+      .expectOne('/api/library/bookmarks')
+      .flush({ bookmark: { id: 'b7' }, event_id: 'e1' });
+
+    expect(TestBed.inject(Drafts).list()).toHaveLength(1);
+    expect(TestBed.inject(Drafts).read('bookmark:b7')?.fields['title']).toBe('Second name');
+  });
+
   it('saves with Ctrl Enter in the note', async () => {
     const { element, type } = await opened();
 

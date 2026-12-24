@@ -90,6 +90,12 @@ export class BookmarkForm implements OnInit {
   /** "Play from here" or "Open", which leads to the file. */
   readonly link = input<Address | null>(null);
 
+  /**
+   * Where the focus goes when the form beside the video closes. Needed when the form stands in the
+   * place of the button that opened it: that button is gone by then, and a new one is there.
+   */
+  readonly focusAfter = input<(() => HTMLElement | null | undefined) | null>(null);
+
   /** Behind the three dots. */
   readonly menu = input<MenuItem[]>([]);
 
@@ -151,6 +157,9 @@ export class BookmarkForm implements OnInit {
   private readonly keptAt = signal<number | null>(null);
 
   private destroyed = false;
+
+  /** The owner chose Leave, so what was typed isn't kept any more, also not by a late answer. */
+  private left = false;
 
   /** False when the device couldn't keep what was typed. */
   private onDevice = true;
@@ -301,7 +310,7 @@ export class BookmarkForm implements OnInit {
 
       // A dialog gives the focus back itself.
       if (this.inline()) {
-        queueMicrotask(() => this.giveFocusBack(opener));
+        queueMicrotask(() => this.giveFocusBack(this.focusAfter()?.() ?? opener));
       }
     });
   }
@@ -309,6 +318,9 @@ export class BookmarkForm implements OnInit {
   ngOnInit(): void {
     const { id, title, note } = this.subject();
     const stored = { title: title ?? '', note: note ?? '' };
+
+    this.id.set(id);
+
     const draft = this.drafts.read(this.draftKey());
 
     // A field the owner hadn't changed takes what is stored now.
@@ -318,7 +330,6 @@ export class BookmarkForm implements OnInit {
       return kept === undefined || kept === draft?.fields[from] ? stored[field] : kept;
     };
 
-    this.id.set(id);
     this.stored.set(stored);
     this.title.set(restored('title', 'fromTitle'));
     this.note.set(restored('note', 'fromNote'));
@@ -336,6 +347,7 @@ export class BookmarkForm implements OnInit {
     (field === 'title' ? this.title : this.note).set(value);
     this.save.changed();
     this.taken.set(false);
+    this.left = false;
     this.keepDraft();
   }
 
@@ -387,6 +399,11 @@ export class BookmarkForm implements OnInit {
   protected async follow(event: Event, link: Address): Promise<void> {
     event.preventDefault();
 
+    // Nobody knows yet whether the text is saved.
+    if (this.save.busy()) {
+      return;
+    }
+
     if (await this.unsavedChanges.mayLeave()) {
       this.closed.emit();
       await this.router.navigate(link.commands, { queryParams: link.queryParams });
@@ -419,21 +436,43 @@ export class BookmarkForm implements OnInit {
 
   private onSaved(bookmark: LibraryBookmark): void {
     const sent = this.sent;
+    const sentUnder = this.draftKey();
+    const kept = this.drafts.read(sentUnder)?.fields;
+    // The form was opened again before this answer came, and typed in.
+    const keptByAnother =
+      this.destroyed &&
+      kept !== undefined &&
+      (kept['title'] !== this.title() || kept['note'] !== this.note());
 
     this.id.set(bookmark.id);
     this.stored.set(sent);
     this.removedElsewhere.set(false);
     this.keptAt.set(null);
+
+    if (this.left) {
+      this.title.set(sent.title);
+      this.note.set(sent.note);
+    }
+
+    if (!keptByAnother) {
+      // A new bookmark has its own key from now on.
+      if (sentUnder !== this.draftKey()) {
+        this.drafts.remove(sentUnder);
+      }
+
+      this.keepDraft();
+    }
+
+    if (this.destroyed) {
+      return;
+    }
+
     this.saved.emit(bookmark);
 
     // Typed while the answer was awaited: the form stays with it.
     if (this.dirty()) {
-      this.keepDraft();
-
       return;
     }
-
-    this.drafts.remove(this.draftKey());
 
     if (this.thenNext) {
       this.next.emit();
@@ -477,6 +516,7 @@ export class BookmarkForm implements OnInit {
   }
 
   private discard(): void {
+    this.left = true;
     this.drafts.remove(this.draftKey());
     this.title.set(this.stored().title);
     this.note.set(this.stored().note);
@@ -518,7 +558,9 @@ export class BookmarkForm implements OnInit {
   }
 
   private draftKey(): string {
-    const { id, contentId, entryId, positionMs, page } = this.subject();
+    const { id: openedId, contentId, entryId, positionMs, page } = this.subject();
+    // One that was removed elsewhere keeps its key until it is saved as new.
+    const id = this.id() ?? openedId;
 
     return `bookmark:${id ?? `${contentId ?? entryId}:${positionMs ?? page ?? 'whole'}`}`;
   }
