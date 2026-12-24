@@ -1,22 +1,14 @@
 /**
  * A long list (rule 74): 60 at a time by itself while scrolling, a failed part keeps what was
- * loaded, what is new waits for Show them, and Back or a reload come back to the same height.
+ * loaded, what is new waits for Show them, and Back or a reload come back to the same height. The
+ * rules for what is shown, held back and removed are in loaded-stretch.ts.
  */
 
 import { DOCUMENT } from '@angular/common';
-import {
-  DestroyRef,
-  Signal,
-  computed,
-  effect,
-  inject,
-  linkedSignal,
-  signal,
-  untracked,
-} from '@angular/core';
+import { DestroyRef, Signal, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Navigation, NavigationStart, Router } from '@angular/router';
-import { Observable, Subscription } from 'rxjs';
+import { Observable, Subscription, defer, map, of, switchMap } from 'rxjs';
 
 import { ApiError, isNoAnswerStatus } from '../../core/api/api-error';
 import {
@@ -28,20 +20,27 @@ import {
   createLoad,
 } from '../../core/api/load';
 import { PageScroll } from '../../core/navigation/page-scroll';
-import { keepOrder } from '../../core/refresh/held-list';
 import { ServerStatus } from '../../core/server/server-status';
+import {
+  ListPart,
+  LoadedStretch,
+  addNextPart,
+  countHeldBack,
+  lookAgain,
+  removeItems,
+  showHeldBack,
+  takeFirstPart,
+} from './loaded-stretch';
+import { lookAtStretch } from './look-at-stretch';
+
+export type { ListPart } from './loaded-stretch';
 
 export const PART_SIZE = 60;
 
-/** How the list endpoints of the API answer. */
-export interface ListPart<Item> {
-  items: Item[];
-  next_cursor?: string | null;
-  total?: number;
-}
-
 export interface LongListOptions<Item> {
-  /** `cursor` is null for the first part. */
+  /**
+   * `cursor` is null for the first part. A look asks for other numbers than a part, from 1 to 200.
+   */
   fetch: (cursor: string | null, limit: number) => Observable<ListPart<Item>>;
   idOf: (item: Item) => string;
   /** Names this list, with its filters, for coming back to it. */
@@ -49,7 +48,7 @@ export interface LongListOptions<Item> {
 }
 
 export interface LongList<Item> {
-  /** The first part and its phases. */
+  /** The first part and its phases; later its value is all that is loaded, new items included. */
   readonly first: Load<ListPart<Item>>;
   readonly items: Signal<Item[]>;
   /** For "4 new files." */
@@ -59,13 +58,18 @@ export interface LongList<Item> {
   readonly morePhase: Signal<LoadPhase>;
   readonly moreFailed: Signal<boolean>;
   readonly hasMore: Signal<boolean>;
-  /** The end is reached of a list that needed more than one part. */
+  /**
+   * How many there are, once the end is reached of a list that needed more than one part. Null while
+   * new ones wait, as it would leave them out.
+   */
   readonly allCount: Signal<number | null>;
   loadMore(): void;
   /** After a part failed, or instead of one that takes long. */
   tryAgain(): void;
   showNew(): void;
-  /** After an own action took items out of the list, also out of later parts. */
+  /** What was on screen and isn't now, for taking off its tick. */
+  readonly dropped: Signal<ReadonlySet<string>>;
+  /** After an own action took items out of the list. The look after Undo puts them back. */
   remove(ids: Iterable<string>): void;
   /** For another subject, such as other filters. */
   restart(): void;
@@ -76,7 +80,16 @@ interface Height {
   scrollY: number;
 }
 
+/** An answer, and what it makes of the stretch as it is by then. */
+interface Looked<Item> {
+  part: ListPart<Item>;
+  next: (now: LoadedStretch<Item> | undefined) => LoadedStretch<Item>;
+}
+
 const STORAGE_PREFIX = 'runback.list.';
+
+/** After one of these the owner is busy, so the page no longer jumps to the kept height. */
+const OWNER_EVENTS = ['keydown', 'pointerdown', 'wheel', 'touchstart'];
 
 /** Call in an injection context. */
 export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>): LongList<Item> {
@@ -84,39 +97,9 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
   const router = inject(Router);
   const serverStatus = inject(ServerStatus);
   const pageScroll = inject(PageScroll);
-  const first = createLoad(() => fetch(null, PART_SIZE));
 
-  // What has been on screen, so that it is never counted as new and Undo puts it back.
-  const everShown = new Set<string>();
-
-  // A later look never moves what is on screen: it only updates it and takes out what is gone.
-  const items = linkedSignal<ListPart<Item> | undefined, Item[] | undefined>({
-    source: first.value,
-    computation: (fresh, previous) => {
-      if (!fresh) {
-        return undefined;
-      }
-
-      // Read before anything else, so the first answer's cursor is taken and not a later one's.
-      const moreToLoad = !!cursor();
-      const shown = previous?.value;
-      const next = shown ? lookedAgain(shown, fresh, moreToLoad) : fresh.items;
-
-      next.forEach((item) => everShown.add(idOf(item)));
-
-      return next;
-    },
-  });
-  const cursor = linkedSignal<ListPart<Item> | undefined, string | null | undefined>({
-    source: first.value,
-    computation: (fresh, previous) => {
-      if (!fresh) {
-        return undefined;
-      }
-
-      return previous?.value === undefined ? (fresh.next_cursor ?? null) : previous.value;
-    },
-  });
+  /** Undefined until the first answer. */
+  const stretch = signal<LoadedStretch<Item> | undefined>(undefined);
   const loadingMore = signal(false);
   const morePhase = signal<LoadPhase>('waiting');
   const moreFailed = signal(false);
@@ -130,6 +113,11 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     isReturning(router.currentNavigation() ?? router.lastSuccessfulNavigation()),
   );
   let comingBackTo = readHeight();
+  let ownerIsBusy = false;
+
+  // Not earlier: it asks at once, and an answer may come at once too.
+  const load = createLoad(look);
+  const first: Load<ListPart<Item>> = { ...load, restart };
 
   // With a height of its own to come back to, the list is the only one that scrolls there.
   const stopOwning = pageScroll.leaveTo(() => returning && untracked(readHeight) !== null);
@@ -162,7 +150,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
   /** While the page is still on screen: once it is taken away, `scrollY` is no longer its own. */
   function keepHeight(): void {
-    const count = items()?.length;
+    const count = stretch()?.shown.length;
 
     // Still on the way back: what was kept before is the better answer.
     if (!key || !view || comingBackTo) {
@@ -185,13 +173,21 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     }
   }
 
+  function giveWay(): void {
+    ownerIsBusy = true;
+    comingBackTo = null;
+    clearTimeout(scrollTimer);
+  }
+
   /** Loads parts until as many are there as before, then scrolls to where it was. */
   function comeBack(): void {
     if (!comingBackTo) {
       return;
     }
 
-    if ((items()?.length ?? 0) < comingBackTo.count && cursor()) {
+    const { shown = [], cursor = null } = stretch() ?? {};
+
+    if (shown.length < comingBackTo.count && cursor !== null) {
       loadMore();
 
       return;
@@ -207,22 +203,72 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     });
   }
 
-  /** What is shown after a later look at the first part. */
-  function lookedAgain(shown: Item[], fresh: ListPart<Item>, moreToLoad: boolean): Item[] {
-    const shownIds = shown.map(idOf);
-    const freshIds = fresh.items.map(idOf);
-    const gone = goneIds(shownIds, freshIds, !fresh.next_cursor, moreToLoad);
-    const inFresh = new Set(freshIds);
+  /** The first part, or a look at everything that is loaded. */
+  function look(): Observable<ListPart<Item>> {
+    return defer(() => {
+      const before = untracked(stretch);
+      const wasEmpty = !before?.shown.length;
+      const answer = wasEmpty ? askFirstPart(before) : askWholeStretch(before);
 
-    // Those of later parts, which the first part says nothing about.
-    const beyond = shown.filter((item) => !inFresh.has(idOf(item)) && !gone.has(idOf(item)));
+      return answer.pipe(
+        switchMap(({ part, next }) => {
+          const now = untracked(stretch);
+          const isEmpty = !now?.shown.length;
 
-    return keepOrder<Item & {}>(
-      shown as (Item & {})[],
-      [...fresh.items, ...beyond] as (Item & {})[],
-      idOf,
-      everShown,
+          // A part arrived or the last item left in the meantime: the answer is about another stretch.
+          if (now?.cursor !== before?.cursor || isEmpty !== wasEmpty) {
+            return look();
+          }
+
+          take(next(now), wasEmpty);
+
+          return of(part);
+        }),
+      );
+    });
+  }
+
+  function askFirstPart(before: LoadedStretch<Item> | undefined): Observable<Looked<Item>> {
+    return fetch(null, PART_SIZE).pipe(
+      map((part) => ({ part, next: () => takeFirstPart(part, idOf, before?.places) })),
     );
+  }
+
+  function askWholeStretch(before: LoadedStretch<Item>): Observable<Looked<Item>> {
+    return lookAtStretch({
+      fetch,
+      idOf,
+      cursor: before.cursor,
+      shownCount: before.shown.length,
+      knownCount: before.known.length,
+    }).pipe(
+      map((answer) => ({
+        part: { items: answer.items, next_cursor: answer.cursor, total: answer.total },
+        next: (now = before) => lookAgain(now, answer, idOf),
+      })),
+    );
+  }
+
+  function take(next: LoadedStretch<Item>, startsOver: boolean): void {
+    // A part on its way, or its failure, belongs to a cursor that is no longer there.
+    if (startsOver || next.cursor === null) {
+      stopPart();
+      morePhase.set('waiting');
+    }
+
+    stretch.set(next);
+  }
+
+  function restart(): void {
+    untracked(() => {
+      stopPart();
+      morePhase.set('waiting');
+      clearTimeout(scrollTimer);
+      comingBackTo = ownerIsBusy ? null : readHeight();
+
+      stretch.set(undefined);
+      load.restart();
+    });
   }
 
   function stopPart(): void {
@@ -236,6 +282,8 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
   function partFailed(error: unknown): void {
     stopPart();
+    // The owner may read on before trying again.
+    comingBackTo = null;
     morePhase.set('failed');
     moreFailed.set(true);
 
@@ -245,7 +293,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
   }
 
   function loadMore(): void {
-    const next = cursor();
+    const next = stretch()?.cursor;
 
     if (loadingMore() || moreFailed() || !next) {
       return;
@@ -265,15 +313,9 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
 
     const subscription = fetch(next, PART_SIZE).subscribe({
       next: (part) => {
-        const shown = items() ?? [];
-        const shownIds = new Set(shown.map(idOf));
-        const added = part.items.filter((item) => !shownIds.has(idOf(item)));
-
         stopPart();
         morePhase.set('waiting');
-        added.forEach((item) => everShown.add(idOf(item)));
-        items.set([...shown, ...added]);
-        cursor.set(part.next_cursor ?? null);
+        stretch.update((now) => now && addNextPart(now, part, idOf));
         comeBack();
       },
       error: partFailed,
@@ -285,15 +327,19 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     }
   }
 
+  const shown = computed(() => stretch()?.shown ?? []);
+
   const newCount = computed(() => {
-    const freshIds = (first.value()?.items ?? []).map(idOf);
-    const shownIds = new Set((items() ?? []).map(idOf));
+    const now = stretch();
 
-    // While there is more to load, what follows the last shown item is the next part, not new.
-    const lastShared = cursor() ? lastIndexIn(freshIds, shownIds) : -1;
-    const inPlace = lastShared < 0 ? freshIds : freshIds.slice(0, lastShared);
+    return now ? countHeldBack(now, idOf) : 0;
+  });
 
-    return inPlace.filter((id) => !shownIds.has(id) && !everShown.has(id)).length;
+  const dropped = computed<ReadonlySet<string>>(() => {
+    const now = stretch();
+    const shownIds = new Set(now?.shown.map(idOf));
+
+    return new Set((now?.places ?? []).filter((id) => !shownIds.has(id)));
   });
 
   // Coming back, also when the first part is all there was.
@@ -308,10 +354,14 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
       keepHeight();
       clearTimeout(scrollTimer);
       returning = untracked(() => isReturning(router.currentNavigation()));
+      ownerIsBusy = false;
     }
   });
 
   view?.addEventListener('pagehide', keepHeight);
+  OWNER_EVENTS.forEach((name) =>
+    view?.addEventListener(name, giveWay, { capture: true, passive: true }),
+  );
 
   inject(DestroyRef).onDestroy(() => {
     stopOwning();
@@ -319,20 +369,23 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     timers.forEach(clearTimeout);
     clearTimeout(scrollTimer);
     view?.removeEventListener('pagehide', keepHeight);
+    OWNER_EVENTS.forEach((name) => view?.removeEventListener(name, giveWay, { capture: true }));
   });
 
   return {
     first,
-    items: computed(() => items() ?? []),
+    items: shown,
     newCount,
+    dropped,
     loadingMore: loadingMore.asReadonly(),
     morePhase: morePhase.asReadonly(),
     moreFailed: moreFailed.asReadonly(),
-    hasMore: computed(() => !!cursor()),
+    hasMore: computed(() => !!stretch()?.cursor),
     allCount: computed(() => {
-      const count = items()?.length ?? 0;
+      const count = shown().length;
+      const isAll = stretch()?.cursor === null && newCount() === 0;
 
-      return cursor() === null && count > PART_SIZE ? count : null;
+      return isAll && count > PART_SIZE ? count : null;
     }),
     // Untracked: an effect that calls these must not depend on what they read.
     loadMore: () => untracked(loadMore),
@@ -343,76 +396,14 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
       }),
     showNew: () =>
       untracked(() => {
-        const fresh = first.value();
+        const now = stretch();
 
-        if (fresh) {
-          stopPart();
-          morePhase.set('waiting');
-          fresh.items.forEach((item) => everShown.add(idOf(item)));
-          items.set(fresh.items);
-          cursor.set(fresh.next_cursor ?? null);
+        if (now) {
+          take(showHeldBack(now, idOf), now.top !== null);
         }
       }),
     remove: (ids) =>
-      untracked(() => {
-        const removed = new Set(ids);
-
-        items.set(items()?.filter((item) => !removed.has(idOf(item))));
-      }),
-    restart: () =>
-      untracked(() => {
-        stopPart();
-        morePhase.set('waiting');
-        clearTimeout(scrollTimer);
-        comingBackTo = readHeight();
-
-        // Set here: nobody may read the list between now and the next answer.
-        everShown.clear();
-        items.set(undefined);
-        cursor.set(undefined);
-        first.restart();
-      }),
+      untracked(() => stretch.update((now) => now && removeItems(now, new Set(ids), idOf))),
+    restart,
   };
-}
-
-/**
- * Which shown items a new first part proves to be gone. An item that only new ones pushed past its
- * end stays.
- */
-function goneIds(
-  shownIds: string[],
-  freshIds: string[],
-  wholeList: boolean,
-  moreToLoad: boolean,
-): Set<string> {
-  const fresh = new Set(freshIds);
-  const missing = (ids: string[]) => ids.filter((id) => !fresh.has(id));
-
-  if (wholeList) {
-    return new Set(missing(shownIds));
-  }
-
-  const lastShared = lastIndexIn(shownIds, fresh);
-
-  if (lastShared < 0) {
-    return new Set();
-  }
-
-  // What the first part holds after the last item on screen moved up from the next part, into the
-  // room of as many items that are gone.
-  const movedUp = freshIds.length - 1 - lastIndexIn(freshIds, new Set(shownIds));
-  const after = shownIds.slice(lastShared + 1);
-  const goneAfter = moreToLoad && after.length <= movedUp ? after : [];
-
-  return new Set([...missing(shownIds.slice(0, lastShared)), ...goneAfter]);
-}
-
-function lastIndexIn(ids: string[], others: ReadonlySet<string>): number {
-  for (let index = ids.length - 1; index >= 0; index--) {
-    if (others.has(ids[index])) {
-      return index;
-    }
-  }
-
-  return -1;
 }

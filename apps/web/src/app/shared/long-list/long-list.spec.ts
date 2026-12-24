@@ -100,7 +100,6 @@ describe('createLongList', () => {
     const files = list();
 
     answer({ items: ['a', 'b'], next_cursor: null });
-    files.items();
     look();
     answer({ items: ['new', 'a', 'b'], next_cursor: null });
 
@@ -110,40 +109,6 @@ describe('createLongList', () => {
     files.showNew();
 
     expect(files.items()).toEqual(['new', 'a', 'b']);
-  });
-
-  /** As a later look, read in between as a page would. */
-  const lookAgain = (files: { items: () => string[] }, part: ListPart<string>) => {
-    look();
-    answer(part);
-    files.items();
-  };
-
-  it('lets what is gone leave, and counts only what is new', () => {
-    const files = list();
-
-    answer({ items: names(0, 60), next_cursor: 'two' });
-    files.items();
-    lookAgain(files, { items: [...names(0, 30), ...names(31, 30)], next_cursor: 'two' });
-
-    expect(files.items()).toEqual([...names(0, 30), ...names(31, 29)]);
-    expect(files.newCount()).toBe(0);
-
-    lookAgain(files, { items: ['new', ...names(0, 30), ...names(31, 29)], next_cursor: 'two' });
-
-    expect(files.items()).toHaveLength(59);
-    expect(files.newCount()).toBe(1);
-  });
-
-  it('sees that the last item of the first part is gone', () => {
-    const files = list();
-
-    answer({ items: names(0, 60), next_cursor: 'two' });
-    files.items();
-    lookAgain(files, { items: [...names(0, 59), 'item 60'], next_cursor: 'two' });
-
-    expect(files.items()).toEqual(names(0, 59));
-    expect(files.newCount()).toBe(0);
   });
 
   it('takes an item out of a later part without calling it new', () => {
@@ -256,6 +221,30 @@ describe('createLongList', () => {
       vi.advanceTimersByTime(0);
 
       expect(scrolled).toHaveBeenCalledWith(0, 900);
+    });
+
+    it('leaves the owner alone who has started to read', () => {
+      kept(80);
+      comeBackTo('popstate');
+      window.dispatchEvent(new Event('wheel'));
+      answer({ items: names(60, 20), next_cursor: null });
+      vi.runOnlyPendingTimers();
+
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it('does not jump after Try again', () => {
+      kept(80);
+
+      const files = comeBackTo('popstate');
+
+      answers[1].error(new Error('gone'));
+      files.tryAgain();
+      answer({ items: names(60, 20), next_cursor: null });
+      vi.runOnlyPendingTimers();
+
+      expect(files.items()).toHaveLength(80);
+      expect(scrolled).not.toHaveBeenCalled();
     });
 
     it('starts at the top on a new visit', () => {
