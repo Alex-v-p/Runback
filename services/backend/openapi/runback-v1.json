@@ -8214,6 +8214,106 @@
         "title": "QuickOpenHit",
         "type": "object"
       },
+      "ReadCheckOut": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "looked_at",
+                  "not_looked_at"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "entry_id": {
+            "description": "The record that stays, also when a joined number was asked for.",
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "from_entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it is read from: the file, or a place with the same bytes.",
+            "title": "From Entry Id"
+          },
+          "may_read": {
+            "title": "May Read",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "source_removed",
+                  "left_out",
+                  "not_allowed",
+                  "cant_be_reached",
+                  "no_longer_in_folder",
+                  "not_checked_yet",
+                  "file_changed",
+                  "still_recording",
+                  "not_ready",
+                  "couldnt_be_read",
+                  "locked",
+                  "cant_open_here",
+                  "after_end",
+                  "in_damaged_part",
+                  "damaged_ending",
+                  "perhaps_moved",
+                  "hidden"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not.",
+            "title": "Reason"
+          },
+          "waits_for_confirmation": {
+            "title": "Waits For Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_read",
+          "entry_id",
+          "content_id",
+          "from_entry_id",
+          "reason",
+          "change",
+          "waits_for_confirmation"
+        ],
+        "title": "ReadCheckOut",
+        "type": "object"
+      },
       "RecentItem": {
         "properties": {
           "item": {
@@ -19285,6 +19385,55 @@
           }
         ],
         "summary": "Undo File Version Carry Over",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/files/{entry_id}/read-check": {
+      "get": {
+        "description": "Looks at the real file, for a few seconds at most.",
+        "operationId": "check_file_read",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Check File Read",
         "tags": [
           "sources"
         ]

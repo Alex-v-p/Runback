@@ -141,3 +141,89 @@ def test_a_correction_and_its_original_point_to_each_other(signed_in_client: Tes
 
 def test_an_unknown_entry_is_not_found(signed_in_client: TestClient):
     assert signed_in_client.get(f"/api/activity/{uuid4()}").status_code == 404
+
+
+def test_every_search_word_must_fit_and_the_reference_finds_its_lines(
+    signed_in_client: TestClient, db: Session
+):
+    number = uuid4()
+    add_event(db, summary="first", target_label="Snow base", correlation_id=number)
+    add_event(db, summary="second", target_label="Snow cave")
+    reference = f"{number.hex[-8:-4]}-{number.hex[-4:]}"
+
+    assert listed(signed_in_client, q="base snow") == ["first"]
+    assert listed(signed_in_client, q=reference) == ["first"]
+
+
+def test_lines_are_filtered_by_kind_and_result(signed_in_client: TestClient, db: Session):
+    question = add_event(db, summary="question", action="scan.needs_confirmation", outcome="pending")
+    add_event(db, summary="answered game", marks=["check-up"], outcome="rejected")
+    add_event(db, summary="open question", action="scan.needs_confirmation", outcome="pending")
+    add_event(db, summary="return", action="dataset.available", answers_event_id=question.id)
+
+    assert listed(signed_in_client, kind="check-up") == ["answered game"]
+    assert listed(signed_in_client, kind="games") == ["answered game"]
+    assert listed(signed_in_client, result="refused") == ["answered game"]
+    assert listed(signed_in_client, result="waiting") == ["open question"]
+    assert sorted(listed(signed_in_client, kind="sources", result="done")) == ["question", "return"]
+
+
+def test_asked_work_keeps_one_line_that_shows_how_it_ended(signed_in_client: TestClient, db: Session):
+    asked = add_event(db, summary="asked", action="media.preview_requested", outcome="pending")
+    add_event(db, summary="result", action="work.failed", outcome="failed", answers_event_id=asked.id)
+
+    items = signed_in_client.get("/api/activity", params={"result": "failed"}).json()["items"]
+
+    assert [(item["id"], item["outcome"]) for item in items] == [(str(asked.id), "failed")]
+
+    add_event(
+        db,
+        occurred_at=NOON + timedelta(minutes=1),
+        summary="again",
+        action="work.retried",
+        outcome="pending",
+        answers_event_id=asked.id,
+    )
+
+    assert listed(signed_in_client, result="failed") == []
+    assert listed(signed_in_client, result="waiting") == ["asked"]
+
+
+def test_lines_of_actions_that_are_not_written_any_more_stay_out(signed_in_client: TestClient, db: Session):
+    add_event(db, summary="old", action="job.retry")
+    add_event(db, summary="kept")
+
+    assert listed(signed_in_client) == ["kept"]
+
+
+def test_the_lines_about_a_game_are_those_of_then_and_of_now(signed_in_client: TestClient, db: Session):
+    game = str(uuid4())
+    add_event(db, summary="then", target_id=None, context={"earlier_games": [{"id": game, "name": "A"}]})
+    add_event(db, summary="itself", target_id=game)
+    add_event(db, summary="other", target_id=str(uuid4()))
+
+    assert sorted(listed(signed_in_client, about=f"game:{game}")) == ["itself", "then"]
+    assert signed_in_client.get("/api/activity", params={"about": "game:x"}).status_code == 400
+
+
+def test_a_link_opens_the_list_at_its_day_with_the_newer_lines_above(
+    signed_in_client: TestClient, db: Session
+):
+    add_event(db, summary="before", occurred_at=NOON - timedelta(days=1))
+    linked = add_event(db, summary="linked")
+    add_event(db, summary="after", occurred_at=NOON + timedelta(days=1))
+
+    page = signed_in_client.get("/api/activity", params={"around": str(linked.id)}).json()
+    newer = {"cursor": page["newer_cursor"], "sort": "oldest"}
+
+    assert [item["summary"] for item in page["items"]] == ["linked", "before"]
+    assert listed(signed_in_client, **newer) == ["after"]
+    assert signed_in_client.get("/api/activity/new", params={"since": str(linked.id)}).json() == {"count": 1}
+
+
+def test_a_pair_is_found_by_the_file_that_only_its_facts_name(signed_in_client: TestClient, db: Session):
+    facts = {"original": {"name": "lake evening.mkv"}, "copy": {"name": "small.mp4"}}
+    add_event(db, summary="pair", action="copy.accepted", target_label="small.mp4", facts=facts)
+    add_event(db, summary="other")
+
+    assert listed(signed_in_client, q="evening") == ["pair"]

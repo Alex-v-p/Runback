@@ -151,6 +151,10 @@ def availability(row: FileRow) -> Availability:
     entry, dataset, source = row.entry, row.dataset, row.source
     health = {source.health, dataset.health}
 
+    # A source that is no longer used never counts as available.
+    if source.removed_at is not None:
+        return "excluded"
+
     if entry.presence == "missing":
         return "missing"
 
