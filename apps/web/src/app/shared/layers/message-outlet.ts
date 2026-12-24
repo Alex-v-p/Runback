@@ -86,17 +86,28 @@ export class MessageOutlet {
       const list = this.list()?.nativeElement;
       const isNew = id > newest || list !== shownList;
 
-      if (list && isNew && typeof list.showPopover === 'function') {
-        if (list.matches(':popover-open')) {
-          list.hidePopover();
-        }
-
-        list.showPopover();
+      if (list && isNew) {
+        this.raise();
       }
 
       newest = Math.max(newest, id);
       shownList = list;
     });
+  }
+
+  /** Puts the messages above everything that opened later, also above their own dialog. */
+  raise(): void {
+    const list = this.list()?.nativeElement;
+
+    if (typeof list?.showPopover !== 'function') {
+      return;
+    }
+
+    if (list.matches(':popover-open')) {
+      list.hidePopover();
+    }
+
+    list.showPopover();
   }
 
   protected press(message: Message, label: string): void {
