@@ -18,7 +18,7 @@ from runback.jobs.models import Job
 from runback.jobs.periodic import enqueue_periodic_jobs
 from runback.jobs.service import enqueue
 from runback.media import processing, service
-from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan
+from runback.media.contracts import FrameImage, MediaToolError, PreviewPlan, ToolErrorCode
 from runback.media.ffmpeg import FFmpegTools
 from runback.media.jobs import CLEAN_JOB, RETRY_JOB, CleanPayload, RetryPayload
 from runback.media.models import DerivedAsset
@@ -728,7 +728,7 @@ def test_an_outdated_version_stays_when_making_it_again_fails(
 
 @pytest.mark.parametrize("code", ["not_a_video", "no_video_stream"])
 def test_a_probe_that_fails_once_is_no_answer_about_the_video(
-    db: Session, add_video, run_jobs, monkeypatch, code: str
+    db: Session, add_video, run_jobs, monkeypatch, code: ToolErrorCode
 ):
     # FFmpeg keeps a failed read to itself and only says that it found no video.
     probe = FFmpegTools.probe

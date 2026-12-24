@@ -88,7 +88,8 @@ def draw_pictures(context: JobContext, payload: DrawPayload) -> Json:
     except (pictures.BrokenImage, pdfs.UnreadablePdf) as error:
         raise PermanentJobError(error.code, error.detail) from error
     except ToolMissing as error:
-        raise PermanentJobError("not_installed", "The reader of this kind of file is not installed.") from error
+        detail = "The reader of this kind of file is not installed."
+        raise PermanentJobError("not_installed", detail) from error
 
     return {"drawn": True}
 

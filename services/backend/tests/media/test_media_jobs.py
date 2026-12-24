@@ -300,9 +300,7 @@ def test_a_frame_is_the_one_on_screen(db: Session, add_video, run_jobs, stores: 
         assert (frame.width, frame.height) == (480, 270)
 
 
-def test_a_saved_picture_is_never_removed_by_making_it_again(
-    db: Session, add_video, run_jobs, stores: Path
-):
+def test_a_saved_picture_is_never_removed_by_making_it_again(db: Session, add_video, run_jobs, stores: Path):
     content_id = add_video(RUN_2)
     run_jobs()
     frame = service.request_frame(db, content_id, 9000, keep=True)
