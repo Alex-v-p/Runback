@@ -241,17 +241,20 @@ describe('createFormRequest', () => {
   it.each([
     [401, 'sign_in_failed', {}],
     [429, 'too_many_attempts', { 'Retry-After': '60' }],
-  ])('savedEarlier: setup and reset answered with %i after a lost answer', (status, code, header) => {
-    const { host, request } = form({ answersWithSignIn: true });
+  ])(
+    'savedEarlier: setup and reset answered with %i after a lost answer',
+    (status, code, header) => {
+      const { host, request } = form({ answersWithSignIn: true });
 
-    loseOne(request);
-    host.password = 'second';
-    request.submit();
-    refuse(sent(), status, code, header);
+      loseOne(request);
+      host.password = 'second';
+      request.submit();
+      refuse(sent(), status, code, header);
 
-    server.expectNone('/api/thing');
-    expect(last()).toEqual({ kind: 'savedEarlier' });
-  });
+      server.expectNone('/api/thing');
+      expect(last()).toEqual({ kind: 'savedEarlier' });
+    },
+  );
 
   it('paused: counts down, holds back presses and works again at 0', () => {
     const started = vi.fn();
