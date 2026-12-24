@@ -70,6 +70,8 @@ INACTIVE_COLUMNS: dict[type[Base], str] = {
 # Not columns either: the owner's own answer, ready for JSON, or None when the owner gave none.
 OWN_DATE = "own_date"
 OWN_PLACE = "own_place"
+# Columns that go along with the date: writing `own_date` changes them as well.
+DATE_ANSWER_FIELDS = ("date_answer", "date_answered_at")
 # The result of comparing a copy with its original. It is lost when the copy moves to another recording,
 # so the move keeps the earlier one for undo. Always read as None: a newer check does not block undo.
 EARLIER_CHECK = "earlier_check"
@@ -97,23 +99,35 @@ class ChangeSet:
 
     def set(self, row: Base, **values: Any) -> bool:
         """Sets the columns that differ and says whether anything did."""
-        changed = False
+        names = list(values)
+
+        if OWN_DATE in values:
+            names += [name for name in DATE_ANSWER_FIELDS if name not in values]
+
+        # All of them before the first is written: writing one field can change another, and undo needs what
+        # was really there.
+        earlier = {name: read_field(row, name) for name in names}
 
         for name, value in values.items():
-            before = read_field(row, name)
-
-            if before == value:
+            if read_field(row, name) == value:
                 continue
 
             if isinstance(row, Rendition) and name == "recording_id":
                 self._add(row, EARLIER_CHECK, check_result(row), None)
 
-            if isinstance(row, Recording) and before is None and name in (OWN_PLACE, "merged_into_id"):
+            if isinstance(row, Recording) and earlier[name] is None and name in (OWN_PLACE, "merged_into_id"):
                 self._add(row, EARLIER_PLAYTHROUGH, row.playthrough_id, None)
 
             write_field(row, name, value)
-            self._add(row, name, before, value)
-            changed = True
+
+        changed = False
+
+        for name, before in earlier.items():
+            after = read_field(row, name)
+
+            if after != before:
+                self._add(row, name, before, after)
+                changed = True
 
         return changed
 
@@ -386,6 +400,10 @@ def write_field(row: Base, name: str, value: Any) -> None:
         _set_own_date(row, value)
     elif isinstance(row, Recording) and name == OWN_PLACE:
         _set_own_place(row, value)
+    elif isinstance(row, Recording) and name in DATE_ANSWER_FIELDS and row.recorded_origin != "owner":
+        # Older events hold an answer from before the owner gave any date. Undo of those must not bring it
+        # back. The date itself is always written first, because `changes` keeps shorter names first.
+        setattr(row, name, None)
     else:
         setattr(row, name, value)
 

@@ -285,6 +285,21 @@ describe('BackCloses with the router', () => {
     expect(window.scrollY).toBe(900);
   });
 
+  it('keeps the height of the page when a second one is chosen while the first is slow', async () => {
+    setScrollY(900);
+    void router.navigateByUrl('/slow');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    // Hidden behind the grey shapes, the page has no height.
+    setScrollY(0);
+    await router.navigateByUrl('/loaded');
+    await settled();
+
+    await pressBack();
+    expect(router.url).toBe('/list');
+    expect(window.scrollY).toBe(900);
+  });
+
   it('keeps the filters that were set in an open sheet', async () => {
     const sheet = openLayer();
 

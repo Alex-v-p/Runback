@@ -1,9 +1,12 @@
 import { Component, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
+import { Messages } from '../../core/messages/messages';
+import { WindowSize } from '../../core/navigation/window-size';
 import { Dialog } from './dialog';
 import { MenuOutlet } from './menu-outlet';
 import { Menus } from './menus';
+import { MessageOutlet } from './message-outlet';
 
 @Component({
   imports: [Dialog, MenuOutlet],
@@ -22,7 +25,22 @@ class RenameHost {
   readonly renaming = signal(false);
 }
 
+@Component({
+  imports: [MenuOutlet, MessageOutlet],
+  template: '<app-menu-outlet /><app-message-outlet />',
+})
+class PageHost {}
+
 describe('Menu', () => {
+  const phone = signal(false);
+
+  beforeEach(() => {
+    phone.set(false);
+    TestBed.configureTestingModule({
+      providers: [{ provide: WindowSize, useValue: { phone } }],
+    });
+  });
+
   async function opened() {
     const fixture = TestBed.createComponent(MenuOutlet);
     const menus = TestBed.inject(Menus);
@@ -120,5 +138,41 @@ describe('Menu', () => {
 
     expect(menus.current()).toBeNull();
     expect(renaming()).toBe(true);
+  });
+
+  it.each([true, false])(
+    'closes when the window becomes that of a phone or of a desktop, to phone: %s',
+    async (toPhone) => {
+      phone.set(!toPhone);
+
+      const { fixture, anchor, answer } = await opened();
+
+      phone.set(toPhone);
+      await fixture.whenStable();
+
+      expect(TestBed.inject(Menus).current()).toBeNull();
+      expect(await answer).toBeNull();
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(document.activeElement).toBe(anchor);
+    },
+  );
+
+  it('has the regions for messages in the sheet of the phone, which makes the page inert', async () => {
+    phone.set(true);
+
+    const fixture = TestBed.createComponent(PageHost);
+    const element = document.body.appendChild(fixture.nativeElement as HTMLElement);
+    const anchor = document.body.appendChild(document.createElement('button'));
+
+    void TestBed.inject(Menus).open({
+      title: 'Menu',
+      anchor,
+      items: [{ id: 'open', label: 'Open' }],
+    });
+    await fixture.whenStable();
+    TestBed.inject(Messages).failed('It wasn’t saved.');
+    await fixture.whenStable();
+
+    expect(element.querySelector('dialog [role="alert"]')?.textContent).toBe('It wasn’t saved.');
   });
 });

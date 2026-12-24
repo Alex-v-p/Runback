@@ -19,6 +19,7 @@ import {
   SLOW_AFTER_MS,
   createLoad,
 } from '../../core/api/load';
+import { PageOpening } from '../../core/navigation/page-opening';
 import { PageScroll } from '../../core/navigation/page-scroll';
 import { ServerStatus } from '../../core/server/server-status';
 import {
@@ -96,6 +97,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
   const view = inject(DOCUMENT).defaultView;
   const router = inject(Router);
   const serverStatus = inject(ServerStatus);
+  const pageOpening = inject(PageOpening);
   const pageScroll = inject(PageScroll);
 
   /** Undefined until the first answer. */
@@ -148,7 +150,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
     }
   }
 
-  /** While the page is still on screen: once it is taken away, `scrollY` is no longer its own. */
+  /** While the page is still there: once it is taken away, the height is no longer its own. */
   function keepHeight(): void {
     const count = stretch()?.shown.length;
 
@@ -165,7 +167,7 @@ export function createLongList<Item>({ fetch, idOf, key }: LongListOptions<Item>
         return;
       }
 
-      const height: Height = { count, scrollY: view.scrollY };
+      const height: Height = { count, scrollY: pageOpening.scrollY() };
 
       view.sessionStorage.setItem(STORAGE_PREFIX + key(), JSON.stringify(height));
     } catch {

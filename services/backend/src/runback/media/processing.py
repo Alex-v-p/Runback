@@ -610,6 +610,8 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
         is_made = service.asset_file(asset) is not None
 
         if is_made and not service.is_preview_outdated(db, probe, asset):
+            # An earlier try may have stopped just before this.
+            _remove_older_files(asset)
             return {"already_done": True}
 
     request = {key: (asset.detail or {}).get(key) for key in ("audio_track", "convert_picture", "job_id")}
@@ -658,17 +660,15 @@ def make_preview(context: JobContext, payload: AssetPayload) -> Json:
         except MediaToolError as problem:
             # An outdated version is better than none.
             if problem.code not in ("source_unreadable", "no_space") and not is_made:
-                _fail_asset(context, asset.content_id, "preview", asset.config_key, problem.code, request)
+                _fail_preview(context, asset.id, problem.code, request)
 
             raise
 
-        _save_asset(
+        _save_preview(
             context,
+            asset.id,
             asset.content_id,
-            "preview",
-            asset.config_key,
             output,
-            mime_type="video/mp4",
             size=(made.width or 0, made.height or 0),
             detail={
                 **request,
@@ -956,16 +956,62 @@ def _save_asset(
 
     with context.db() as db:
         asset = service.lock_asset(db, content_id, kind, config_key)
-        asset.state = "ready"
-        asset.store = "derived"
-        asset.relative_path = relative_path
-        asset.mime_type = mime_type
-        asset.size_bytes = output.stat().st_size
-        asset.width, asset.height = size
-        asset.detail = detail
-        asset.error_code = None
+        _mark_ready(asset, relative_path, output, mime_type=mime_type, size=size, detail=detail)
 
     store.remove_older_versions(root, relative_path)
+
+
+def _save_preview(
+    context: JobContext,
+    asset_id: UUID,
+    content_id: UUID,
+    output: Path,
+    *,
+    size: tuple[int, int],
+    detail: Json,
+) -> None:
+    """By its id, in the record and in the file name: another preview can have the same key."""
+    root = store.store_root("derived")
+    relative_path = store.promote(output, root, f"media/{content_id}/preview", str(asset_id))
+
+    with context.db() as db:
+        asset = service.lock_asset_by_id(db, asset_id)
+        replaced = store.find_file(store.store_root(asset.store), asset.relative_path)
+        _mark_ready(asset, relative_path, output, mime_type="video/mp4", size=size, detail=detail)
+
+    # It can still be named by its key, as they were before.
+    if replaced is not None:
+        replaced.unlink(missing_ok=True)
+
+    store.remove_older_versions(root, relative_path)
+
+
+def _mark_ready(
+    asset: DerivedAsset,
+    relative_path: str,
+    output: Path,
+    *,
+    mime_type: str,
+    size: tuple[int, int],
+    detail: Json,
+) -> None:
+    asset.state = "ready"
+    asset.store = "derived"
+    asset.relative_path = relative_path
+    asset.mime_type = mime_type
+    asset.size_bytes = output.stat().st_size
+    asset.width, asset.height = size
+    asset.detail = detail
+    asset.error_code = None
+    asset.made_at = clock.now()
+
+
+def _remove_older_files(preview: DerivedAsset) -> None:
+    """Only of this preview. A file named by its key says nothing about which preview it belongs to."""
+    path = preview.relative_path
+
+    if path is not None and Path(path).name.startswith(str(preview.id)):
+        store.remove_older_versions(store.store_root(preview.store), path)
 
 
 def _fail_asset(
@@ -978,6 +1024,14 @@ def _fail_asset(
 ) -> None:
     with context.db() as db:
         asset = service.lock_asset(db, content_id, kind, config_key)
+        asset.state = "failed"
+        asset.error_code = error_code
+        asset.detail = detail
+
+
+def _fail_preview(context: JobContext, asset_id: UUID, error_code: str, detail: Json) -> None:
+    with context.db() as db:
+        asset = service.lock_asset_by_id(db, asset_id)
         asset.state = "failed"
         asset.error_code = error_code
         asset.detail = detail

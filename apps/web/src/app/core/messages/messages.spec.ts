@@ -65,11 +65,14 @@ describe('Messages', () => {
     expect(texts()).toEqual(['third failure', 'second', 'second failure']);
   });
 
-  it('never shows the same words twice', () => {
-    messages.failed('broken');
-    messages.failed('broken');
+  it('replaces the message about the same action, not another one with the same words', () => {
+    messages.failed('sign-out failed', { subject: 'sign-out' });
+    messages.failed('sign-out had no answer', { subject: 'sign-out' });
+    expect(texts()).toEqual(['sign-out had no answer']);
 
-    expect(texts()).toEqual(['broken']);
+    messages.failed('clip.mp4 wasn’t bookmarked.');
+    messages.failed('clip.mp4 wasn’t bookmarked.');
+    expect(texts()).toEqual(['clip.mp4 wasn’t bookmarked.', 'clip.mp4 wasn’t bookmarked.']);
   });
 
   it('keeps a failed message while its details are looked at', () => {

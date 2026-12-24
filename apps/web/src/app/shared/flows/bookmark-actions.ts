@@ -76,6 +76,7 @@ export class BookmarkActions {
             failed: `${fileName} wasn’t bookmarked.`,
             detail: 'Runback couldn’t save this bookmark.',
             retry: attempt,
+            subject: `bookmark ${entryId}`,
           }),
       });
 
@@ -128,6 +129,7 @@ export class BookmarkActions {
             failed: `The bookmark ${place} wasn’t removed.`,
             detail: 'Runback couldn’t remove this bookmark.',
             retry: attempt,
+            subject: `remove bookmark ${id}`,
           });
         },
       });

@@ -17,7 +17,7 @@ import { SOURCE_MENU } from './source-menu';
   imports: [Icon, Logo, MenuFor, RouterLink, RouterLinkActive],
   templateUrl: './side-menu.html',
   host: {
-    class: 'sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto bg-side',
+    class: 'sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto scroll-py-2 bg-side',
     '[class]': 'narrow() ? "w-rail" : "w-menu"',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from runback.core import clock
 from runback.core.config import get_settings
 from runback.core.ids import new_id
 from runback.core.paths import resolve_inside
@@ -47,6 +48,7 @@ def save_picture(db: Session, content_id: UUID, kind: AssetKind, config_key: str
         "width": image.width,
         "height": image.height,
         "error_code": None,
+        "made_at": clock.now(),
     }
     _upsert(db, content_id, kind, config_key, values)
 
@@ -83,7 +85,12 @@ def _upsert(
     )
     db.execute(
         statement.on_conflict_do_update(
-            index_elements=[DerivedAsset.content_id, DerivedAsset.kind, DerivedAsset.config_key],
+            index_elements=[
+                DerivedAsset.content_id,
+                DerivedAsset.kind,
+                DerivedAsset.config_key,
+                DerivedAsset.number,
+            ],
             set_=dict(values),
         )
     )

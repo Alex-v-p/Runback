@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
+import { SignOutQuestion } from '../../shared/sign-in-again/sign-out-question';
 import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
 import { ApiError } from '../api/api-error';
@@ -13,6 +14,8 @@ import { ProblemReport } from '../messages/report';
 import { failureOf } from '../messages/save-failure';
 import { ServerStatus } from '../server/server-status';
 import { SessionState } from './session-state';
+
+const SUBJECT = 'sign-out';
 
 /** Signs out this device. It is tried also while Runback can't be reached. */
 @Injectable({ providedIn: 'root' })
@@ -30,6 +33,8 @@ export class SignOut {
   private readonly serverStatus = inject(ServerStatus);
 
   private readonly unsaved = inject(UnsavedChanges);
+
+  private readonly question = inject(SignOutQuestion);
 
   /** From the first question to the answer: a second Sign out is the same one. */
   private busy = false;
@@ -51,7 +56,7 @@ export class SignOut {
     this.busy = true;
 
     // Asked before the session ends: afterwards the owner could not stay on the page.
-    if (!(await this.unsaved.mayLeave())) {
+    if (!(await this.unsaved.mayLeave()) || !(await this.question.ask())) {
       this.busy = false;
 
       return;
@@ -94,6 +99,7 @@ export class SignOut {
       // Runback was known to be away, so nothing reached it and the owner is certainly signed in.
       this.messages.failed(wasAway ? ERROR_TEXT.signOutAway : ERROR_TEXT.signOutNoAnswer, {
         retry,
+        subject: SUBJECT,
       });
 
       return;
@@ -101,6 +107,7 @@ export class SignOut {
 
     this.messages.failed(ERROR_TEXT.signOutFailed, {
       retry,
+      subject: SUBJECT,
       seeDetails: () =>
         this.problems.show({
           sentence: 'Runback couldn’t sign you out.',
