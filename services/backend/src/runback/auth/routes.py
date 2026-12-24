@@ -109,9 +109,7 @@ def get_auth_status(request: Request, db: DbSession) -> AuthStatus:
 
 @public_router.post("/auth/setup", status_code=204)
 def set_up_account(body: SetupRequest, request: Request, response: Response) -> None:
-    replaces = _repeated_sign_in(request)
-
-    if replaces is None:
+    if not _is_repeat(request):
         signed_in = service.set_up(
             setup_token=body.setup_token,
             password=body.password,
@@ -120,23 +118,21 @@ def set_up_account(body: SetupRequest, request: Request, response: Response) -> 
             device_token=request.cookies.get(DEVICE_COOKIE),
         )
     else:
-        signed_in = _sign_in_with_password(request, body.password, replaces)
+        signed_in = _sign_in_with_password(request, body.password)
 
     _finish_sign_in(request, response, signed_in)
 
 
 @public_router.post("/auth/sign-in", status_code=204)
 def sign_in(body: SignInRequest, request: Request, response: Response) -> None:
-    signed_in = _sign_in_with_password(request, body.password, _repeated_sign_in(request))
+    signed_in = _sign_in_with_password(request, body.password)
 
     _finish_sign_in(request, response, signed_in)
 
 
 @public_router.post("/auth/reset-password", status_code=204)
 def reset_password(body: ResetRequest, request: Request, response: Response) -> None:
-    replaces = _repeated_sign_in(request)
-
-    if replaces is None:
+    if not _is_repeat(request):
         signed_in = service.reset_password(
             code=body.code,
             new_password=body.new_password,
@@ -146,7 +142,7 @@ def reset_password(body: ResetRequest, request: Request, response: Response) -> 
         )
     else:
         # The code is used up, and the password is saved: only the sign-in got lost.
-        signed_in = _sign_in_with_password(request, body.new_password, replaces)
+        signed_in = _sign_in_with_password(request, body.new_password)
 
     _finish_sign_in(request, response, signed_in)
 
@@ -217,19 +213,19 @@ def save_preferences(body: PreferencesUpdate, db: DbSession) -> Preferences:
     return preferences.save_preferences(db, body)
 
 
-def _sign_in_with_password(request: Request, password: str, replaces: UUID | None) -> service.SignedIn:
+def _sign_in_with_password(request: Request, password: str) -> service.SignedIn:
     return service.sign_in(
         password=password,
         client_key=_client_key(request),
         client_label=_client_label(request),
         device_token=request.cookies.get(DEVICE_COOKIE),
-        replaces=replaces,
+        replaces=getattr(request.state, "replaces_sign_in", None),
     )
 
 
-def _repeated_sign_in(request: Request) -> UUID | None:
+def _is_repeat(request: Request) -> bool:
     """Set by `api.request_numbers` when this request worked before and its answer got lost."""
-    return getattr(request.state, "repeats_sign_in", None)
+    return getattr(request.state, "repeats_sign_in", False)
 
 
 def _finish_sign_in(request: Request, response: Response, signed_in: service.SignedIn) -> None:

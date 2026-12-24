@@ -52,7 +52,7 @@ def test_a_pause_is_told_to_the_browser_it_holds_for(
 
 @pytest.mark.parametrize(
     ("days", "because"),
-    [(31, "not_used"), (91, "too_old")],
+    [(31, "not_used")],
 )
 def test_a_browser_learns_why_its_sign_in_ended_by_itself(
     owner: None, sign_in: SignIn, time: Clock, days: int, because: str
@@ -92,3 +92,23 @@ def test_the_session_cookie_outlives_the_sign_in(client: TestClient, owner: None
         item for item in response.headers.get_list("set-cookie") if item.startswith("runback_session=")
     ]
     assert f"Max-Age={120 * 24 * 60 * 60}" in session_cookie
+
+
+def test_the_limit_that_came_first_is_the_reason_however_late_the_visit(
+    owner: None, sign_in: SignIn, time: Clock
+):
+    browser = sign_in()
+
+    time.advance(days=95)
+
+    assert status(browser)["signed_out_because"] == "not_used"
+
+
+def test_a_browser_in_use_learns_that_its_sign_in_grew_too_old(owner: None, sign_in: SignIn, time: Clock):
+    browser = sign_in()
+
+    for _visit in range(4):
+        time.advance(days=23)
+        browser.get("/api/app-info")
+
+    assert status(browser)["signed_out_because"] == "too_old"

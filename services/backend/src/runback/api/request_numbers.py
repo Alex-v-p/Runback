@@ -5,7 +5,8 @@ CSRF checks, and only for the same session, route and contents.
 
 Setup, sign-in and password reset have no session yet, and their answer is a sign-in that cannot be
 sent again. A repeat of one that worked runs again with `state.repeats_sign_in` set: the route checks
-the password once more and replaces the sign-in of the first try, without changing anything else.
+the password once more and replaces the sign-in of the first try (`state.replaces_sign_in`, when known),
+without changing anything else.
 """
 
 import asyncio
@@ -30,9 +31,10 @@ REQUEST_NUMBER_HEADER = "X-Request-Number"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# How often and how long a second request looks whether the first one ended.
+# How often and how long a second request looks whether the first one ended. The page gives up after
+# 10 seconds, so the answer that it is still busy has to come before that.
 POLL_SECONDS = 0.2
-WAIT_SECONDS = 120
+WAIT_SECONDS = 7
 
 
 class RequestTooLarge(AppError):
@@ -69,7 +71,7 @@ class RequestNumberMiddleware:
             body_hash = request_results.fingerprint(
                 session_id=session_id, route=route, query=scope["query_string"], body=body
             )
-            claim = await _claim_or_wait(number, route, body_hash)
+            claim = await _claim_or_wait(number, route, body_hash, is_sign_in=is_sign_in)
         except AppError as error:
             await app_error_response(request, error)(scope, receive, send)
             return
@@ -79,12 +81,19 @@ class RequestNumberMiddleware:
 
         replayed = _replay_body(body, receive)
 
+        # `_claim_or_wait` keeps the number reserved for what still has to run.
         if claim.outcome == "claimed":
-            await self._run_once(number, scope, replayed, send, is_sign_in)
+            try:
+                await self._run_once(number, scope, replayed, send, is_sign_in)
+            finally:
+                request_results.release(number)
         elif is_sign_in:
-            assert claim.answer is not None
-            await self._repeat_sign_in(number, scope, replayed, send, UUID(claim.answer["session_id"]))
+            try:
+                await self._repeat_sign_in(number, scope, replayed, send, claim)
+            finally:
+                request_results.release(number)
         else:
+            request_results.release(number)
             await _stored_response(claim)(scope, receive, send)
 
     async def _run_once(
@@ -96,9 +105,9 @@ class RequestNumberMiddleware:
         async def hold(message: Message) -> None:
             messages.append(message)
 
-        # A cancelled request (the server stops) keeps its claim: it may or may not have been done.
         try:
-            await self._app(scope, receive, hold)
+            with request_results.running(number):
+                await self._app(scope, receive, hold)
         except Exception:
             await _settle(number, request_results.forget, number)
             raise
@@ -107,7 +116,12 @@ class RequestNumberMiddleware:
         answer = _answer_to_keep(scope, messages, is_sign_in)
 
         if 200 <= status_code < 300 and answer is not None:
-            await _settle(number, request_results.finish, number, status_code=status_code, answer=answer)
+            stored = await _settle(
+                number, request_results.finish, number, status_code=status_code, answer=answer
+            )
+
+            if not stored:
+                request_results.keep_for_later(number, status_code=status_code, answer=answer)
         else:
             await _settle(number, request_results.forget, number)
 
@@ -115,10 +129,14 @@ class RequestNumberMiddleware:
             await send(message)
 
     async def _repeat_sign_in(
-        self, number: UUID, scope: Scope, receive: Receive, send: Send, previous: UUID
+        self, number: UUID, scope: Scope, receive: Receive, send: Send, claim: request_results.Claim
     ) -> None:
         state = scope.setdefault("state", {})
-        state["repeats_sign_in"] = previous
+        state["repeats_sign_in"] = True
+        state["replaces_sign_in"] = None
+
+        if claim.answer is not None:
+            state["replaces_sign_in"] = UUID(claim.answer["session_id"])
 
         async def keep_the_new_one(message: Message) -> None:
             # So that another repeat replaces this sign-in, not the one that has ended already. A repeat
@@ -126,13 +144,8 @@ class RequestNumberMiddleware:
             session_id = state.get("signed_in_session_id")
 
             if message["type"] == "http.response.start" and session_id is not None:
-                await _settle(
-                    number,
-                    request_results.finish,
-                    number,
-                    status_code=message["status"],
-                    answer={"session_id": str(session_id)},
-                )
+                answer = {"session_id": str(session_id)}
+                await _settle(number, request_results.replace_answer, number, answer)
 
             await send(message)
 
@@ -164,27 +177,47 @@ def _parse_number(typed: str) -> UUID:
         raise InvalidRequest("The request number is not valid.", code="invalid_request_number") from None
 
 
-async def _claim_or_wait(number: UUID, route: str, body_hash: str) -> request_results.Claim:
+async def _claim_or_wait(
+    number: UUID, route: str, body_hash: str, *, is_sign_in: bool
+) -> request_results.Claim:
+    """Returns with the number still reserved when something has to run."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + WAIT_SECONDS
 
     while True:
-        claim = await run_in_threadpool(request_results.claim, number, route, body_hash)
+        if request_results.reserve(number):
+            claim = None
 
-        if claim.outcome == "other_request":
-            raise Conflict(
-                "This was sent before with other contents. Reload the page to see what was saved.",
-                code="request_number_used",
-            )
+            try:
+                claim = await run_in_threadpool(request_results.claim, number, route, body_hash)
+            finally:
+                runs = claim is not None and (
+                    claim.outcome == "claimed" or (is_sign_in and claim.outcome in ("done", "saved"))
+                )
 
-        if claim.outcome == "unknown":
-            raise Conflict(
-                "Runback restarted meanwhile. Reload the page to see what was saved.",
-                code="request_result_unknown",
-            )
+                if not runs:
+                    request_results.release(number)
 
-        if claim.outcome != "running":
-            return claim
+            if claim.outcome == "other_request":
+                raise Conflict(
+                    "This was sent before with other contents. Reload the page to see what was saved.",
+                    code="request_number_used",
+                )
+
+            if claim.outcome == "unknown":
+                raise Conflict(
+                    "Runback restarted meanwhile. Reload the page to see what was saved.",
+                    code="request_result_unknown",
+                )
+
+            if claim.outcome == "saved" and not is_sign_in:
+                raise Conflict(
+                    "This was saved, but the answer got lost. Reload the page to see it.",
+                    code="request_result_unknown",
+                )
+
+            if claim.outcome != "running":
+                return claim
 
         if loop.time() >= deadline:
             raise Unavailable("Runback is still busy with this.", code="request_still_running")
@@ -192,12 +225,16 @@ async def _claim_or_wait(number: UUID, route: str, body_hash: str) -> request_re
         await asyncio.sleep(POLL_SECONDS)
 
 
-async def _settle(number: UUID, action: Callable[..., None], *args: Any, **kwargs: Any) -> None:
+async def _settle(number: UUID, action: Callable[..., None], *args: Any, **kwargs: Any) -> bool:
     """The change is made or refused by now, so a failure here must not turn the answer around."""
     try:
         await run_in_threadpool(action, *args, **kwargs)
     except SQLAlchemyError:
         logger.exception("The result of a request could not be stored")
+
+        return False
+
+    return True
 
 
 def _replay_body(body: bytes, receive: Receive) -> Receive:

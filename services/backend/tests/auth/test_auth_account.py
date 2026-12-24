@@ -1,15 +1,20 @@
 """Signing out other devices, and checking a password change before it is made."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
 from runback.api.app import create_app
-from runback.auth import limits
-from tests.auth.conftest import PASSWORD, SETUP_TOKEN
+from runback.auth import limits, passwords, service
+from runback.core.config import get_settings
+from runback.core.db import session_scope
+from tests.auth.conftest import PASSWORD, SETUP_TOKEN, Clock
 
 SignIn = Callable[..., TestClient]
 
@@ -94,3 +99,58 @@ def test_signing_out_a_device_twice_counts_as_done(owner: None, sign_in: SignIn)
 
     assert here.delete(f"/api/auth/sessions/{there_id}").status_code == 204
     assert here.delete(f"/api/auth/sessions/{there_id}").status_code == 204
+
+
+def test_a_device_that_ran_out_stays_signed_out_after_signing_out_the_others(
+    owner: None, sign_in: SignIn, time: Clock, monkeypatch: pytest.MonkeyPatch
+):
+    old = sign_in()
+    time.advance(days=3)
+    here = sign_in()
+
+    monkeypatch.setenv("RUNBACK_SESSION_IDLE_DAYS", "1")
+    get_settings.cache_clear()
+    here.post("/api/auth/sessions/sign-out-others")
+    monkeypatch.setenv("RUNBACK_SESSION_IDLE_DAYS", "30")
+    get_settings.cache_clear()
+
+    assert old.get("/api/app-info").status_code == 401
+
+
+def test_a_password_change_and_a_reset_at_the_same_moment_do_not_deadlock(
+    committed_database: Engine, monkeypatch: pytest.MonkeyPatch
+):
+    """The change is held just after it took its locks, so that the reset runs into them."""
+    app = create_app()
+    browser = TestClient(app, base_url="https://runback.test", raise_server_exceptions=False)
+    browser.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "password": PASSWORD})
+    browser.headers["X-CSRF-Token"] = browser.cookies["runback_csrf"]
+
+    with session_scope() as db:
+        code = service.create_reset_code(db)
+
+    locked, release = Event(), Event()
+    matches = passwords.password_matches
+
+    def held(password_hash: str, password: str) -> bool:
+        locked.set()
+        release.wait(timeout=10)
+
+        return matches(password_hash, password)
+
+    monkeypatch.setattr(passwords, "password_matches", held)
+    other = TestClient(app, base_url="https://runback.test", raise_server_exceptions=False)
+    change = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    reset = {"code": code, "new_password": NEW_PASSWORD}
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        changing = pool.submit(browser.post, "/api/auth/password", json=change)
+        assert locked.wait(timeout=10)
+        resetting = pool.submit(other.post, "/api/auth/reset-password", json=reset)
+        # Long enough for the reset to reach the lock it has to wait for.
+        Event().wait(timeout=1)
+        release.set()
+
+        statuses = [changing.result(timeout=20).status_code, resetting.result(timeout=20).status_code]
+
+    assert all(status < 500 for status in statuses), statuses

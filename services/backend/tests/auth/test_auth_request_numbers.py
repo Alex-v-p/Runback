@@ -9,11 +9,13 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from runback import features
 from runback.activity.models import ActivityEvent
+from runback.api import request_numbers
 from runback.api.app import create_app
 from runback.api.request_numbers import REQUEST_NUMBER_HEADER
 from runback.auth import service
@@ -243,3 +245,131 @@ def test_nothing_secret_is_kept(client: TestClient, db: Session):
 
     for secret in (SETUP_TOKEN, PASSWORD, *response.cookies.values()):
         assert secret not in kept
+
+
+def database_fault(*_args: object, **_kwargs: object) -> None:
+    raise OperationalError("statement", None, Exception("connection lost"))
+
+
+def test_a_change_that_failed_while_the_database_was_away_runs_again(
+    counter: Counter, owner: None, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+):
+    browser = sign_in()
+    number = uuid4().hex
+    counter.fail = True
+
+    with monkeypatch.context() as away:
+        away.setattr(request_results, "forget", database_fault)
+        press(browser, number)
+
+    counter.fail = False
+
+    assert press(browser, number).json() == {"run": 2}
+
+
+def test_a_change_that_was_saved_is_answered_though_its_answer_could_not_be_stored(
+    counter: Counter, owner: None, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+):
+    browser = sign_in()
+    number = uuid4().hex
+
+    with monkeypatch.context() as away:
+        away.setattr(request_results, "finish", database_fault)
+        assert press(browser, number).status_code == 200
+
+    assert [press(browser, number).json() for _attempt in range(2)] == [{"run": 1}, {"run": 1}]
+    assert counter.runs == 1
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_saved_change_without_an_answer_is_never_done_again(
+    counter: Counter, owner: None, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch, restarted: bool
+):
+    browser = sign_in()
+    number = uuid4().hex
+
+    with monkeypatch.context() as away:
+        away.setattr(request_results, "finish", database_fault)
+        away.setattr(request_results, "keep_for_later", lambda *_args, **_kwargs: None)
+        press(browser, number)
+
+    if restarted:
+        monkeypatch.setattr(request_results, "_KEY_ID", "restarted")
+
+    assert press(browser, number).json()["code"] == "request_result_unknown"
+    assert counter.runs == 1
+
+
+def test_a_change_that_a_stopped_server_never_saved_runs_after_the_restart(
+    counter: Counter, owner: None, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+):
+    browser = sign_in()
+    number = uuid4().hex
+    counter.fail = True
+
+    with monkeypatch.context() as away:
+        away.setattr(request_results, "forget", database_fault)
+        press(browser, number)
+
+    counter.fail = False
+    monkeypatch.setattr(request_results, "_KEY_ID", "restarted")
+
+    assert press(browser, number).json() == {"run": 2}
+
+
+def test_a_first_try_that_is_still_saving_is_waited_for(committed_database: Engine):
+    number = uuid4()
+    body_hash = request_results.fingerprint(session_id=None, route="POST /x", query=b"", body=b"")
+    assert request_results.claim(number, "POST /x", body_hash).outcome == "claimed"
+    mark = update(RequestResult).where(RequestResult.id == number).values(finished_at=func.now())
+
+    with committed_database.connect() as first_try, first_try.begin():
+        first_try.execute(mark)
+
+        assert request_results.claim(number, "POST /x", body_hash).outcome == "running"
+
+    assert request_results.claim(number, "POST /x", body_hash).outcome == "saved"
+
+
+def test_a_repeat_is_told_before_the_page_gives_up_that_the_first_still_runs(
+    committed_database: Engine, counter: Counter, monkeypatch: pytest.MonkeyPatch
+):
+    assert request_numbers.WAIT_SECONDS < 10
+    monkeypatch.setattr(request_numbers, "WAIT_SECONDS", 0.5)
+    client = TestClient(create_app(), base_url="https://runback.test")
+    client.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "password": PASSWORD})
+    client.headers["X-CSRF-Token"] = client.cookies["runback_csrf"]
+    number = uuid4().hex
+    counter.release.clear()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(press, client, number)
+        assert counter.started.wait(timeout=10)
+
+        assert press(client, number).json()["code"] == "request_still_running"
+
+        counter.release.set()
+        assert first.result(timeout=20).json() == {"run": 1}
+
+    assert counter.runs == 1
+
+
+def test_a_repeated_sign_in_that_the_owner_ended_gets_its_own_line(client: TestClient, db: Session):
+    client.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "password": PASSWORD})
+    body = {"password": PASSWORD}
+    number = uuid4().hex
+    client.post("/api/auth/sign-in", json=body, headers=numbered(number))
+    kept_since = db.scalars(select(RequestResult.finished_at)).one()
+
+    owner_browser = TestClient(client.app, base_url="https://runback.test")
+    owner_browser.post("/api/auth/sign-in", json=body)
+    owner_browser.headers["X-CSRF-Token"] = owner_browser.cookies["runback_csrf"]
+    owner_browser.post("/api/auth/sessions/sign-out-others")
+    sign_ins = select(func.count()).where(ActivityEvent.action == "auth.sign_in")
+    before = db.scalars(sign_ins).one()
+
+    assert client.post("/api/auth/sign-in", json=body, headers=numbered(number)).status_code == 204
+
+    assert db.scalars(sign_ins).one() == before + 1
+    # A repeat does not keep the number any longer.
+    assert db.scalars(select(RequestResult.finished_at)).one() == kept_since

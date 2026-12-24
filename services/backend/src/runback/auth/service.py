@@ -19,7 +19,7 @@ from runback.auth.models import OWNER_ID, AuthSession, EndReason, Owner
 from runback.core import clock
 from runback.core.browser import Browser, current_browser
 from runback.core.config import get_settings
-from runback.core.db import Json, session_scope
+from runback.core.db import Json, about_to_save, session_scope
 from runback.core.errors import AppError, Conflict, Forbidden, InvalidRequest, NotFound
 from runback.core.models import AppSetting
 
@@ -131,9 +131,11 @@ def why_signed_out(db: Session, token: str) -> EndedBecause | None:
     if db.scalar(select(AuthSession.id).where(AuthSession.id == session.id, *_still_active())) is not None:
         return None
 
-    oldest_allowed = clock.now() - timedelta(days=get_settings().session_max_days)
+    # The limit that was reached first is what ended it, however late the browser comes back.
+    idle_end = session.last_seen_at + timedelta(days=get_settings().session_idle_days)
+    age_end = session.created_at + timedelta(days=get_settings().session_max_days)
 
-    return "too_old" if session.created_at <= oldest_allowed else "not_used"
+    return "too_old" if age_end <= idle_end else "not_used"
 
 
 def list_sessions(db: Session) -> list[AuthSession]:
@@ -175,12 +177,15 @@ def end_other_sessions(db: Session, current: AuthSession) -> list[AuthSession]:
     db.get_one(Owner, OWNER_ID, with_for_update=True)
     ended = [session for session in list_sessions(db) if session.id != current.id]
 
+    # Also those that ran out: a longer setting later on must not bring one of them back.
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.revoked_at.is_(None), AuthSession.id != current.id)
+        .values(revoked_at=clock.now(), end_reason="other_device")
+    )
+
     if not ended:
         return []
-
-    for session in ended:
-        session.revoked_at = clock.now()
-        session.end_reason = "other_device"
 
     parent = _record(
         db,
@@ -356,6 +361,7 @@ def set_up(
         preferences.start_preferences(db)
         db.add(AppSetting(key=SETUP_FINISHED_KEY, value=False))
         _record(db, "auth.setup", "Set up Runback and chose a password.", session=signed_in.issued.session)
+        about_to_save(db)
 
         return signed_in
 
@@ -376,8 +382,9 @@ def sign_in(
     replaces: UUID | None = None,
 ) -> SignedIn:
     """`replaces`: the sign-in of a first try with the same request number, whose answer got lost. Its
-    cookie cannot be sent again, so it ends and this one takes its place, without a line in the history.
-    The password is checked and counted like any other."""
+    cookie cannot be sent again, so it ends and this one takes its place, without a new line in the
+    history. When it was not signed in any more, somebody ended it, and this one gets its own line. The
+    password is checked and counted like any other."""
     with session_scope() as db:
         password_hash = db.scalar(select(Owner.password_hash))
         device_id = known_devices.find(db, device_token) if device_token else None
@@ -398,10 +405,10 @@ def sign_in(
                 limits.attempt_succeeded(db, attempt_id)
                 signed_in = _sign_in_browser(db, client_label, device_token)
 
-                if replaces is None:
+                if replaces is None or not _end_replaced_session(db, replaces):
                     _record(db, "auth.sign_in", "Signed in.", session=signed_in.issued.session)
-                else:
-                    _end_replaced_session(db, replaces)
+
+                about_to_save(db)
 
                 return signed_in
 
@@ -516,6 +523,7 @@ def reset_password(
                 session=signed_in.issued.session,
                 facts={"signed_out": [_device_of_then(session) for session in ended]},
             )
+            about_to_save(db)
 
             return signed_in
 
@@ -551,12 +559,16 @@ def _replace_password(db: Session, owner: Owner, new_password: str, reason: EndR
 # ---------------------------------------------------------------- helpers
 
 
-def _end_replaced_session(db: Session, session_id: UUID) -> None:
-    db.execute(
+def _end_replaced_session(db: Session, session_id: UUID) -> bool:
+    """False when it was not signed in any more."""
+    ended = db.execute(
         update(AuthSession)
-        .where(AuthSession.id == session_id, AuthSession.revoked_at.is_(None))
+        .where(AuthSession.id == session_id, *_still_active())
         .values(revoked_at=clock.now(), end_reason="sign_out")
-    )
+        .returning(AuthSession.id)
+    ).one_or_none()
+
+    return ended is not None
 
 
 def _same_secret(given: str, expected: str) -> bool:
