@@ -1,25 +1,30 @@
 """What a browser may know before signing in."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from runback.auth import limits, service
+from runback.core.config import get_settings
 from tests.auth.conftest import PASSWORD, Clock
 
 SignIn = Callable[..., TestClient]
 
 
-def status(client: TestClient) -> dict:
-    return client.get("/api/auth/status").json()
+def status(client: TestClient) -> dict[str, Any]:
+    body: dict[str, Any] = client.get("/api/auth/status").json()
+
+    return body
 
 
 def test_the_status_tells_how_far_setup_is(client: TestClient, db: Session):
     before = status(client)
 
-    assert (before["setup_required"], before["setup_code"], before["setup_finished"]) == (True, "usable", False)
+    assert (before["setup_required"], before["setup_code"]) == (True, "usable")
+    assert not before["setup_finished"]
 
 
 def test_setup_is_finished_once_the_folders_were_chosen(client: TestClient, owner: None, db: Session):
@@ -35,6 +40,8 @@ def test_a_pause_is_told_to_the_browser_it_holds_for(
     client: TestClient, owner: None, sign_in: SignIn, time: Clock
 ):
     known = sign_in()
+    # Failures count from the last success of the address on.
+    time.advance(seconds=1)
 
     for _attempt in range(limits.CLIENT_LIMIT):
         client.post("/api/auth/sign-in", json={"password": "wrong password"})
@@ -73,7 +80,7 @@ def test_a_shorter_idle_setting_holds_at_once(
     time.advance(days=2)
 
     monkeypatch.setenv("RUNBACK_SESSION_IDLE_DAYS", "1")
-    service.get_settings.cache_clear()
+    get_settings.cache_clear()
 
     assert browser.get("/api/app-info").status_code == 401
 

@@ -22,9 +22,7 @@ from runback.core import request_results
 from runback.core.db import session_scope
 from runback.core.errors import Conflict
 from runback.core.models import RequestResult
-from tests.auth.conftest import PASSWORD, SETUP_TOKEN, Clock, owner, setup_token, sign_in, time
-
-__all__ = ["owner", "setup_token", "sign_in", "time"]
+from tests.auth.conftest import PASSWORD, SETUP_TOKEN, Clock
 
 SignIn = Callable[..., TestClient]
 
@@ -59,7 +57,7 @@ def counter(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter]:
 
         return {"run": counted.runs}
 
-    monkeypatch.setattr(features, "ROUTERS", [*features.ROUTERS, router])
+    monkeypatch.setattr("runback.api.app.ROUTERS", [*features.ROUTERS, router])
 
     yield counted
 
@@ -72,9 +70,7 @@ def press(browser: TestClient, number: str, name: str = "one"):
     return browser.post("/api/count", json={"name": name}, headers=numbered(number))
 
 
-def test_a_repeat_gets_the_first_answer_and_runs_nothing(
-    counter: Counter, owner: None, sign_in: SignIn
-):
+def test_a_repeat_gets_the_first_answer_and_runs_nothing(counter: Counter, owner: None, sign_in: SignIn):
     browser = sign_in()
     number = uuid4().hex
 
@@ -104,9 +100,7 @@ def test_after_a_refusal_the_number_may_run_again(counter: Counter, owner: None,
     assert press(browser, number).json() == {"run": 2}
 
 
-def test_a_number_holds_for_one_session_and_one_contents(
-    counter: Counter, owner: None, sign_in: SignIn
-):
+def test_a_number_holds_for_one_session_and_one_contents(counter: Counter, owner: None, sign_in: SignIn):
     browser, other = sign_in(), sign_in()
     number = uuid4().hex
     press(browser, number)
@@ -138,9 +132,7 @@ def test_a_kept_answer_needs_the_csrf_token(counter: Counter, owner: None, sign_
     assert press(browser, number).status_code == 403
 
 
-def test_an_answer_is_kept_for_fifteen_minutes(
-    counter: Counter, owner: None, sign_in: SignIn, time: Clock
-):
+def test_an_answer_is_kept_for_fifteen_minutes(counter: Counter, owner: None, sign_in: SignIn, time: Clock):
     browser = sign_in()
     number = uuid4().hex
     press(browser, number)
@@ -169,9 +161,7 @@ def test_a_wrong_number_is_refused(counter: Counter, owner: None, sign_in: SignI
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_a_second_request_waits_for_the_first(
-    committed_database: Engine, counter: Counter, fails: bool
-):
+def test_a_second_request_waits_for_the_first(committed_database: Engine, counter: Counter, fails: bool):
     client = TestClient(create_app(), base_url="https://runback.test")
     client.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "password": PASSWORD})
     client.headers["X-CSRF-Token"] = client.cookies["runback_csrf"]
@@ -211,13 +201,14 @@ def test_a_repeated_sign_in_replaces_the_first_one(
     if path == "/api/auth/sign-in":
         client.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "password": PASSWORD})
 
-    before = db.scalar(select(func.count()).select_from(ActivityEvent))
+    before = db.scalars(select(func.count()).select_from(ActivityEvent)).one()
     number = uuid4().hex
 
     first = client.post(path, json=body, headers=numbered(number))
     second = client.post(path, json=body, headers=numbered(number))
+    third = client.post(path, json=body, headers=numbered(number))
 
-    assert (first.status_code, second.status_code) == (204, 204)
+    assert (first.status_code, second.status_code, third.status_code) == (204, 204, 204)
     assert client.get("/api/app-info").status_code == 200
     assert first.cookies["runback_session"] != second.cookies["runback_session"]
 

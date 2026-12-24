@@ -120,9 +120,7 @@ def find_active_session(db: Session, token: str) -> AuthSession | None:
 
 def why_signed_out(db: Session, token: str) -> EndedBecause | None:
     """None when the sign-in of this token still works, or is not known."""
-    session = db.scalars(
-        select(AuthSession).where(AuthSession.token_hash == hash_token(token))
-    ).one_or_none()
+    session = db.scalars(select(AuthSession).where(AuthSession.token_hash == hash_token(token))).one_or_none()
 
     if session is None:
         return None
@@ -443,7 +441,9 @@ def change_password(db: Session, *, current_password: str, new_password: str, cl
     )
 
 
-def _require_current_password(owner: Owner, current_password: str, new_password: str, client_key: str) -> None:
+def _require_current_password(
+    owner: Owner, current_password: str, new_password: str, client_key: str
+) -> None:
     # A stolen session must not allow unlimited guessing of the password.
     attempt_id = limits.begin_attempt("password_change", client_key)
 
@@ -459,9 +459,7 @@ def _require_current_password(owner: Owner, current_password: str, new_password:
 
     # Only said to somebody who knows the current password.
     if passwords.is_same_password(current_password, new_password):
-        raise InvalidRequest(
-            "This is already your password. Choose a different one.", code="same_password"
-        )
+        raise InvalidRequest("This is already your password. Choose a different one.", code="same_password")
 
 
 def create_reset_code(db: Session) -> str:

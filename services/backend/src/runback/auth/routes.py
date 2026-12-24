@@ -120,14 +120,14 @@ def set_up_account(body: SetupRequest, request: Request, response: Response) -> 
             device_token=request.cookies.get(DEVICE_COOKIE),
         )
     else:
-        signed_in = _sign_in_again(request, body.password, replaces)
+        signed_in = _sign_in_with_password(request, body.password, replaces)
 
     _finish_sign_in(request, response, signed_in)
 
 
 @public_router.post("/auth/sign-in", status_code=204)
 def sign_in(body: SignInRequest, request: Request, response: Response) -> None:
-    signed_in = _sign_in_again(request, body.password, _repeated_sign_in(request))
+    signed_in = _sign_in_with_password(request, body.password, _repeated_sign_in(request))
 
     _finish_sign_in(request, response, signed_in)
 
@@ -146,7 +146,7 @@ def reset_password(body: ResetRequest, request: Request, response: Response) -> 
         )
     else:
         # The code is used up, and the password is saved: only the sign-in got lost.
-        signed_in = _sign_in_again(request, body.new_password, replaces)
+        signed_in = _sign_in_with_password(request, body.new_password, replaces)
 
     _finish_sign_in(request, response, signed_in)
 
@@ -217,7 +217,7 @@ def save_preferences(body: PreferencesUpdate, db: DbSession) -> Preferences:
     return preferences.save_preferences(db, body)
 
 
-def _sign_in_again(request: Request, password: str, replaces: UUID | None) -> service.SignedIn:
+def _sign_in_with_password(request: Request, password: str, replaces: UUID | None) -> service.SignedIn:
     return service.sign_in(
         password=password,
         client_key=_client_key(request),

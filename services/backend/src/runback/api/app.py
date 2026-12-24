@@ -31,9 +31,7 @@ API_PREFIX = "/api"
 MAX_BODY_BYTES = 1024 * 1024
 
 # The public calls that sign a browser in, which may be repeated by their request number.
-SIGN_IN_PATHS = frozenset(
-    f"{API_PREFIX}/auth/{name}" for name in ("setup", "sign-in", "reset-password")
-)
+SIGN_IN_PATHS = frozenset(f"{API_PREFIX}/auth/{name}" for name in ("setup", "sign-in", "reset-password"))
 
 
 @asynccontextmanager
@@ -81,9 +79,7 @@ def create_app() -> FastAPI:
         app.include_router(router, prefix=API_PREFIX, dependencies=SESSION_REQUIRED)
 
     # Added first, so innermost: a kept answer is only looked up after the session check.
-    app.add_middleware(
-        RequestNumberMiddleware, sign_in_paths=SIGN_IN_PATHS, max_body_bytes=MAX_BODY_BYTES
-    )
+    app.add_middleware(RequestNumberMiddleware, sign_in_paths=SIGN_IN_PATHS, max_body_bytes=MAX_BODY_BYTES)
     app.add_middleware(SessionBeforeBodyMiddleware, public_routes=public_routes)
     # Last, so outermost: a refusal by the middleware above also gets an id and a log line.
     app.add_middleware(CorrelationMiddleware)

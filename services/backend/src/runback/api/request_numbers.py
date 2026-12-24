@@ -83,8 +83,7 @@ class RequestNumberMiddleware:
             await self._run_once(number, scope, replayed, send, is_sign_in)
         elif is_sign_in:
             assert claim.answer is not None
-            scope.setdefault("state", {})["repeats_sign_in"] = UUID(claim.answer["session_id"])
-            await self._app(scope, replayed, send)
+            await self._repeat_sign_in(number, scope, replayed, send, UUID(claim.answer["session_id"]))
         else:
             await _stored_response(claim)(scope, receive, send)
 
@@ -114,6 +113,30 @@ class RequestNumberMiddleware:
 
         for message in messages:
             await send(message)
+
+    async def _repeat_sign_in(
+        self, number: UUID, scope: Scope, receive: Receive, send: Send, previous: UUID
+    ) -> None:
+        state = scope.setdefault("state", {})
+        state["repeats_sign_in"] = previous
+
+        async def keep_the_new_one(message: Message) -> None:
+            # So that another repeat replaces this sign-in, not the one that has ended already. A repeat
+            # that fails leaves the row: the first try did work.
+            session_id = state.get("signed_in_session_id")
+
+            if message["type"] == "http.response.start" and session_id is not None:
+                await _settle(
+                    number,
+                    request_results.finish,
+                    number,
+                    status_code=message["status"],
+                    answer={"session_id": str(session_id)},
+                )
+
+            await send(message)
+
+        await self._app(scope, receive, keep_the_new_one)
 
     async def _read_body(self, receive: Receive) -> bytes:
         body = bytearray()
