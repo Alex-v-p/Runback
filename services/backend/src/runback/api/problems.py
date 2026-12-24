@@ -11,13 +11,15 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from runback.core.correlation import correlation
-from runback.core.errors import AppError
+from runback.core.errors import AppError, Unavailable
 from runback.core.ids import new_id
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,8 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _handle_app_error)
     app.add_exception_handler(HTTPException, _handle_http_exception)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
+    app.add_exception_handler(DBAPIError, database_error_response)
+    app.add_exception_handler(PoolTimeoutError, database_error_response)
     app.add_exception_handler(Exception, _handle_unexpected_error)
 
 
@@ -113,6 +117,33 @@ def app_error_response(request: Request, error: AppError) -> ProblemResponse:
         answered=None if error.answered is None else AnsweredAlready(**asdict(error.answered)),
         activity_event_id=error.activity_event_id,
     )
+
+
+def database_error_response(request: Request, error: Exception) -> ProblemResponse:
+    """A database that does not answer is a state of its own, not a bug in the app."""
+    assert isinstance(error, SQLAlchemyError)
+
+    if not _database_is_away(error):
+        return _handle_unexpected_error(request, error)
+
+    # One line: the same trace for every request would fill the log while the database is down.
+    logger.error("Request %s: the database does not answer", _correlation_id(request))
+
+    return app_error_response(
+        request, Unavailable("The database does not answer.", code="database_unavailable")
+    )
+
+
+def _database_is_away(error: SQLAlchemyError) -> bool:
+    if isinstance(error, PoolTimeoutError):
+        return True
+
+    if not isinstance(error, (OperationalError, InterfaceError)):
+        return False
+
+    # A lock timeout or a deadlock is an OperationalError too, but the database answered it: it has a
+    # code from PostgreSQL and the connection is still good.
+    return error.connection_invalidated or getattr(error.orig, "sqlstate", None) is None
 
 
 def _handle_app_error(request: Request, error: Exception) -> ProblemResponse:

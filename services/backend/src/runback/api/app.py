@@ -16,6 +16,7 @@ from runback.api.problems import (
     Problem,
     install_problem_handlers,
 )
+from runback.api.request_numbers import RequestNumberMiddleware
 from runback.api.security import SESSION_REQUIRED, PublicRoute, SessionBeforeBodyMiddleware
 from runback.core.config import get_settings
 from runback.core.db import configure_database, create_database_engine, session_scope
@@ -28,6 +29,11 @@ API_PREFIX = "/api"
 
 # Requests carry small JSON only: recordings are never uploaded.
 MAX_BODY_BYTES = 1024 * 1024
+
+# The public calls that sign a browser in, which may be repeated by their request number.
+SIGN_IN_PATHS = frozenset(
+    f"{API_PREFIX}/auth/{name}" for name in ("setup", "sign-in", "reset-password")
+)
 
 
 @asynccontextmanager
@@ -74,6 +80,10 @@ def create_app() -> FastAPI:
     for router in (health.router, *ROUTERS):
         app.include_router(router, prefix=API_PREFIX, dependencies=SESSION_REQUIRED)
 
+    # Added first, so innermost: a kept answer is only looked up after the session check.
+    app.add_middleware(
+        RequestNumberMiddleware, sign_in_paths=SIGN_IN_PATHS, max_body_bytes=MAX_BODY_BYTES
+    )
     app.add_middleware(SessionBeforeBodyMiddleware, public_routes=public_routes)
     # Last, so outermost: a refusal by the middleware above also gets an id and a log line.
     app.add_middleware(CorrelationMiddleware)
