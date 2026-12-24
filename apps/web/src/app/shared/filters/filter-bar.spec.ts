@@ -83,7 +83,7 @@ describe('FilterBar', () => {
   it('changes nothing when the sheet is closed with the same choices', async () => {
     const { element, changes, press } = await bar({ ...NO_FILTERS, year: ['2024'] }, true);
 
-    await press('Filters');
+    await press('Filters, 1');
     element.querySelector<HTMLElement>('[data-show]')!.click();
 
     expect(changes).toEqual([]);

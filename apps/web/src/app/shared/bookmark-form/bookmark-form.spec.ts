@@ -6,6 +6,7 @@ import { provideRouter } from '@angular/router';
 
 import { apiInterceptors } from '../../core/api/interceptors';
 import { Drafts } from '../../core/drafts/drafts';
+import { WindowSize } from '../../core/navigation/window-size';
 import { ServerStatus } from '../../core/server/server-status';
 import { UnsavedChanges } from '../layers/unsaved';
 import { BookmarkForm } from './bookmark-form';
@@ -376,6 +377,23 @@ describe('BookmarkForm', () => {
 
     expect(element.querySelector('[pinned] img')).not.toBeNull();
     expect(element.querySelector('form img')).toBeNull();
+  });
+
+  it('keeps the second in view on a low phone, where the picture is hidden', async () => {
+    vi.stubGlobal('innerHeight', 320);
+    vi.spyOn(TestBed.inject(WindowSize), 'phone').mockReturnValue(true);
+
+    const { element } = await opened({ ...bookmark, stillSrc: '/still.jpg' });
+    const isScrolledOrHidden = (each: Element) => each.closest('[data-body], [hidden]') !== null;
+
+    expect(isScrolledOrHidden(element.querySelector('[pinned] img')!)).toBe(true);
+
+    const title = element.querySelector('dialog h2')!;
+
+    expect(title.textContent).toContain('1:12:36');
+    expect(isScrolledOrHidden(title)).toBe(false);
+
+    vi.unstubAllGlobals();
   });
 
   it('says that the typed text stays while Runback can’t be reached', async () => {
