@@ -23,6 +23,7 @@ from runback.media.ffmpeg import FFmpegTools
 from runback.media.jobs import CLEAN_JOB, RETRY_JOB, CleanPayload, RetryPayload
 from runback.media.models import DerivedAsset
 from runback.media.pictures import sheet_key
+from runback.media.process import ToolRun
 from runback.media.ranges import Span
 from runback.sources.local import LocalFileSource
 from tests.media.conftest import RUN_2, make_recording, overwrite
@@ -720,3 +721,66 @@ def test_an_outdated_version_stays_when_making_it_again_fails(
     assert (version["state"], version["is_outdated"]) == ("ready", True)
     assert file_of(signed_in_client, version)
     assert db.get_one(Job, UUID(version["job_id"])).state == "failed"
+
+
+# ---------------------------------------------------------------- a probe that hit a failed read
+
+
+@pytest.mark.parametrize("code", ["not_a_video", "no_video_stream"])
+def test_a_probe_that_fails_once_is_no_answer_about_the_video(
+    db: Session, add_video, run_jobs, monkeypatch, code: str
+):
+    # FFmpeg keeps a failed read to itself and only says that it found no video.
+    probe = FFmpegTools.probe
+    failures = [MediaToolError(code, "No video.")]
+
+    def fail_once(tools: FFmpegTools, path: Path):
+        if failures:
+            raise failures.pop()
+
+        return probe(tools, path)
+
+    monkeypatch.setattr(FFmpegTools, "probe", fail_once)
+    content_id = add_video(RUN_2)
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "pending"
+
+    job_of(db, content_id, service.CHECK_JOB).run_after = func.now()
+    db.commit()
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "ok"
+
+
+def test_a_file_that_cannot_be_read_directly_is_not_called_no_video(
+    db: Session, add_video, run_jobs, monkeypatch
+):
+    def find_no_video(_tools: FFmpegTools, _path: Path) -> None:
+        raise MediaToolError("not_a_video", "No video.")
+
+    def fail_to_read(*_arguments: object) -> int:
+        raise MediaToolError("source_unreadable", "Not readable.")
+
+    monkeypatch.setattr(FFmpegTools, "probe", find_no_video)
+    monkeypatch.setattr(processing, "read_directly", fail_to_read)
+    content_id = add_video(RUN_2)
+    run_jobs()
+
+    db.expire_all()
+    assert service.get_probe(db, content_id).state == "pending"
+
+
+@pytest.mark.parametrize(("exit_code", "messages"), [(-9, ""), (1, "Cannot allocate memory")])
+def test_a_probe_that_was_ended_does_not_judge_the_file(
+    tools: FFmpegTools, monkeypatch, exit_code: int, messages: str
+):
+    ended = ToolRun(exit_code=exit_code, output="", messages=messages, bytes_read=0)
+    monkeypatch.setattr(FFmpegTools, "_ffprobe", lambda *_arguments, **_options: ended)
+
+    with pytest.raises(MediaToolError) as failure:
+        tools.probe(RUN_2)
+
+    assert failure.value.code == "source_unreadable"

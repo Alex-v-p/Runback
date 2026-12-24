@@ -59,6 +59,12 @@ RETRY_WHEN_AWAY = timedelta(minutes=10)
 RETRY_WHEN_FULL = timedelta(hours=1)
 RETRY_WHEN_SLOW = timedelta(minutes=10)
 
+# What a probe says about a file that FFprobe could not make a video of.
+NOT_A_VIDEO_CODES = ("not_a_video", "no_video_stream")
+# How much of each end of a file is read directly before believing that. An index at the end of a long
+# recording is some megabytes.
+PROBE_READ_BYTES = 16 * 1024**2
+
 # A made version may differ this much in length from what was asked.
 LENGTH_TOLERANCE_MS = 1000
 # An estimated size can be this far off before making the version is stopped.
@@ -173,7 +179,7 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
                 raise MediaToolError("not_a_video", "This file is empty.")
 
             with work.stage("probe"):
-                probe = work.tools.probe(work.path)
+                probe = _probe(work)
 
             context.check_stop()
             checker = work.checker(_video_file(probe, work.path), probe.duration_ms)
@@ -205,6 +211,34 @@ def check_video(context: JobContext, payload: ContentPayload) -> Json:
             service.announce_video_checked(db)
 
         return work.result(damaged=first_failure_ms(spans) is not None)
+
+
+def _probe(work: Work) -> ProbeResult:
+    """Says that a file holds no video only when that is so twice and its ends can be read.
+
+    FFprobe can keep a failed read to itself, above all when the index is at the end of the file, and
+    then says the same as for a file that is not a video.
+    """
+    try:
+        return work.tools.probe(work.path)
+    except MediaToolError as problem:
+        if problem.code not in NOT_A_VIDEO_CODES:
+            raise
+
+        first = problem
+
+    size_bytes = work.handle.facts.size_bytes
+    work.read_bytes(0, min(size_bytes, PROBE_READ_BYTES))
+    work.read_bytes(max(size_bytes - PROBE_READ_BYTES, 0), size_bytes)
+
+    try:
+        work.tools.probe(work.path)
+    except MediaToolError as second:
+        if second.code == first.code:
+            raise first from second
+
+    # Two answers about the same bytes: neither is taken.
+    raise MediaToolError("source_unreadable", "The file could not be read. Its source may be offline.")
 
 
 def _is_last_attempt(context: JobContext) -> bool:
