@@ -1,15 +1,19 @@
 """What a history line is made from, and the registry of the actions that have words.
 
 Words are made while an entry is shown, from the action, its `changes`, the names of then (`context`,
-`facts`) and its parts. History cannot be changed, so nothing is written back. An event from before a fact
-was recorded makes a writer return None, and the line then shows the summary that was saved with it.
+`facts`) and its parts. History cannot be changed, so nothing is written back.
+
+A sentence is a promise that it happened. A writer only says what the event tells for certain: it says less
+when a fact is missing, and returns None when nothing is left to say. The line then shows the summary that was
+saved with the event, which was true when it was written. The same goes for an outcome that the writer was not
+made for.
 """
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from runback.activity.models import ActivityEvent
+from runback.activity.models import ActivityEvent, Outcome
 from runback.core.db import Json
 
 # The kinds of the filter, under the names of the address (rule 89). The second kinds `new-files` and
@@ -43,11 +47,38 @@ class Words:
 
 
 @dataclass(frozen=True)
+class Parts:
+    """What a sentence can need of the parts of an event, which can be thousands."""
+
+    count: int = 0
+    has_failed: bool = False
+    # The parts themselves, only for the actions in `READS_PARTS`.
+    read: Sequence[ActivityEvent] = ()
+    # Only for a check: how many of its files each game has, and under None those without one.
+    games: Mapping[str | None, int] = field(default_factory=dict)
+
+
+NO_PARTS = Parts()
+
+# Actions whose sentence reads the parts one by one. The decisions behind them have a limit of their own.
+READS_PARTS = (
+    "game.corrected",
+    "recordings.reviewed",
+    "playthroughs.organised",
+    "playthrough.recordings_added",
+    "copy.accepted",
+    "copy.rejected",
+    "bookmarks.added",
+    "bookmarks.removed",
+)
+
+
+@dataclass(frozen=True)
 class Line:
     """One event with its parts, and the reading of its stored names."""
 
     event: ActivityEvent
-    parts: Sequence[ActivityEvent] = ()
+    parts: Parts = NO_PARTS
 
     @property
     def changes(self) -> Json:
@@ -64,13 +95,16 @@ class Line:
     @property
     def count(self) -> int:
         """How many things it is about."""
-        return len(self.parts) or 1
+        return self.parts.count or 1
 
-    def items(self) -> list["Line"]:
-        """What was decided about: the parts without the playthroughs that only followed, or itself."""
-        parts = [Line(part) for part in self.parts if part.target_type != "playthrough"]
+    def decided(self, rule: Callable[["Line"], bool]) -> list["Line"]:
+        """What was decided about. A decision also saves parts for what only followed from it, such as a
+        recording that left its playthrough; `rule` tells them apart. Without parts it is the event itself.
+        """
+        if not self.parts.count:
+            return [self]
 
-        return parts or [self]
+        return [line for line in (Line(part) for part in self.parts.read) if rule(line)]
 
     def name_of(self, subject: str) -> str | None:
         """The name of then: `file`, `recording`, `game`, `playthrough`, `folder`, `year` or `source`."""
@@ -102,10 +136,15 @@ class Line:
         return (found["before"], found["after"]) if isinstance(found, dict) else None
 
     def part_names(self, subject: str) -> list[str]:
-        """The different names of then among the parts, in their order."""
-        names = (Line(part).name_of(subject) for part in self.parts)
+        """The different names of then among the parts, in their order. Nothing when one has no name."""
+        return names_of_all([Line(part) for part in self.parts.read], subject)
 
-        return list(dict.fromkeys(name for name in names if name))
+
+def names_of_all(lines: Sequence[Line], subject: str) -> list[str]:
+    """The different names, or nothing when one line has none: "From Terraria" is about all of them."""
+    names = [line.name_of(subject) for line in lines]
+
+    return [] if None in names else list(dict.fromkeys(name for name in names if name))
 
 
 type Writer = Callable[[Line], Words | None]
@@ -115,18 +154,24 @@ type Writer = Callable[[Line], Words | None]
 class Action:
     kind: Kind
     write: Writer
+    # The outcomes that the writer has true words for.
+    outcomes: tuple[Outcome, ...]
 
 
 ACTIONS: dict[str, Action] = {}
 
+DONE: tuple[Outcome, ...] = ("succeeded",)
+# The owner's no. It was saved as succeeded before there was an outcome for it.
+SAID_NO: tuple[Outcome, ...] = ("rejected", "succeeded")
 
-def words_for(*actions: str, kind: Kind) -> Callable[[Writer], Writer]:
+
+def words_for(*actions: str, kind: Kind, outcomes: tuple[Outcome, ...] = DONE) -> Callable[[Writer], Writer]:
     def register(writer: Writer) -> Writer:
         for action in actions:
             if action in ACTIONS:
                 raise ValueError(f"{action} has words already")
 
-            ACTIONS[action] = Action(kind, writer)
+            ACTIONS[action] = Action(kind, writer, outcomes)
 
         return writer
 

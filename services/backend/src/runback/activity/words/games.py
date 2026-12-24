@@ -3,61 +3,110 @@
 from datetime import datetime
 from typing import Any
 
-from runback.activity.words.base import Line, Words, after_game, counted, listed, words_for
+from runback.activity.words.base import (
+    SAID_NO,
+    Line,
+    Words,
+    after_game,
+    counted,
+    listed,
+    names_of_all,
+    words_for,
+)
 
 NO_GAME = "No game yet"
 
 
-def _games_before(line: Line) -> list[str]:
-    """The games the recordings had, from the event and its parts."""
-    found: list[str] = []
+def _is_game_choice(line: Line) -> bool:
+    """Not a recording that left its playthrough, or a playthrough that followed its folder."""
+    has_rule = any(name.startswith("game_rule:") for name in line.changes)
 
-    for part in [line, *(Line(part) for part in line.parts)]:
-        found += [game["name"] for game in part.context.get("earlier_games", []) if game.get("name")]
-
-    return list(dict.fromkeys(found))
+    return "scope" in line.facts or has_rule or line.event.target_type == "game_rule"
 
 
-def _reach(line: Line) -> str | None:
-    scope = line.facts.get("scope")
+def _chosen_game(line: Line, first: Line) -> str | None:
+    if line.event.target_type == "game":
+        return line.event.target_label
 
+    return first.name_of("game")
+
+
+def _game_before(choices: list[Line]) -> str | None:
+    """The one game that everything that changed had. None when there were several, or none for some."""
+    rows = {(game["id"], game["name"]) for item in choices for game in item.facts.get("earlier_games", [])}
+
+    return next(iter(rows))[1] if len(rows) == 1 else None
+
+
+def _unit(scope: str | None, target_type: str) -> str:
+    """What was chosen. An older event has no scope, and an entry is then a file or a folder."""
+    if scope == "entry":
+        return "file"
+
+    return "recording" if target_type == "recording" else "item"
+
+
+def _reach(scope: str | None, subject: str | None) -> str | None:
     if scope == "folder":
         return "This folder and everything in it."
 
-    if scope == "name" and line.event.target_label:
-        return f"Names that start with “{line.event.target_label}”."
+    if scope == "pattern" and subject:
+        return f"Names that fit “{subject}”."
 
     return None
 
 
 @words_for("game.corrected", kind="games")
 def game_corrected(line: Line) -> Words | None:
-    items = line.items()
-    first = items[0]
-    game = first.name_of("game")
-    # One rule for a folder or a name changes many recordings.
-    number = len(items) if len(items) > 1 else first.facts.get("changed", 1)
-    subject = counted(number, "recording") if number > 1 else first.subject
-    before = _games_before(line)
+    choices = line.decided(_is_game_choice)
 
-    # An older event says nothing about the game of then, and its summary does.
-    if subject is None or (game is None and first.facts.get("no_game") is None and not first.context):
+    if not choices:
         return None
 
-    now = game or ("Not a game" if first.facts.get("no_game") == "not_a_game" else NO_GAME)
-    previous = f"from {before[0]} " if len(before) == 1 else ""
+    first = choices[0]
+    game = _chosen_game(line, first)
+    is_no_game = first.facts.get("no_game") == "not_a_game"
 
-    if game is None and first.facts.get("no_game") == "not_a_game":
-        title = f"Marked {subject} as Not a game"
-        detail = f"{listed(before)} before." if before else None
+    # An older event says nothing about the game of then, and its summary does.
+    if game is None and not is_no_game:
+        return None
 
-        return Words(title, detail, "Marked as Not a game")
+    scope = first.facts.get("scope")
+    label = first.event.target_label or first.subject
+    counts = [item.facts.get("changed") for item in choices]
+    # How many have another game now. None when an older event didn't count them.
+    changed = None if None in counts else sum(count for count in counts if count is not None)
 
-    return Words(
-        f"Changed {subject} {previous}to {now}",
-        _reach(first),
-        f"Changed the game {previous}to {now}",
-    )
+    if scope in ("folder", "pattern"):
+        subject = counted(changed, "file") if changed else None
+        reach = _reach(scope, label) if len(choices) == 1 else None
+    elif len(choices) == 1:
+        subject, reach = first.subject, None
+    else:
+        subject, reach = counted(len(choices), _unit(scope, first.event.target_type)), None
+
+    if subject is None:
+        for_now = f"{game or 'Not a game'}, for files you add later."
+
+        return Words("Made a game rule", " ".join(text for text in (for_now, reach) if text), "Rule made")
+
+    before = _game_before(choices)
+    all_changed = changed is not None and (scope in ("folder", "pattern") or changed == len(choices))
+
+    if is_no_game:
+        was = f"{before} before." if before and all_changed else None
+
+        return Words(f"Marked {subject} as Not a game", was or reach, "Marked as Not a game")
+
+    if all(item.facts.get("answer") == "confirmed" for item in choices):
+        return Words(f"Confirmed the game of {subject}", f"{game}.", "Confirmed the game")
+
+    if not all_changed:
+        return Words(f"Set the game of {subject} to {game}", reach, f"Set the game to {game}")
+
+    previous = f"from {before} " if before else ""
+
+    return Words(f"Changed {subject} {previous}to {game}", reach, f"Changed the game {previous}to {game}")
 
 
 @words_for("game.correction_removed", kind="games")
@@ -67,10 +116,14 @@ def rule_removed(line: Line) -> Words | None:
     if label is None:
         return None
 
-    return Words("Removed a game rule", f"For “{label}”.", "Removed")
+    # A choice for one file or recording is no rule in the words of the page.
+    if line.name_of("file") or line.name_of("recording"):
+        return Words(f"Took back your choice of game for {label}", None, "Your choice of game was taken back")
+
+    return Words("Removed a game rule", f"For “{label}”.", "Removed") if line.context else None
 
 
-@words_for("game.suggestion_rejected", kind="games")
+@words_for("game.suggestion_rejected", kind="games", outcomes=SAID_NO)
 def suggestion_rejected(line: Line) -> Words | None:
     refused = line.facts.get("refused_game", {}).get("name")
     subject = line.subject
@@ -78,7 +131,10 @@ def suggestion_rejected(line: Line) -> Words | None:
     if refused is None or subject is None:
         return None
 
-    return Words(f"Said {subject} isn’t {refused}", f"It stays in {NO_GAME}.", f"Said it isn’t {refused}")
+    # A refused possibility changes nothing about a game that the recording has already.
+    stays = f"It stays in {NO_GAME}." if line.name_of("recording") and not line.name_of("game") else None
+
+    return Words(f"Said {subject} isn’t {refused}", stays, f"Said it isn’t {refused}")
 
 
 @words_for("game.renamed", kind="games")
@@ -124,24 +180,39 @@ def alias_accepted(line: Line) -> Words | None:
     return _alias(line, "Said {alias} and {game} are the same game", "Said {alias} is the same game")
 
 
-@words_for("game.alias_rejected", kind="games")
+@words_for("game.alias_rejected", kind="games", outcomes=SAID_NO)
 def alias_rejected(line: Line) -> Words | None:
+    state = line.change("state")
+
     return _alias(
         line,
         "Said {game} and {alias} are different games",
         "Said {alias} is a different game",
-        "Runback had suggested to join them.",
+        "Runback had suggested to join them." if state and state[0] == "suggested" else None,
     )
 
 
 @words_for("recordings.reviewed", kind="games")
-def recordings_reviewed(line: Line) -> Words:
-    items = line.items()
-    games = list(dict.fromkeys(name for item in items if (name := item.name_of("game"))))
-    subject = counted(len(items), "recording") if len(items) > 1 else line.subject or "a recording"
-    title = f"Answered for {subject}"
+def recordings_reviewed(line: Line) -> Words | None:
+    items = line.decided(lambda item: "reviewed_at" in item.changes)
+    subject = counted(len(items), "recording") if len(items) > 1 else items[0].subject if items else None
 
-    return Words(title, f"{listed(games)}." if games else None, "Answered while it was new")
+    if subject is None:
+        return None
+
+    answers = [item.facts.get("answer") for item in items]
+    # Only when all of them have one: the line is about all of them.
+    games = names_of_all(items, "game")
+    detail = f"{listed(games)}." if games else None
+
+    if all(answer == "confirmed" for answer in answers):
+        return Words(f"Confirmed the game of {subject}", detail, "Confirmed the game")
+
+    if all(answers):
+        return Words(f"Answered for {subject}", detail, "Answered while it was new")
+
+    # Without an answer about its game a recording is only taken off the list.
+    return Words(f"Looked at {subject}", "New recordings.", "Looked at while it was new")
 
 
 def _check_up(line: Line, title: str, history: str) -> Words:
@@ -164,48 +235,141 @@ def brought_back(line: Line) -> Words:
 # ---------------------------------------------------------------- playthroughs
 
 
-def _playthrough_of(line: Line, side: int) -> str | None:
-    """Side 0 is where a recording was, side 1 where it is now."""
+def _place_ids(line: Line) -> tuple[str | None, str | None] | None:
+    """The playthrough a recording was in and the one it is in now, or None when its place didn't change.
+
+    One that Runback had only suggested is not in the place of before, but in a note beside it.
+    """
     place = line.change("own_place")
 
-    if place is None or place[side] is None:
+    if place is None:
         return None
 
-    return line.named("playthrough", place[side].get("playthrough_id"))
+    before, after = ((side or {}).get("playthrough_id") for side in place)
+    suggested = line.change("earlier_playthrough")
+
+    return before or (suggested[0] if suggested else None), after
+
+
+def _came_from_elsewhere(line: Line) -> bool:
+    places = _place_ids(line)
+
+    return places is not None and places[1] is not None and places[0] != places[1]
+
+
+def _is_own_change(line: Line) -> bool:
+    """Not a recording that only got another number because of the others."""
+    places = _place_ids(line)
+
+    return line.event.target_type != "recording" or places is None or places[0] != places[1]
 
 
 @words_for("playthroughs.organised", kind="playthroughs")
-def organised(line: Line) -> Words:
-    game = line.event.target_label
+def organised(line: Line) -> Words | None:
+    game = line.name_of("game") or (line.event.target_label if line.event.target_type == "game" else None)
     owner = f"{game}’s playthroughs" if game else "playthroughs"
+    own = line.decided(_is_own_change)
 
-    if line.count == 1:
-        return Words(f"Changed {owner}", None, "Changed the playthroughs")
+    if len(own) == 1:
+        # The most common save: one change, which then is the event itself, or has only new numbers beside it.
+        return _one_playthrough_change(own[0])
 
-    return Words(f"{line.count} changes to {owner}", "Saved together.", f"{line.count} changes")
+    if not own:
+        return Words(f"Changed the order in {owner}", None, "Changed the order")
+
+    return Words(f"{len(own)} changes to {owner}", "Saved together.", f"{len(own)} changes")
 
 
-@words_for("playthrough.recordings_added", kind="playthroughs")
-def recordings_added(line: Line) -> Words | None:
-    added = [Line(part) for part in line.parts if part.target_type == "recording"] or [line]
-    name = next((found for part in added if (found := _playthrough_of(part, 1))), None)
+def _one_playthrough_change(line: Line) -> Words | None:
+    said = _moved_recording(line) if line.event.target_type == "recording" else _changed_playthrough(line)
+
+    return None if said is None else Words(said[0], after_game(line, None), said[1])
+
+
+def _moved_recording(line: Line) -> tuple[str, str] | None:
+    """The sentence, and the one in the history of the recording."""
+    places = _place_ids(line)
+    subject = line.subject
+
+    if places is None or subject is None:
+        return None
+
+    before, after = (line.named("playthrough", item) if item else None for item in places)
+
+    # An older event doesn't hold the names.
+    if (places[0] and before is None) or (places[1] and after is None):
+        return None
+
+    if before and before == after and places[0] == places[1]:
+        return f"Changed the order of {before}", "Changed its place in the order"
+
+    if before and after:
+        return f"Moved {subject} from {before} to {after}", f"Moved from {before} to {after}"
+
+    if after:
+        return f"Grouped {subject} under {after}", f"Put in {after}"
+
+    return (f"Took {subject} out of {before}", f"Taken out of {before}") if before else None
+
+
+def _changed_playthrough(line: Line) -> tuple[str, str] | None:
+    name = line.event.target_label
+    used = line.change("active")
+    renamed = line.change("title")
+    origin = line.change("origin")
 
     if name is None:
         return None
 
-    number = len(added)
-    subject = added[0].subject if number == 1 else counted(number, "recording")
-    before = list(dict.fromkeys(found for part in added if (found := _playthrough_of(part, 0))))
-    detail = f"Before: {listed(before)}." if before else "They had no playthrough before."
+    if used:
+        return (f"Made the playthrough {name}", "Made") if used[1] else (f"Ungrouped {name}", "Ungrouped")
 
-    if number == 1:
-        detail = f"Before: {before[0]}." if before else "It had no playthrough before."
+    if renamed:
+        return f"Renamed {renamed[0]} to {renamed[1]}", f"Renamed from {renamed[0]}"
+
+    if origin and origin[1] == "owner":
+        return f"Confirmed the playthrough {name}", "Confirmed"
+
+    if line.change("position"):
+        return f"Changed the place of {name} among the playthroughs", "Changed its place"
+
+    return None
+
+
+@words_for("playthrough.recordings_added", kind="playthroughs")
+def recordings_added(line: Line) -> Words | None:
+    added = line.decided(_came_from_elsewhere)
+    places = [places for item in added if (places := _place_ids(item))]
+
+    if not places:
+        return None
+
+    first = added[0]
+    name = first.named("playthrough", places[0][1])
+    subject = first.subject if len(added) == 1 else counted(len(added), "recording")
+
+    if name is None or subject is None:
+        return None
 
     return Words(
         f"Grouped {subject} under {name}",
-        after_game(line, detail),
-        f"Grouped {counted(number, 'recording')} here",
+        after_game(line, _places_before(added, places)),
+        f"Grouped {counted(len(added), 'recording')} here",
     )
+
+
+def _places_before(added: list[Line], places: list[tuple[str | None, str | None]]) -> str | None:
+    had_one = [(item, before) for item, (before, _) in zip(added, places, strict=True) if before]
+
+    if not had_one:
+        return "It had no playthrough before." if len(added) == 1 else "They had no playthrough before."
+
+    names = [item.named("playthrough", before) for item, before in had_one]
+
+    if len(had_one) < len(added) or None in names:
+        return None
+
+    return f"Before: {listed(list(dict.fromkeys(name for name in names if name)))}."
 
 
 # ---------------------------------------------------------------- dates and names of a recording
@@ -285,6 +449,10 @@ def recording_renamed(line: Line) -> Words | None:
 # ---------------------------------------------------------------- copies and sessions
 
 
+def _is_pair(line: Line) -> bool:
+    return line.event.target_type == "copy_candidate"
+
+
 def _pair(line: Line) -> tuple[str, str] | None:
     """The original and the copy of a decision about one pair."""
     original = line.facts.get("original", {}).get("name")
@@ -293,45 +461,62 @@ def _pair(line: Line) -> tuple[str, str] | None:
     return (original, copy) if original and copy else None
 
 
-def _pairs(line: Line, one: str, many: str, history: str) -> Words | None:
-    items = line.items()
+def _is_same_recording(line: Line) -> bool:
+    """Whether the question was if both are one recording, and not if one is a piece of the other."""
+    return line.facts.get("relation") == "same_timeline"
 
-    if len(items) > 1:
-        return Words(many.format(f"{len(items)} pairs"), None, history)
 
-    found = _pair(items[0])
+@words_for("copy.accepted", kind="dates-links")
+def copies_confirmed(line: Line) -> Words | None:
+    pairs = line.decided(_is_pair)
+    are_all_same = all(_is_same_recording(pair) for pair in pairs)
+    history = "Confirmed the same recording"
+
+    if len(pairs) > 1:
+        said = f"{len(pairs)} pairs"
+        # A piece of another recording stays one of its own.
+        title = f"Confirmed that {said} are the same recording" if are_all_same else f"Confirmed {said}"
+
+        return Words(title, None, history if are_all_same else "Confirmed a pair")
+
+    found = _pair(pairs[0]) if pairs else None
 
     if found is None:
         return None
 
     original, copy = found
+    detail = after_game(pairs[0], None)
 
-    return Words(one.format(original=original, copy=copy), after_game(line, None), history)
+    if are_all_same:
+        return Words(f"Confirmed that {original} and {copy} are the same recording", detail, history)
 
-
-@words_for("copy.accepted", kind="dates-links")
-def copies_confirmed(line: Line) -> Words | None:
-    first = line.items()[0]
-
-    if len(line.items()) == 1 and first.facts.get("relation") not in (None, "same_timeline"):
-        return _pairs(first, "Made {copy} a part of {original}", "", "Made a part of another")
-
-    return _pairs(
-        line,
-        "Confirmed that {original} and {copy} are the same recording",
-        "Confirmed that {} are the same recording",
-        "Confirmed the same recording",
-    )
+    return Words(f"Said {copy} is a part of {original}", detail, "Said it is a part of another")
 
 
-@words_for("copy.rejected", kind="dates-links")
+@words_for("copy.rejected", kind="dates-links", outcomes=SAID_NO)
 def copies_refused(line: Line) -> Words | None:
-    return _pairs(
-        line,
-        "Said {copy} is not the same recording as {original}",
-        "Said that {} are not the same recording",
-        "Said it is not the same recording",
-    )
+    pairs = line.decided(_is_pair)
+    are_all_same = all(_is_same_recording(pair) for pair in pairs)
+    history = "Said it is not the same recording"
+
+    if len(pairs) > 1:
+        said = f"{len(pairs)} pairs"
+        title = f"Said that {said} are not the same recording" if are_all_same else f"Said no to {said}"
+
+        return Words(title, None, history if are_all_same else "Said no to a pair")
+
+    found = _pair(pairs[0]) if pairs else None
+
+    if found is None:
+        return None
+
+    original, copy = found
+    detail = after_game(pairs[0], None)
+
+    if are_all_same:
+        return Words(f"Said {copy} is not the same recording as {original}", detail, history)
+
+    return Words(f"Said {copy} is not a part of {original}", detail, "Said it is not a part of another")
 
 
 @words_for("copy.separated", kind="dates-links")
@@ -348,6 +533,17 @@ def copy_separated(line: Line) -> Words | None:
     )
 
 
+def _apart(offset_ms: int) -> str:
+    """The offset is where the copy starts on the clock of the original."""
+    if offset_ms == 0:
+        return "They start together."
+
+    seconds = f"{abs(offset_ms) / 1000:g}"
+    unit = "second" if seconds == "1" else "seconds"
+
+    return f"The copy starts {seconds} {unit} {'later' if offset_ms > 0 else 'earlier'}."
+
+
 @words_for("copy.alignment_confirmed", kind="dates-links")
 def alignment_confirmed(line: Line) -> Words | None:
     subject = line.event.target_label
@@ -356,10 +552,7 @@ def alignment_confirmed(line: Line) -> Words | None:
         return None
 
     offset = line.change("offset_ms")
-    detail = None
-
-    if offset and offset[1] is not None:
-        detail = f"{offset[1] / 1000:g} seconds apart." if offset[1] else "They start together."
+    detail = _apart(offset[1]) if offset and offset[1] is not None else None
 
     return Words(
         f"Said how the versions of {subject} run together",
@@ -396,6 +589,6 @@ def link_removed(line: Line) -> Words | None:
     return _link(line, "Removed the link between {file} and {name}", "Removed the link to {name}")
 
 
-@words_for("companion.rejected", kind="dates-links")
+@words_for("companion.rejected", kind="dates-links", outcomes=SAID_NO)
 def link_refused(line: Line) -> Words | None:
     return _link(line, "Said {file} doesn’t belong to {name}", "Said it doesn’t belong to {name}")

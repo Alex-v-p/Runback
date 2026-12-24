@@ -82,7 +82,11 @@ class UndoStateOut(BaseModel):
 
 
 class ActivityPage(Page[ActivityListItem]):
-    total: int | None = Field(None, description="How many lines fit, with a search or a filter.")
+    total: int | None = Field(
+        None,
+        description="How many lines fit. Only on the first page, with a search or a filter, and empty when "
+        "more than 10,000 entries fit.",
+    )
     newer_cursor: str | None = Field(None, description="With `around`: the lines above, with `sort=oldest`.")
 
 
@@ -91,8 +95,9 @@ class NewLines(BaseModel):
 
 
 class FoundFile(BaseModel):
-    id: UUID
-    name: str
+    id: UUID = Field(description="Of the file now: of the known file, when it turned out to be that one.")
+    name: str = Field(description="The name it was found with.")
+    is_there: bool = Field(description="False when it is no longer in its folder.")
 
 
 class ActivityEventDetail(ActivityEventOut):

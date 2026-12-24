@@ -1,24 +1,43 @@
-"""Reading history: the filtered, paginated list and one event with what belongs to it.
+"""Reading history: the filtered, paginated list and what belongs to its lines.
 
-Without `parent_id` the list holds tasks: events that are not part of another one. A task is listed
-when it, or one of its parts, matches the filters.
+Without `parent_id` the list holds tasks: events that are not part of another one. A task is listed when it,
+or one of its parts, matches the filters.
+
+A filter that fits few events first finds those by the indexes, and then their tasks. One that fits very many
+goes through the tasks by time instead, and stops when the page is full. So no page reads the whole table.
 """
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Text, and_, case, cast, false, func, not_, or_, select, tuple_
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    Select,
+    Uuid,
+    and_,
+    any_,
+    false,
+    func,
+    literal,
+    not_,
+    or_,
+    select,
+    true,
+    tuple_,
+    union_all,
+)
 from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
 from runback.activity import about as about_thing
 from runback.activity.models import ActivityEvent, Outcome
-from runback.activity.words import RETIRED_ACTIONS, RETIRED_PREFIXES, Kind, actions_of
+from runback.activity.search import has_word, search_words
+from runback.activity.words import READS_PARTS, RETIRED_ACTIONS, RETIRED_PREFIXES, Kind, Parts, actions_of
 from runback.core.enums import ActorType
 from runback.core.errors import InvalidRequest
 from runback.core.pagination import decode_cursor, encode_cursor
@@ -29,13 +48,16 @@ Result = Literal["done", "partly", "failed", "cancelled", "refused", "waiting", 
 
 # Parts shown with a task in the list; all of them are reached with `parent_id`.
 MATCHING_PARTS_PER_TASK = 20
-MAX_SEARCH_WORDS = 10
 MARK_KINDS = ("new-files", "check-up")
 # Work the owner asked for. What answers one of these is its result, and not a line of its own.
 ASKED_ACTIONS = ("media.preview_requested", "media.full_check_requested")
+# Up to here the lines that fit are looked up and counted. Above it the page says no number.
+MAX_COUNTED = 10_000
 
-# The strings in a stored JSON value, without the ids among them.
-TEXTS_IN_JSON = 'strict $.** ? (@.type() == "string" && !(@ like_regex "^[0-9a-f]{8}-[0-9a-f-]{27}$"))'
+type Event = type[ActivityEvent]
+# One filter: the conditions of which one is enough. Each can use an index of its own, which PostgreSQL does
+# not do for an OR that holds a subquery.
+type Condition = Callable[[Event], list[ColumnElement[bool]]]
 
 
 @dataclass(frozen=True)
@@ -55,7 +77,15 @@ class Filters:
 
     @property
     def words(self) -> list[str]:
-        return _clean(self.search or "").split()[:MAX_SEARCH_WORDS]
+        return search_words(self.search or "")
+
+
+@dataclass(frozen=True)
+class ListPage:
+    events: list[ActivityEvent]
+    next_cursor: str | None
+    # How many lines fit, for the first page with a filter, unless there are more than `MAX_COUNTED`.
+    total: int | None = None
 
 
 def list_events(
@@ -67,14 +97,22 @@ def list_events(
     sort: SortOrder = "newest",
     cursor: str | None = None,
     limit: int,
-) -> tuple[list[ActivityEvent], str | None]:
+    count: bool = False,
+) -> ListPage:
     """One page, ordered by time and then id, so events of the same moment keep their place."""
-    query = select(ActivityEvent).where(*_listed(filters, timezone, parent_id))
+    fitting = _find_tasks(db, filters, timezone) if parent_id is None and filters != Filters() else None
+    shown = _listed(filters, timezone, parent_id, fitting)
+    query = select(ActivityEvent).where(*shown)
     position = tuple_(ActivityEvent.occurred_at, ActivityEvent.id)
+    total = None
 
     if cursor is not None:
         last = tuple_(*_read_cursor(cursor, sort))
         query = query.where(position < last if sort == "newest" else position > last)
+
+    # Known already on the next pages.
+    if fitting is not None and count:
+        total = db.scalar(select(func.count()).select_from(ActivityEvent).where(*shown))
 
     if sort == "newest":
         query = query.order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
@@ -85,25 +123,27 @@ def list_events(
     events = list(db.scalars(query.limit(limit + 1)))
 
     if len(events) <= limit:
-        return events, None
+        return ListPage(events, None, total)
 
     events = events[:limit]
     next_cursor = encode_cursor([events[-1].occurred_at.isoformat(), str(events[-1].id), sort])
 
-    return events, next_cursor
+    return ListPage(events, next_cursor, total)
 
 
-def count_lines(
-    db: Session, filters: Filters, *, timezone: ZoneInfo, after: ActivityEvent | None = None
-) -> int:
-    """How many lines fit; with `after`, only those that are newer than it."""
-    query = select(func.count()).select_from(ActivityEvent).where(*_listed(filters, timezone, None))
+def count_newer(db: Session, filters: Filters, seen: ActivityEvent, *, timezone: ZoneInfo) -> int:
+    """How many lines are newer than this one, up to `MAX_COUNTED`."""
+    fitting = _find_tasks(db, filters, timezone) if filters != Filters() else None
+    newer = (
+        select(ActivityEvent.id)
+        .where(
+            *_listed(filters, timezone, None, fitting),
+            tuple_(ActivityEvent.occurred_at, ActivityEvent.id) > tuple_(seen.occurred_at, seen.id),
+        )
+        .limit(MAX_COUNTED)
+    )
 
-    if after is not None:
-        newest_seen = tuple_(after.occurred_at, after.id)
-        query = query.where(tuple_(ActivityEvent.occurred_at, ActivityEvent.id) > newest_seen)
-
-    return db.scalar(query) or 0
+    return db.scalar(select(func.count()).select_from(newer.subquery())) or 0
 
 
 def cursors_around(event: ActivityEvent, timezone: ZoneInfo) -> tuple[str, str]:
@@ -122,7 +162,7 @@ def matching_parts(
     db: Session, task_ids: Sequence[UUID], filters: Filters, *, timezone: ZoneInfo
 ) -> dict[UUID, list[ActivityEvent]]:
     """The first parts of each task that match the filters; nothing when there is no filter."""
-    conditions = _conditions(ActivityEvent, filters, timezone, words_of_one=False)
+    conditions = _each_fits(ActivityEvent, _conditions(filters, timezone, words_of_one=False))
     parts: dict[UUID, list[ActivityEvent]] = defaultdict(list)
 
     if not conditions or not task_ids:
@@ -151,19 +191,77 @@ def matching_parts(
     return parts
 
 
-def parts_of(db: Session, task_ids: Sequence[UUID]) -> dict[UUID, list[ActivityEvent]]:
-    query = (
-        select(ActivityEvent)
-        .where(ActivityEvent.parent_event_id.in_(task_ids))
-        .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
+def parts_of(db: Session, events: Sequence[ActivityEvent]) -> dict[UUID, Parts]:
+    """What the lines need of their parts, in a few queries for all of them. Events without parts stay out."""
+    part = ActivityEvent
+    ids = [event.id for event in events]
+    counts = db.execute(
+        select(part.parent_event_id, func.count(), func.bool_or(part.outcome == "failed"))
+        .where(part.parent_event_id.in_(ids))
+        .group_by(part.parent_event_id)
+    ).all()
+    with_parts = {task_id for task_id, _, _ in counts}
+    read = _parts_to_read(db, [e.id for e in events if e.id in with_parts and e.action in READS_PARTS])
+    games = _games_of_parts(db, [e.id for e in events if e.id in with_parts and e.action == "scan.finished"])
+
+    return {
+        task_id: Parts(number, has_failed, read.get(task_id, []), games.get(task_id, {}))
+        for task_id, number, has_failed in counts
+        if task_id is not None
+    }
+
+
+def _parts_to_read(db: Session, task_ids: Sequence[UUID]) -> dict[UUID, list[ActivityEvent]]:
+    """Without the recordings that only left their playthrough because of the decision: a rule for a folder
+    can have thousands of them. Those have nothing but names in their facts.
+    """
+    part = ActivityEvent
+    only_followed = and_(
+        part.action.in_(("game.corrected", "recordings.reviewed")),
+        part.facts.op("-")("names") == {},
+        not_(part.changes.has_key("reviewed_at")),
     )
-    parts: dict[UUID, list[ActivityEvent]] = defaultdict(list)
+    found: dict[UUID, list[ActivityEvent]] = defaultdict(list)
+
+    if not task_ids:
+        return found
+
+    query = (
+        select(part)
+        .where(part.parent_event_id.in_(task_ids), func.coalesce(only_followed, false()).is_(False))
+        .order_by(part.occurred_at, part.id)
+    )
 
     for event in db.scalars(query):
         assert event.parent_event_id is not None
-        parts[event.parent_event_id].append(event)
+        found[event.parent_event_id].append(event)
 
-    return parts
+    return found
+
+
+def _games_of_parts(db: Session, task_ids: Sequence[UUID]) -> dict[UUID, dict[str | None, int]]:
+    """Per check: its games with the number of files, the first name first."""
+    found: dict[UUID, dict[str | None, int]] = defaultdict(dict)
+
+    if not task_ids:
+        return found
+
+    game = ActivityEvent.context[("game", "name")].astext.label("game")
+    parts = (
+        select(ActivityEvent.parent_event_id, game)
+        .where(ActivityEvent.parent_event_id.in_(task_ids))
+        .subquery()
+    )
+    query = (
+        select(parts.c.parent_event_id, parts.c.game, func.count())
+        .group_by(parts.c.parent_event_id, parts.c.game)
+        .order_by(func.count().desc(), parts.c.game)
+    )
+
+    for task_id, name, number in db.execute(query):
+        found[task_id][name] = number
+
+    return found
 
 
 def corrections_of(db: Session, event_ids: Sequence[UUID]) -> dict[UUID, list[ActivityEvent]]:
@@ -190,13 +288,34 @@ def _pointing_at(
     return found
 
 
-def _listed(filters: Filters, timezone: ZoneInfo, parent_id: UUID | None) -> list[ColumnElement[bool]]:
-    """Which events are lines of this list."""
+def _find_tasks(db: Session, filters: Filters, timezone: ZoneInfo) -> list[UUID] | None:
+    """The tasks that match, or of which a part does. None when more than `MAX_COUNTED` events match."""
+    query = (
+        select(ActivityEvent.id, ActivityEvent.parent_event_id)
+        .where(*_found_by_index(_conditions(filters, timezone)))
+        .limit(MAX_COUNTED + 1)
+    )
+    # For a game with 1 in 20 events PostgreSQL would rather read the whole table than use the indexes, which
+    # gets slower with every event that has nothing to do with the game.
+    db.execute(select(func.set_config("enable_seqscan", "off", True)))
+    found = db.execute(query).all()
+    db.execute(select(func.set_config("enable_seqscan", "on", True)))
+
+    if len(found) > MAX_COUNTED:
+        return None
+
+    return list({parent_id or event_id for event_id, parent_id in found})
+
+
+def _listed(
+    filters: Filters, timezone: ZoneInfo, parent_id: UUID | None, fitting: Sequence[UUID] | None
+) -> list[ColumnElement[bool]]:
+    """Which events are lines of this list. `fitting`: the tasks that match, when they were looked up."""
     shown = [not_(_retired(ActivityEvent))]
-    conditions = _conditions(ActivityEvent, filters, timezone)
+    conditions = _conditions(filters, timezone)
 
     if parent_id is not None:
-        return [ActivityEvent.parent_event_id == parent_id, *shown, *conditions]
+        return [ActivityEvent.parent_event_id == parent_id, *shown, *_each_fits(ActivityEvent, conditions)]
 
     asked = aliased(ActivityEvent)
     is_result = (
@@ -206,155 +325,208 @@ def _listed(filters: Filters, timezone: ZoneInfo, parent_id: UUID | None) -> lis
     )
     shown += [ActivityEvent.parent_event_id.is_(None), not_(is_result)]
 
+    if fitting is not None:
+        return [*shown, ActivityEvent.id == any_(literal(list(fitting), ARRAY(Uuid())))]
+
     if not conditions:
         return shown
 
     part = aliased(ActivityEvent)
+    # Not an EXISTS: PostgreSQL may answer that by first reading all parts there are.
     part_matches = (
-        select(part.id)
-        .where(
-            part.parent_event_id == ActivityEvent.id,
-            *_conditions(part, filters, timezone),
-        )
-        .exists()
+        select(true())
+        .where(part.parent_event_id == ActivityEvent.id, *_each_fits(part, conditions))
+        .limit(1)
+        .scalar_subquery()
+        .is_(True)
     )
 
-    return [*shown, or_(and_(*conditions), part_matches)]
+    return [*shown, or_(and_(*_each_fits(ActivityEvent, conditions)), part_matches)]
 
 
-def _retired(event: type[ActivityEvent]) -> ColumnElement[bool]:
+def _retired(event: Event) -> ColumnElement[bool]:
     return or_(
         event.action.in_(RETIRED_ACTIONS),
         *(event.action.startswith(prefix, autoescape=True) for prefix in RETIRED_PREFIXES),
     )
 
 
-def _conditions(
-    event: type[ActivityEvent], filters: Filters, timezone: ZoneInfo, *, words_of_one: bool = True
-) -> list[ColumnElement[bool]]:
+# ---------------------------------------------------------------- filters
+
+
+def _each_fits(event: Event, conditions: Sequence[Condition]) -> list[ColumnElement[bool]]:
+    """To look at one event after the other."""
+    return [or_(*condition(event)) for condition in conditions]
+
+
+def _found_by_index(conditions: Sequence[Condition]) -> list[ColumnElement[bool]]:
+    """The same, to find the events that fit without looking at the others."""
+    found = []
+
+    for condition in conditions:
+        ways = condition(ActivityEvent)
+
+        if len(ways) == 1:
+            found.append(ways[0])
+            continue
+
+        other = aliased(ActivityEvent)
+        found.append(
+            ActivityEvent.id.in_(union_all(*(select(other.id).where(way) for way in condition(other))))
+        )
+
+    return found
+
+
+def _conditions(filters: Filters, timezone: ZoneInfo, *, words_of_one: bool = True) -> list[Condition]:
     """Between filters all must fit; inside one filter one is enough.
 
     `words_of_one=False` picks the parts to show: one search word is enough for a part.
     """
-    conditions: list[ColumnElement[bool]] = []
+    conditions: list[Condition] = []
 
     # Days are the owner's days; stored times are UTC.
     if filters.from_date is not None:
-        conditions.append(event.occurred_at >= _start_of_day(filters.from_date, timezone))
+        first = _start_of_day(filters.from_date, timezone)
+        conditions.append(lambda event: [event.occurred_at >= first])
 
     if filters.to_date is not None:
-        next_day = filters.to_date + timedelta(days=1)
-        conditions.append(event.occurred_at < _start_of_day(next_day, timezone))
+        end = _start_of_day(filters.to_date + timedelta(days=1), timezone)
+        conditions.append(lambda event: [event.occurred_at < end])
 
     if filters.target_type is not None:
-        conditions.append(event.target_type == _clean(filters.target_type))
+        target_type = _clean(filters.target_type)
+        conditions.append(lambda event: [event.target_type == target_type])
 
     if filters.target_id is not None:
-        conditions.append(event.target_id == _clean(filters.target_id))
+        target_id = _clean(filters.target_id)
+        conditions.append(lambda event: [event.target_id == target_id])
 
-    # `game` also finds `game.renamed`.
     if filters.actions:
-        names = [_clean(action) for action in filters.actions]
-        conditions.append(
-            or_(
-                event.action.in_(names),
-                *(event.action.startswith(f"{name}.", autoescape=True) for name in names),
-            )
-        )
+        conditions.append(lambda event: [_has_action(event, filters.actions)])
 
     if filters.actors:
-        conditions.append(event.actor_type.in_(filters.actors))
+        conditions.append(lambda event: [event.actor_type.in_(filters.actors)])
 
     if filters.outcomes:
-        conditions.append(event.outcome.in_(filters.outcomes))
+        conditions.append(lambda event: [event.outcome.in_(filters.outcomes)])
 
     if filters.correlation_id is not None:
-        conditions.append(event.correlation_id == filters.correlation_id)
+        conditions.append(lambda event: [event.correlation_id == filters.correlation_id])
 
     if filters.kinds:
-        conditions.append(or_(*(_of_kind(event, kind) for kind in filters.kinds)))
+        conditions.append(lambda event: [or_(*(_of_kind(event, kind) for kind in filters.kinds))])
 
     if filters.results:
-        conditions.append(or_(*(_with_result(event, result) for result in filters.results)))
+        conditions.append(
+            lambda event: [way for item in filters.results for way in _with_result(event, item)]
+        )
 
     if filters.about is not None:
-        conditions.append(about_thing.condition(event, _clean(filters.about)))
+        thing = _clean(filters.about)
+        conditions.append(lambda event: about_thing.conditions(event, thing))
 
-    words = [_has_word(event, word) for word in filters.words]
-
-    if words:
-        conditions.append(and_(*words) if words_of_one else or_(*words))
+    conditions += _word_conditions(filters, words_of_one=words_of_one)
 
     return conditions
 
 
-def _of_kind(event: type[ActivityEvent], kind: Kind) -> ColumnElement[bool]:
+def _word_conditions(filters: Filters, *, words_of_one: bool) -> list[Condition]:
+    words = filters.words
+
+    if not words:
+        # Only punctuation was typed, which no line can have.
+        return [lambda _event: [false()]] if (filters.search or "").strip() else []
+
+    if words_of_one:
+        return [_word_condition(word) for word in words]
+
+    return [lambda event: [or_(*(has_word(event, word) for word in words))]]
+
+
+def _word_condition(word: str) -> Condition:
+    return lambda event: [has_word(event, word)]
+
+
+def _has_action(event: Event, names: Sequence[str]) -> ColumnElement[bool]:
+    """`game` also finds `game.renamed`, and `game.renamed` its undo."""
+    clean = [_clean(name) for name in names]
+
+    return or_(
+        event.action.in_(clean), *(event.action.startswith(f"{name}.", autoescape=True) for name in clean)
+    )
+
+
+def _of_kind(event: Event, kind: Kind) -> ColumnElement[bool]:
     if kind in MARK_KINDS:
-        return func.coalesce(event.marks.contains([kind]), false())
+        return event.marks.contains([kind])
 
     # An undo has the kind of the change it belongs to.
-    return func.regexp_replace(event.action, r"(\.undone)+$", "").in_(actions_of(kind))
+    return _has_action(event, actions_of(kind))
 
 
-def _with_result(event: type[ActivityEvent], result: Result) -> ColumnElement[bool]:
-    later = aliased(ActivityEvent)
-    answered = select(later.id).where(later.answers_event_id == event.id).exists()
-    corrected = select(later.id).where(later.corrects_event_id == event.id).exists()
+def _with_result(event: Event, result: Result) -> list[ColumnElement[bool]]:
+    """One of these is enough."""
+    other = aliased(ActivityEvent)
+    answered = event.id.in_(select(other.answers_event_id).where(other.answers_event_id.is_not(None)))
+    corrected = event.id.in_(select(other.corrects_event_id).where(other.corrects_event_id.is_not(None)))
     part_failed = (
-        select(later.id).where(later.parent_event_id == event.id, later.outcome == "failed").exists()
+        select(other.id).where(other.parent_event_id == event.id, other.outcome == "failed").exists()
     )
     asked = event.action.in_(ASKED_ACTIONS)
-    # Asked work ends as its latest result says: a try after a failure starts it again.
-    latest_result = (
-        select(later.outcome)
-        .where(later.answers_event_id == event.id)
-        .order_by(later.occurred_at.desc(), later.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    outcome = case((asked, func.coalesce(latest_result, event.outcome)), else_=event.outcome)
+    # Asked work ends as its latest result says, which stands in another event.
+    has_result = and_(asked, answered)
 
     match result:
         case "done":
-            return or_(
-                and_(outcome == "succeeded", not_(part_failed)),
-                # A question or an absence that ended.
-                and_(event.outcome == "pending", not_(asked), answered),
-            )
+            # As one condition: nearly every event fits, so looking at them one by one is over soonest.
+            return [
+                or_(
+                    and_(event.outcome == "succeeded", not_(part_failed), not_(has_result)),
+                    event.id.in_(_asked_work_that_ended("succeeded")),
+                    # A question or an absence that ended.
+                    and_(event.outcome == "pending", not_(asked), answered),
+                )
+            ]
         case "partly":
-            return and_(event.outcome == "succeeded", part_failed)
+            return [and_(event.outcome == "succeeded", event.id.in_(_tasks_with_failed_parts()))]
         case "failed" | "cancelled":
-            return outcome == result
+            return [
+                and_(event.outcome == result, not_(has_result)),
+                event.id.in_(_asked_work_that_ended(result)),
+            ]
         case "refused":
-            return event.outcome == "rejected"
+            return [event.outcome == "rejected"]
         case "waiting":
-            return and_(outcome == "pending", or_(asked, not_(answered)))
+            return [
+                and_(event.outcome == "pending", not_(answered)),
+                event.id.in_(_asked_work_that_ended("pending")),
+            ]
         case "undone":
-            return corrected
+            return [corrected]
 
 
-def _has_word(event: type[ActivityEvent], word: str) -> ColumnElement[bool]:
-    escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = func.unaccent(f"%{escaped}%")
-    texts = [
-        event.summary,
-        event.target_label,
-        event.device_label,
-        *(
-            cast(func.jsonb_path_query_array(column, cast(TEXTS_IN_JSON, JSONPATH)), Text)
-            for column in (event.changes, event.context, event.facts)
-        ),
-    ]
-    found: list[ColumnElement[bool]] = [func.unaccent(text).ilike(pattern, escape="\\") for text in texts]
+def _tasks_with_failed_parts() -> Select[UUID | None]:
+    part = aliased(ActivityEvent)
 
-    # The reference of an entry, typed with or without its dash, or the whole number.
-    digits = word.replace("-", "").lower()
+    return select(part.parent_event_id).where(part.outcome == "failed", part.parent_event_id.is_not(None))
 
-    if len(digits) >= 8 and all(character in "0123456789abcdef" for character in digits):
-        stored = func.replace(cast(event.correlation_id, Text), "-", "")
-        found.append(stored.endswith(digits, autoescape=True))
 
-    return or_(*found)
+def _asked_work_that_ended(outcome: Outcome) -> Select[UUID | None]:
+    """By its latest result: a try after a failure starts it again."""
+    asked = aliased(ActivityEvent)
+    result = aliased(ActivityEvent)
+    number = func.row_number().over(
+        partition_by=result.answers_event_id, order_by=(result.occurred_at.desc(), result.id.desc())
+    )
+    results = (
+        select(result.answers_event_id, result.outcome, number.label("number"))
+        .join(asked, asked.id == result.answers_event_id)
+        .where(asked.action.in_(ASKED_ACTIONS))
+        .subquery()
+    )
+
+    return select(results.c.answers_event_id).where(results.c.number == 1, results.c.outcome == outcome)
 
 
 def _clean(value: str) -> str:

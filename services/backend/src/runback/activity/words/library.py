@@ -17,9 +17,17 @@ def _place(line: Line) -> str | None:
 
 
 def _bookmark_name(line: Line) -> str | None:
-    before, after = line.change("title") or (None, None)
+    """Its name after the change, or the one it had when it was removed."""
+    title = line.change("title")
 
-    return after or before or line.event.target_label
+    if title is None:
+        return line.event.target_label
+
+    before, after = title
+
+    name = before if line.event.action == "bookmark.removed" else after
+
+    return None if name is None else str(name)
 
 
 def _bookmark(line: Line, verb: str, preposition: str) -> Words | None:
@@ -72,76 +80,80 @@ def bookmark_restored(line: Line) -> Words | None:
     return _bookmark(line, "Brought back", "in")
 
 
-def _several_bookmarks(line: Line, verb: str) -> Words:
-    number = len(line.changes.get("bookmark_ids", [])) or line.count
-    files = line.part_names("file")
+def _several_bookmarks(line: Line, verb: str) -> Words | None:
+    number = len(line.changes.get("bookmark_ids", []))
+
+    # An undo can find that all of them were gone already.
+    if not number:
+        return None
+
+    files = line.part_names("file") if line.parts.count == number else []
     title = f"{verb} {counted(number, 'bookmark')}"
 
     return Words(title, f"In {listed(files)}." if files else None, title)
 
 
 @words_for("bookmarks.added", kind="bookmarks-notes")
-def bookmarks_added(line: Line) -> Words:
+def bookmarks_added(line: Line) -> Words | None:
     return _several_bookmarks(line, "Added")
 
 
 @words_for("bookmarks.removed", kind="bookmarks-notes")
-def bookmarks_removed(line: Line) -> Words:
+def bookmarks_removed(line: Line) -> Words | None:
     return _several_bookmarks(line, "Removed")
 
 
-def _note(line: Line, verb: str, preposition: str) -> Words | None:
-    """A note about a recording or file, or the one about a whole playthrough."""
-    history = {"Wrote": "Wrote a note", "Changed": "Changed your note", "Removed": "Removed your note"}.get(
-        verb, "Brought back your note"
-    )
-    object_words = "a note" if verb == "Wrote" else "your note"
-    about_playthrough = line.name_of("file") is None and line.name_of("recording") is None
+# What stands before the name of a file or recording, and before that of a playthrough or folder.
+NOTE_WORDS = {
+    "Wrote": ("a note", "for", "for"),
+    "Changed": ("your note", "in", "on"),
+    "Removed": ("your note", "from", "from"),
+    "Brought back": ("your note", "in", "on"),
+}
 
-    if about_playthrough:
-        playthrough = line.name_of("playthrough") or line.event.target_label
 
-        if playthrough is None:
-            return None
+def _note(line: Line, verb: str) -> Words | None:
+    """A note is about a file, a recording, a folder or a whole playthrough. A file and a recording also have
+    the others in their context, so those come first.
+    """
+    object_words, in_file, on_group = NOTE_WORDS[verb]
+    history = f"{verb} {object_words}"
 
-        joiner = {"Wrote": "for", "Removed": "from"}.get(verb, "on")
+    def about(name: str, preposition: str, detail: str | None) -> Words:
+        return Words(f"{verb} {object_words} {preposition} {name}", after_game(line, detail), history)
 
-        return Words(
-            f"{verb} {object_words} {joiner} {playthrough}",
-            after_game(line, WHOLE_PLAYTHROUGH),
-            history,
-        )
+    recording = line.name_of("recording")
 
-    subject = line.subject
+    if (name := line.name_of("file") or recording) is not None:
+        return about(name, in_file, "About the whole recording." if recording else None)
 
-    if subject is None:
-        return None
+    if (name := line.name_of("folder")) is not None:
+        return about(name, on_group, "About the folder.")
 
-    return Words(
-        f"{verb} {object_words} {preposition} {subject}",
-        after_game(line, "About the whole recording." if line.name_of("recording") else None),
-        history,
-    )
+    if (name := line.name_of("playthrough")) is not None:
+        return about(name, on_group, WHOLE_PLAYTHROUGH)
+
+    return None
 
 
 @words_for("note.added", kind="bookmarks-notes")
 def note_added(line: Line) -> Words | None:
-    return _note(line, "Wrote", "for")
+    return _note(line, "Wrote")
 
 
 @words_for("note.changed", kind="bookmarks-notes")
 def note_changed(line: Line) -> Words | None:
-    return _note(line, "Changed", "in")
+    return _note(line, "Changed")
 
 
 @words_for("note.removed", kind="bookmarks-notes")
 def note_removed(line: Line) -> Words | None:
-    return _note(line, "Removed", "from")
+    return _note(line, "Removed")
 
 
 @words_for("note.restored", kind="bookmarks-notes")
 def note_restored(line: Line) -> Words | None:
-    return _note(line, "Brought back", "in")
+    return _note(line, "Brought back")
 
 
 def _picture(line: Line, title: str, history: str) -> Words | None:

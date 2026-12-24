@@ -95,34 +95,38 @@ def list_activity(
 ) -> ActivityPage:
     timezone = ZoneInfo(get_settings().timezone)
     newer_cursor = None
+    is_first_page = cursor is None
 
     if around is not None and cursor is None:
         cursor, newer_cursor = history.cursors_around(_event(db, around), timezone)
         sort = "newest"
 
-    events, next_cursor = history.list_events(
-        db, filters, timezone=timezone, parent_id=parent_id, sort=sort, cursor=cursor, limit=limit
+    page = history.list_events(
+        db,
+        filters,
+        timezone=timezone,
+        parent_id=parent_id,
+        sort=sort,
+        cursor=cursor,
+        limit=limit,
+        count=is_first_page,
     )
-    total = None
-
-    if parent_id is None and filters != history.Filters():
-        total = history.count_lines(db, filters, timezone=timezone)
 
     return ActivityPage(
-        items=_items(db, events, filters, timezone, is_task_list=parent_id is None),
-        next_cursor=next_cursor,
-        total=total,
+        items=_items(db, page.events, filters, timezone, is_task_list=parent_id is None),
+        next_cursor=page.next_cursor,
+        total=page.total,
         newer_cursor=newer_cursor,
     )
 
 
 @router.get("/activity/new")
 def count_new_activity(db: DbSession, filters: ActivityFilters, since: UUID) -> NewLines:
-    """How many lines are newer than the newest one on screen."""
+    """How many lines are newer than the newest one on screen, up to 10,000."""
     timezone = ZoneInfo(get_settings().timezone)
     seen = _event(db, since)
 
-    return NewLines(count=history.count_lines(db, filters, timezone=timezone, after=seen))
+    return NewLines(count=history.count_newer(db, filters, seen, timezone=timezone))
 
 
 @router.get("/activity/lines")
@@ -140,9 +144,9 @@ def refresh_activity_lines(
 def get_activity_event(db: DbSession, event_id: UUID) -> ActivityEventDetail:
     event = _event(db, event_id)
     timezone = ZoneInfo(get_settings().timezone)
-    parts, _ = history.list_events(
+    parts = history.list_events(
         db, history.Filters(), timezone=timezone, parent_id=event.id, sort="oldest", limit=PARTS_IN_DETAIL
-    )
+    ).events
     original = None if event.corrects_event_id is None else db.get(ActivityEvent, event.corrects_event_id)
     corrections = history.corrections_of(db, [event.id]).get(event.id, [])
     related = [event, *parts, *corrections, *([original] if original else [])]
@@ -173,9 +177,7 @@ def list_new_files(
     found = list(db.scalars(query.order_by(Entry.id).limit(limit + 1)))
     next_cursor = encode_cursor([str(found[limit - 1].id)]) if len(found) > limit else None
 
-    return Page(
-        items=[FoundFile(id=item.id, name=item.name) for item in found[:limit]], next_cursor=next_cursor
-    )
+    return Page(items=_found_files(db, found[:limit]), next_cursor=next_cursor)
 
 
 @router.post("/activity/{event_id}/undo")
@@ -206,7 +208,7 @@ def _items(
     task_ids = [event.id for event in events] if is_task_list else []
     parts = history.matching_parts(db, task_ids, filters, timezone=timezone)
     all_events = [*events, *(part for found in parts.values() for part in found)]
-    presented = {item.id: item for item in present(db, all_events, search=filters.words)}
+    presented = {item.id: item for item in present(db, all_events, words=filters.words)}
 
     return [
         ActivityListItem(
@@ -222,7 +224,26 @@ def _new_files(db: Session, event_id: UUID) -> tuple[list[FoundFile], int]:
     number = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     first = db.scalars(query.order_by(Entry.name, Entry.id).limit(NEW_FILES_IN_DETAIL)).all()
 
-    return [FoundFile(id=item.id, name=item.name) for item in first], number
+    return _found_files(db, first), number
+
+
+def _found_files(db: Session, entries: Sequence[Entry]) -> list[FoundFile]:
+    """Under the name it was found with, and with the id that leads to it now: a file that turned out to be a
+    known one was joined into the entry of that one.
+    """
+    now = {entry.id: entry for entry in entries}
+    left = {entry.id: entry.joined_into_id for entry in entries if entry.joined_into_id is not None}
+
+    # Mostly one step. An entry that others were joined into can be joined itself.
+    while left:
+        targets = {row.id: row for row in db.scalars(select(Entry).where(Entry.id.in_(left.values())))}
+        now |= {entry_id: targets[target_id] for entry_id, target_id in left.items()}
+        left = {entry_id: joined for entry_id in left if (joined := now[entry_id].joined_into_id) is not None}
+
+    return [
+        FoundFile(id=now[entry.id].id, name=entry.name, is_there=now[entry.id].presence == "present")
+        for entry in entries
+    ]
 
 
 def _file_cursor(cursor: str) -> UUID:
