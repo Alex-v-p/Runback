@@ -18,6 +18,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/activity/lines': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Refresh Activity Lines
+     * @description Loaded lines again, because a label or second line can change later.
+     */
+    get: operations['refresh_activity_lines'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/activity/new': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Count New Activity
+     * @description How many lines are newer than the newest one on screen, up to 10,000.
+     */
+    get: operations['count_new_activity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/activity/{event_id}': {
     parameters: {
       query?: never;
@@ -27,6 +67,26 @@ export interface paths {
     };
     /** Get Activity Event */
     get: operations['get_activity_event'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/activity/{event_id}/new-files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List New Files
+     * @description The files that a check found for the first time. There is no event for each of them.
+     */
+    get: operations['list_new_files'];
     put?: never;
     post?: never;
     delete?: never;
@@ -2408,8 +2468,26 @@ export interface components {
       ai: {
         [key: string]: unknown;
       } | null;
+      answered_by: components['schemas']['ActivityLink'] | null;
+      /**
+       * Answers Event Id
+       * @description The question, absence or work that this one ends.
+       */
+      answers_event_id: string | null;
+      /**
+       * Can Undo
+       * @description Whether `POST /activity/{id}/undo` would be carried out now.
+       */
+      can_undo: boolean;
       /** Changes */
       changes: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Context
+       * @description What it was about, with the names of then.
+       */
+      context: {
         [key: string]: unknown;
       } | null;
       /** Corrected By Ids */
@@ -2421,10 +2499,55 @@ export interface components {
       /** Correlation Id */
       correlation_id: string | null;
       /**
+       * Detail
+       * @description The second line.
+       */
+      detail: string | null;
+      /** Device Label */
+      device_label: string | null;
+      /**
+       * Found
+       * @description With search words that the two lines don't show: where they are.
+       */
+      found: string | null;
+      /** Has Failed Parts */
+      has_failed_parts: boolean;
+      /**
+       * History Title
+       * @description The sentence in the history of the thing itself.
+       */
+      history_title: string;
+      /**
        * Id
        * Format: uuid
        */
       id: string;
+      /** Kind */
+      kind:
+        | (
+            | 'games'
+            | 'playthroughs'
+            | 'dates-links'
+            | 'bookmarks-notes'
+            | 'searches'
+            | 'new-files'
+            | 'check-up'
+            | 'found-files'
+            | 'hidden'
+            | 'sources'
+            | 'preparing'
+            | 'access'
+          )
+        | null;
+      /** Marks */
+      marks: ('new-files' | 'check-up')[];
+      /** New File Count */
+      new_file_count: number;
+      /**
+       * New Files
+       * @description For a check: the first files it found.
+       */
+      new_files: components['schemas']['FoundFile'][];
       /**
        * Occurred At
        * Format: date-time
@@ -2447,6 +2570,8 @@ export interface components {
        * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
        */
       recordings_not_back: number | null;
+      /** Reference */
+      reference: string | null;
       /** Source */
       source: string;
       /** Summary */
@@ -2457,7 +2582,13 @@ export interface components {
       target_label: string | null;
       /** Target Type */
       target_type: string;
+      /**
+       * Title
+       * @description The sentence of Activity.
+       */
+      title: string;
       undo: components['schemas']['UndoStateOut'];
+      undone_by: components['schemas']['ActivityLink'] | null;
     };
     /** ActivityEventOut */
     ActivityEventOut: {
@@ -2474,8 +2605,26 @@ export interface components {
       ai: {
         [key: string]: unknown;
       } | null;
+      answered_by: components['schemas']['ActivityLink'] | null;
+      /**
+       * Answers Event Id
+       * @description The question, absence or work that this one ends.
+       */
+      answers_event_id: string | null;
+      /**
+       * Can Undo
+       * @description Whether `POST /activity/{id}/undo` would be carried out now.
+       */
+      can_undo: boolean;
       /** Changes */
       changes: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Context
+       * @description What it was about, with the names of then.
+       */
+      context: {
         [key: string]: unknown;
       } | null;
       /** Corrected By Ids */
@@ -2485,10 +2634,48 @@ export interface components {
       /** Correlation Id */
       correlation_id: string | null;
       /**
+       * Detail
+       * @description The second line.
+       */
+      detail: string | null;
+      /** Device Label */
+      device_label: string | null;
+      /**
+       * Found
+       * @description With search words that the two lines don't show: where they are.
+       */
+      found: string | null;
+      /** Has Failed Parts */
+      has_failed_parts: boolean;
+      /**
+       * History Title
+       * @description The sentence in the history of the thing itself.
+       */
+      history_title: string;
+      /**
        * Id
        * Format: uuid
        */
       id: string;
+      /** Kind */
+      kind:
+        | (
+            | 'games'
+            | 'playthroughs'
+            | 'dates-links'
+            | 'bookmarks-notes'
+            | 'searches'
+            | 'new-files'
+            | 'check-up'
+            | 'found-files'
+            | 'hidden'
+            | 'sources'
+            | 'preparing'
+            | 'access'
+          )
+        | null;
+      /** Marks */
+      marks: ('new-files' | 'check-up')[];
       /**
        * Occurred At
        * Format: date-time
@@ -2508,6 +2695,8 @@ export interface components {
        * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
        */
       recordings_not_back: number | null;
+      /** Reference */
+      reference: string | null;
       /** Source */
       source: string;
       /** Summary */
@@ -2518,6 +2707,25 @@ export interface components {
       target_label: string | null;
       /** Target Type */
       target_type: string;
+      /**
+       * Title
+       * @description The sentence of Activity.
+       */
+      title: string;
+      undone_by: components['schemas']['ActivityLink'] | null;
+    };
+    /** ActivityLink */
+    ActivityLink: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Occurred At
+       * Format: date-time
+       */
+      occurred_at: string;
     };
     /** ActivityListItem */
     ActivityListItem: {
@@ -2534,8 +2742,26 @@ export interface components {
       ai: {
         [key: string]: unknown;
       } | null;
+      answered_by: components['schemas']['ActivityLink'] | null;
+      /**
+       * Answers Event Id
+       * @description The question, absence or work that this one ends.
+       */
+      answers_event_id: string | null;
+      /**
+       * Can Undo
+       * @description Whether `POST /activity/{id}/undo` would be carried out now.
+       */
+      can_undo: boolean;
       /** Changes */
       changes: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Context
+       * @description What it was about, with the names of then.
+       */
+      context: {
         [key: string]: unknown;
       } | null;
       /** Corrected By Ids */
@@ -2545,10 +2771,48 @@ export interface components {
       /** Correlation Id */
       correlation_id: string | null;
       /**
+       * Detail
+       * @description The second line.
+       */
+      detail: string | null;
+      /** Device Label */
+      device_label: string | null;
+      /**
+       * Found
+       * @description With search words that the two lines don't show: where they are.
+       */
+      found: string | null;
+      /** Has Failed Parts */
+      has_failed_parts: boolean;
+      /**
+       * History Title
+       * @description The sentence in the history of the thing itself.
+       */
+      history_title: string;
+      /**
        * Id
        * Format: uuid
        */
       id: string;
+      /** Kind */
+      kind:
+        | (
+            | 'games'
+            | 'playthroughs'
+            | 'dates-links'
+            | 'bookmarks-notes'
+            | 'searches'
+            | 'new-files'
+            | 'check-up'
+            | 'found-files'
+            | 'hidden'
+            | 'sources'
+            | 'preparing'
+            | 'access'
+          )
+        | null;
+      /** Marks */
+      marks: ('new-files' | 'check-up')[];
       /** Matching Parts */
       matching_parts: components['schemas']['ActivityEventOut'][];
       /**
@@ -2570,6 +2834,8 @@ export interface components {
        * @description Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.
        */
       recordings_not_back: number | null;
+      /** Reference */
+      reference: string | null;
       /** Source */
       source: string;
       /** Summary */
@@ -2580,6 +2846,29 @@ export interface components {
       target_label: string | null;
       /** Target Type */
       target_type: string;
+      /**
+       * Title
+       * @description The sentence of Activity.
+       */
+      title: string;
+      undone_by: components['schemas']['ActivityLink'] | null;
+    };
+    /** ActivityPage */
+    ActivityPage: {
+      /** Items */
+      items: components['schemas']['ActivityListItem'][];
+      /**
+       * Newer Cursor
+       * @description With `around`: the lines above, with `sort=oldest`.
+       */
+      newer_cursor?: string | null;
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /**
+       * Total
+       * @description How many lines fit. Only on the first page, with a search or a filter, and empty when more than 10,000 entries fit.
+       */
+      total?: number | null;
     };
     /** AddRecordingsIn */
     AddRecordingsIn: {
@@ -3551,6 +3840,25 @@ export interface components {
       source: components['schemas']['SourceRef'];
       /** Year */
       year: number | null;
+    };
+    /** FoundFile */
+    FoundFile: {
+      /**
+       * Id
+       * Format: uuid
+       * @description Of the file now: of the known file, when it turned out to be that one.
+       */
+      id: string;
+      /**
+       * Is There
+       * @description False when it is no longer in its folder.
+       */
+      is_there: boolean;
+      /**
+       * Name
+       * @description The name it was found with.
+       */
+      name: string;
     };
     /** FrameRequest */
     FrameRequest: {
@@ -4759,6 +5067,11 @@ export interface components {
        */
       into_id: string;
     };
+    /** NewLines */
+    NewLines: {
+      /** Count */
+      count: number;
+    };
     /** NextSession */
     NextSession: {
       /**
@@ -4916,15 +5229,6 @@ export interface components {
       /** Text Source */
       text_source: ('embedded' | 'ocr') | null;
     };
-    /** Page[ActivityListItem] */
-    Page_ActivityListItem_: {
-      /** Items */
-      items: components['schemas']['ActivityListItem'][];
-      /** Next Cursor */
-      next_cursor?: string | null;
-      /** Total */
-      total?: number | null;
-    };
     /** Page[ContinueItem] */
     Page_ContinueItem_: {
       /** Items */
@@ -4938,6 +5242,15 @@ export interface components {
     Page_FileRef_: {
       /** Items */
       items: components['schemas']['FileRef'][];
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+    };
+    /** Page[FoundFile] */
+    Page_FoundFile_: {
+      /** Items */
+      items: components['schemas']['FoundFile'][];
       /** Next Cursor */
       next_cursor?: string | null;
       /** Total */
@@ -6375,6 +6688,15 @@ export interface operations {
   list_activity: {
     parameters: {
       query?: {
+        /** @description List the parts of this task. */
+        parent_id?: string | null;
+        /** @description Start at the day of this entry. */
+        around?: string | null;
+        sort?: 'newest' | 'oldest';
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
         /** @description A day in the owner's time zone. */
         from_date?: string | null;
         /** @description A day in the owner's time zone. */
@@ -6386,15 +6708,28 @@ export interface operations {
         actor?: ('owner' | 'app' | 'connector' | 'ai')[] | null;
         outcome?: ('succeeded' | 'failed' | 'cancelled' | 'rejected' | 'pending')[] | null;
         correlation_id?: string | null;
-        /** @description Text in the entry. */
+        /** @description Every word must fit. */
         q?: string | null;
-        /** @description List the parts of this task. */
-        parent_id?: string | null;
-        sort?: 'newest' | 'oldest';
-        /** @description `next_cursor` of the last page. */
-        cursor?: string | null;
-        /** @description Items per page. */
-        limit?: number;
+        kind?:
+          | (
+              | 'games'
+              | 'playthroughs'
+              | 'dates-links'
+              | 'bookmarks-notes'
+              | 'searches'
+              | 'new-files'
+              | 'check-up'
+              | 'found-files'
+              | 'hidden'
+              | 'sources'
+              | 'preparing'
+              | 'access'
+            )[]
+          | null;
+        result?:
+          ('done' | 'partly' | 'failed' | 'cancelled' | 'refused' | 'waiting' | 'undone')[] | null;
+        /** @description One thing, as `game:<id>`. */
+        about?: string | null;
       };
       header?: never;
       path?: never;
@@ -6408,7 +6743,102 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['Page_ActivityListItem_'];
+          'application/json': components['schemas']['ActivityPage'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  refresh_activity_lines: {
+    parameters: {
+      query: {
+        id: string[];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ActivityEventOut'][];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  count_new_activity: {
+    parameters: {
+      query: {
+        since: string;
+        /** @description A day in the owner's time zone. */
+        from_date?: string | null;
+        /** @description A day in the owner's time zone. */
+        to_date?: string | null;
+        target_type?: string | null;
+        target_id?: string | null;
+        /** @description An action, or its start: `game` finds `game.renamed`. */
+        action?: string[] | null;
+        actor?: ('owner' | 'app' | 'connector' | 'ai')[] | null;
+        outcome?: ('succeeded' | 'failed' | 'cancelled' | 'rejected' | 'pending')[] | null;
+        correlation_id?: string | null;
+        /** @description Every word must fit. */
+        q?: string | null;
+        kind?:
+          | (
+              | 'games'
+              | 'playthroughs'
+              | 'dates-links'
+              | 'bookmarks-notes'
+              | 'searches'
+              | 'new-files'
+              | 'check-up'
+              | 'found-files'
+              | 'hidden'
+              | 'sources'
+              | 'preparing'
+              | 'access'
+            )[]
+          | null;
+        result?:
+          ('done' | 'partly' | 'failed' | 'cancelled' | 'refused' | 'waiting' | 'undone')[] | null;
+        /** @description One thing, as `game:<id>`. */
+        about?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NewLines'];
         };
       };
       /** @description The request failed. */
@@ -6440,6 +6870,42 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ActivityEventDetail'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  list_new_files: {
+    parameters: {
+      query?: {
+        /** @description `next_cursor` of the last page. */
+        cursor?: string | null;
+        /** @description Items per page. */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        event_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Page_FoundFile_'];
         };
       };
       /** @description The request failed. */

@@ -85,6 +85,34 @@
             ],
             "title": "Ai"
           },
+          "answered_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answers_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question, absence or work that this one ends.",
+            "title": "Answers Event Id"
+          },
+          "can_undo": {
+            "description": "Whether `POST /activity/{id}/undo` would be carried out now.",
+            "title": "Can Undo",
+            "type": "boolean"
+          },
           "changes": {
             "anyOf": [
               {
@@ -96,6 +124,19 @@
               }
             ],
             "title": "Changes"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it was about, with the names of then.",
+            "title": "Context"
           },
           "corrected_by_ids": {
             "items": {
@@ -136,10 +177,102 @@
             ],
             "title": "Correlation Id"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The second line.",
+            "title": "Detail"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With search words that the two lines don't show: where they are.",
+            "title": "Found"
+          },
+          "has_failed_parts": {
+            "title": "Has Failed Parts",
+            "type": "boolean"
+          },
+          "history_title": {
+            "description": "The sentence in the history of the thing itself.",
+            "title": "History Title",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "games",
+                  "playthroughs",
+                  "dates-links",
+                  "bookmarks-notes",
+                  "searches",
+                  "new-files",
+                  "check-up",
+                  "found-files",
+                  "hidden",
+                  "sources",
+                  "preparing",
+                  "access"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "marks": {
+            "items": {
+              "enum": [
+                "new-files",
+                "check-up"
+              ],
+              "type": "string"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
+          "new_file_count": {
+            "title": "New File Count",
+            "type": "integer"
+          },
+          "new_files": {
+            "description": "For a check: the first files it found.",
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            },
+            "title": "New Files",
+            "type": "array"
           },
           "occurred_at": {
             "format": "date-time",
@@ -202,6 +335,17 @@
             "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
             "title": "Recordings Not Back"
           },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -236,8 +380,23 @@
             "title": "Target Type",
             "type": "string"
           },
+          "title": {
+            "description": "The sentence of Activity.",
+            "title": "Title",
+            "type": "string"
+          },
           "undo": {
             "$ref": "#/components/schemas/UndoStateOut"
+          },
+          "undone_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -257,13 +416,29 @@
           "parent_event_id",
           "corrects_event_id",
           "ai",
+          "title",
+          "detail",
+          "history_title",
+          "kind",
+          "marks",
+          "context",
+          "device_label",
+          "reference",
+          "answers_event_id",
+          "answered_by",
+          "undone_by",
+          "can_undo",
+          "found",
           "part_count",
+          "has_failed_parts",
           "corrected_by_ids",
           "recordings_not_back",
           "parts",
           "original",
           "corrections",
-          "undo"
+          "undo",
+          "new_files",
+          "new_file_count"
         ],
         "title": "ActivityEventDetail",
         "type": "object"
@@ -307,6 +482,34 @@
             ],
             "title": "Ai"
           },
+          "answered_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answers_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question, absence or work that this one ends.",
+            "title": "Answers Event Id"
+          },
+          "can_undo": {
+            "description": "Whether `POST /activity/{id}/undo` would be carried out now.",
+            "title": "Can Undo",
+            "type": "boolean"
+          },
           "changes": {
             "anyOf": [
               {
@@ -318,6 +521,19 @@
               }
             ],
             "title": "Changes"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it was about, with the names of then.",
+            "title": "Context"
           },
           "corrected_by_ids": {
             "items": {
@@ -351,10 +567,90 @@
             ],
             "title": "Correlation Id"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The second line.",
+            "title": "Detail"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With search words that the two lines don't show: where they are.",
+            "title": "Found"
+          },
+          "has_failed_parts": {
+            "title": "Has Failed Parts",
+            "type": "boolean"
+          },
+          "history_title": {
+            "description": "The sentence in the history of the thing itself.",
+            "title": "History Title",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "games",
+                  "playthroughs",
+                  "dates-links",
+                  "bookmarks-notes",
+                  "searches",
+                  "new-files",
+                  "check-up",
+                  "found-files",
+                  "hidden",
+                  "sources",
+                  "preparing",
+                  "access"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "marks": {
+            "items": {
+              "enum": [
+                "new-files",
+                "check-up"
+              ],
+              "type": "string"
+            },
+            "title": "Marks",
+            "type": "array"
           },
           "occurred_at": {
             "format": "date-time",
@@ -400,6 +696,17 @@
             "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
             "title": "Recordings Not Back"
           },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -433,6 +740,21 @@
           "target_type": {
             "title": "Target Type",
             "type": "string"
+          },
+          "title": {
+            "description": "The sentence of Activity.",
+            "title": "Title",
+            "type": "string"
+          },
+          "undone_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -452,11 +774,45 @@
           "parent_event_id",
           "corrects_event_id",
           "ai",
+          "title",
+          "detail",
+          "history_title",
+          "kind",
+          "marks",
+          "context",
+          "device_label",
+          "reference",
+          "answers_event_id",
+          "answered_by",
+          "undone_by",
+          "can_undo",
+          "found",
           "part_count",
+          "has_failed_parts",
           "corrected_by_ids",
           "recordings_not_back"
         ],
         "title": "ActivityEventOut",
+        "type": "object"
+      },
+      "ActivityLink": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at"
+        ],
+        "title": "ActivityLink",
         "type": "object"
       },
       "ActivityListItem": {
@@ -498,6 +854,34 @@
             ],
             "title": "Ai"
           },
+          "answered_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answers_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question, absence or work that this one ends.",
+            "title": "Answers Event Id"
+          },
+          "can_undo": {
+            "description": "Whether `POST /activity/{id}/undo` would be carried out now.",
+            "title": "Can Undo",
+            "type": "boolean"
+          },
           "changes": {
             "anyOf": [
               {
@@ -509,6 +893,19 @@
               }
             ],
             "title": "Changes"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it was about, with the names of then.",
+            "title": "Context"
           },
           "corrected_by_ids": {
             "items": {
@@ -542,10 +939,90 @@
             ],
             "title": "Correlation Id"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The second line.",
+            "title": "Detail"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With search words that the two lines don't show: where they are.",
+            "title": "Found"
+          },
+          "has_failed_parts": {
+            "title": "Has Failed Parts",
+            "type": "boolean"
+          },
+          "history_title": {
+            "description": "The sentence in the history of the thing itself.",
+            "title": "History Title",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "games",
+                  "playthroughs",
+                  "dates-links",
+                  "bookmarks-notes",
+                  "searches",
+                  "new-files",
+                  "check-up",
+                  "found-files",
+                  "hidden",
+                  "sources",
+                  "preparing",
+                  "access"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "marks": {
+            "items": {
+              "enum": [
+                "new-files",
+                "check-up"
+              ],
+              "type": "string"
+            },
+            "title": "Marks",
+            "type": "array"
           },
           "matching_parts": {
             "items": {
@@ -598,6 +1075,17 @@
             "description": "Only for the undo of a game change: how many recordings are not back in the playthrough they were in before that change.",
             "title": "Recordings Not Back"
           },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -631,6 +1119,21 @@
           "target_type": {
             "title": "Target Type",
             "type": "string"
+          },
+          "title": {
+            "description": "The sentence of Activity.",
+            "title": "Title",
+            "type": "string"
+          },
+          "undone_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -650,12 +1153,77 @@
           "parent_event_id",
           "corrects_event_id",
           "ai",
+          "title",
+          "detail",
+          "history_title",
+          "kind",
+          "marks",
+          "context",
+          "device_label",
+          "reference",
+          "answers_event_id",
+          "answered_by",
+          "undone_by",
+          "can_undo",
+          "found",
           "part_count",
+          "has_failed_parts",
           "corrected_by_ids",
           "recordings_not_back",
           "matching_parts"
         ],
         "title": "ActivityListItem",
+        "type": "object"
+      },
+      "ActivityPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "newer_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `around`: the lines above, with `sort=oldest`.",
+            "title": "Newer Cursor"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many lines fit. Only on the first page, with a search or a filter, and empty when more than 10,000 entries fit.",
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ActivityPage",
         "type": "object"
       },
       "AddRecordingsIn": {
@@ -3304,6 +3872,33 @@
           "origin"
         ],
         "title": "FolderRef",
+        "type": "object"
+      },
+      "FoundFile": {
+        "properties": {
+          "id": {
+            "description": "Of the file now: of the known file, when it turned out to be that one.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_there": {
+            "description": "False when it is no longer in its folder.",
+            "title": "Is There",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The name it was found with.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_there"
+        ],
+        "title": "FoundFile",
         "type": "object"
       },
       "FrameRequest": {
@@ -6501,6 +7096,19 @@
         "title": "MergeIn",
         "type": "object"
       },
+      "NewLines": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "NewLines",
+        "type": "object"
+      },
       "NextSession": {
         "properties": {
           "finished_at": {
@@ -6941,44 +7549,6 @@
         "title": "PageDetails",
         "type": "object"
       },
-      "Page_ActivityListItem_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ActivityListItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          },
-          "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[ActivityListItem]",
-        "type": "object"
-      },
       "Page_ContinueItem_": {
         "properties": {
           "items": {
@@ -7053,6 +7623,44 @@
           "items"
         ],
         "title": "Page[FileRef]",
+        "type": "object"
+      },
+      "Page_FoundFile_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[FoundFile]",
         "type": "object"
       },
       "Page_JobSummary_": {
@@ -11075,6 +11683,91 @@
         "operationId": "list_activity",
         "parameters": [
           {
+            "description": "List the parts of this task.",
+            "in": "query",
+            "name": "parent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List the parts of this task.",
+              "title": "Parent Id"
+            }
+          },
+          {
+            "description": "Start at the day of this entry.",
+            "in": "query",
+            "name": "around",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start at the day of this entry.",
+              "title": "Around"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "newest",
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
             "description": "A day in the owner's time zone.",
             "in": "query",
             "name": "from_date",
@@ -11237,7 +11930,7 @@
             }
           },
           {
-            "description": "Text in the entry.",
+            "description": "Every word must fit.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -11251,74 +11944,88 @@
                   "type": "null"
                 }
               ],
-              "description": "Text in the entry.",
+              "description": "Every word must fit.",
               "title": "Q"
             }
           },
           {
-            "description": "List the parts of this task.",
             "in": "query",
-            "name": "parent_id",
+            "name": "kind",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "format": "uuid",
+                  "items": {
+                    "enum": [
+                      "games",
+                      "playthroughs",
+                      "dates-links",
+                      "bookmarks-notes",
+                      "searches",
+                      "new-files",
+                      "check-up",
+                      "found-files",
+                      "hidden",
+                      "sources",
+                      "preparing",
+                      "access"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "done",
+                      "partly",
+                      "failed",
+                      "cancelled",
+                      "refused",
+                      "waiting",
+                      "undone"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "description": "One thing, as `game:<id>`.",
+            "in": "query",
+            "name": "about",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1100,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "List the parts of this task.",
-              "title": "Parent Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "default": "newest",
-              "enum": [
-                "newest",
-                "oldest"
-              ],
-              "title": "Sort",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`next_cursor` of the last page.",
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 8192,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "`next_cursor` of the last page.",
-              "title": "Cursor"
-            }
-          },
-          {
-            "description": "Items per page.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "Items per page.",
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "description": "One thing, as `game:<id>`.",
+              "title": "About"
             }
           }
         ],
@@ -11327,7 +12034,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_ActivityListItem_"
+                  "$ref": "#/components/schemas/ActivityPage"
                 }
               }
             },
@@ -11350,6 +12057,373 @@
           }
         ],
         "summary": "List Activity",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/lines": {
+      "get": {
+        "description": "Loaded lines again, because a label or second line can change later.",
+        "operationId": "refresh_activity_lines",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 60,
+              "title": "Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActivityEventOut"
+                  },
+                  "title": "Response Refresh Activity Lines",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Refresh Activity Lines",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/new": {
+      "get": {
+        "description": "How many lines are newer than the newest one on screen, up to 10,000.",
+        "operationId": "count_new_activity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A day in the owner's time zone.",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A day in the owner's time zone.",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "A day in the owner's time zone.",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A day in the owner's time zone.",
+              "title": "To Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "description": "An action, or its start: `game` finds `game.renamed`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An action, or its start: `game` finds `game.renamed`.",
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "owner",
+                      "app",
+                      "connector",
+                      "ai"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "succeeded",
+                      "failed",
+                      "cancelled",
+                      "rejected",
+                      "pending"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "correlation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Correlation Id"
+            }
+          },
+          {
+            "description": "Every word must fit.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Every word must fit.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "games",
+                      "playthroughs",
+                      "dates-links",
+                      "bookmarks-notes",
+                      "searches",
+                      "new-files",
+                      "check-up",
+                      "found-files",
+                      "hidden",
+                      "sources",
+                      "preparing",
+                      "access"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "done",
+                      "partly",
+                      "failed",
+                      "cancelled",
+                      "refused",
+                      "waiting",
+                      "undone"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "description": "One thing, as `game:<id>`.",
+            "in": "query",
+            "name": "about",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One thing, as `game:<id>`.",
+              "title": "About"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewLines"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Count New Activity",
         "tags": [
           "activity"
         ]
@@ -11398,6 +12472,88 @@
           }
         ],
         "summary": "Get Activity Event",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/{event_id}/new-files": {
+      "get": {
+        "description": "The files that a check found for the first time. There is no event for each of them.",
+        "operationId": "list_new_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` of the last page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the last page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FoundFile_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request failed."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List New Files",
         "tags": [
           "activity"
         ]
