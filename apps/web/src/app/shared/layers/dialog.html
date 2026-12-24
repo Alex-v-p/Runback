@@ -59,7 +59,7 @@
     }
 
     <!-- Hidden, not removed, so what was typed stays while it asks. -->
-    <div class="empty:hidden" [hidden]="asking() || !hasRoomForPinned()" data-pinned>
+    <div class="empty:hidden" [hidden]="asking() || !hasRoomForPinned()">
       <ng-content select="[pinned]" />
     </div>
 
