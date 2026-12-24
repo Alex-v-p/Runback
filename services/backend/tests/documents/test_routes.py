@@ -1,6 +1,14 @@
-import pytest
+import io
+import shutil
+from pathlib import Path
 
-from runback.documents import recognition
+import pytest
+from PIL import Image
+from sqlalchemy import select
+
+from runback.documents import recognition, service
+from runback.jobs.models import Job
+from runback.sources.models import Content
 
 from .conftest import FIELD_NOTES
 
@@ -103,3 +111,78 @@ def test_try_again_reads_a_damaged_file_once_more(signed_in_client, share, run_j
 
     assert response.status_code == 202
     assert run_jobs() == 1
+
+
+# ---------------------------------------------------------------- pictures whose files are gone
+
+
+def _add_pdf_and_picture(share) -> tuple[str, str]:
+    """As after a restore: both are read, and the store of derived files is empty."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 48), "navy").save(buffer, "PNG")
+    pdf = share.add("Field notes.pdf", FIELD_NOTES)
+    picture = share.add("picture.png", buffer.getvalue())
+
+    return f"/api/documents/files/{pdf.id}", f"/api/documents/files/{picture.id}"
+
+
+def _clear_derived_pictures(stores: Path) -> None:
+    shutil.rmtree(stores / "derived" / "documents")
+
+
+@pytest.mark.parametrize("asked", ["thumbnail", "pages/2/picture", "pages/2", ""])
+def test_lost_pictures_are_drawn_again_when_asked_for(signed_in_client, share, run_jobs, stores, asked):
+    pdf, picture = _add_pdf_and_picture(share)
+    run_jobs()
+    _clear_derived_pictures(stores)
+
+    signed_in_client.get(f"{pdf}/{asked}".rstrip("/"))
+    signed_in_client.get(f"{picture}/thumbnail")
+    run_jobs()
+
+    for address in (f"{pdf}/thumbnail", f"{pdf}/pages/1/picture", f"{pdf}/pages/2/picture"):
+        assert signed_in_client.get(address).status_code == 200, address
+
+    assert signed_in_client.get(f"{picture}/thumbnail").status_code == 200
+
+
+def test_lost_pictures_are_drawn_again_when_the_file_is_announced(share, run_jobs, stores):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_jobs()
+    _clear_derived_pictures(stores)
+
+    service.on_content_ready(share.db, share.db.get_one(Content, entry.content_id), entry)
+    share.db.commit()
+    run_jobs()
+
+    assert service.find_thumbnail(share.db, entry.content_id) is not None
+    assert service.find_page_picture(share.db, entry.content_id, 2) is not None
+
+
+@pytest.mark.parametrize("state", ["cancelled", "failed"])
+def test_a_drawing_that_was_stopped_is_not_started_by_looking(
+    signed_in_client, share, run_jobs, stores, state
+):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_jobs()
+    _clear_derived_pictures(stores)
+    address = f"/api/documents/files/{entry.id}/thumbnail"
+    assert signed_in_client.get(address).status_code == 404
+    [job] = share.db.scalars(select(Job).where(Job.state == "queued")).all()
+    job.state = state
+    share.db.commit()
+
+    assert signed_in_client.get(address).status_code == 404
+
+    assert share.db.scalars(select(Job.id).where(Job.state == "queued")).all() == []
+
+
+def test_asking_twice_draws_once(signed_in_client, share, run_jobs, stores):
+    entry = share.add("Field notes.pdf", FIELD_NOTES)
+    run_jobs()
+    _clear_derived_pictures(stores)
+
+    for _request in range(2):
+        signed_in_client.get(f"/api/documents/files/{entry.id}/thumbnail")
+
+    assert len(share.db.scalars(select(Job.id).where(Job.state == "queued")).all()) == 1

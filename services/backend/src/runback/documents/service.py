@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from runback.core.errors import AppError, Conflict, NotFound
 from runback.documents import store
+from runback.documents.catch_up import UNAVAILABLE_CODES
 from runback.documents.models import (
     DocumentInfo,
     DocumentPage,
@@ -21,7 +22,8 @@ from runback.documents.models import (
     TextSource,
 )
 from runback.documents.recognition import recognise_text
-from runback.documents.work import ReadPayload, queue_reading
+from runback.documents.work import DRAW_KIND, DrawPayload, ReadPayload, queue_drawing, queue_reading
+from runback.jobs.models import Job
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
 from runback.sources.models import Content, Dataset, Entry, Source
 from runback.sources.service import REASON_BY_FILE_ERROR, open_content, switched_off
@@ -78,6 +80,49 @@ def on_content_ready(db: Session, content: Content, entry: Entry) -> None:
 
     if db.get(info_table, content.id) is None:
         queue_reading(db, ReadPayload(content_id=content.id, kind=entry.media_kind), entry)
+    else:
+        draw_lost_pictures(db, entry)
+
+
+def draw_lost_pictures(db: Session, entry: Entry) -> None:
+    """Queues drawing when a picture that was made has no file any more.
+
+    Work that failed or was cancelled is left alone: otherwise every look would start it again.
+    """
+    content_id = entry.content_id
+
+    if content_id is None or entry.media_kind not in ("image", "pdf"):
+        return
+
+    if not store.has_lost_picture(db, content_id):
+        return
+
+    payload = DrawPayload(content_id=content_id, kind=entry.media_kind)
+
+    if _is_drawing_held_back(db, payload):
+        return
+
+    try:
+        handle = open_content(db, content_id)
+    except ContentUnavailable:
+        return
+
+    queue_drawing(db, payload, handle.entry)
+
+
+def _is_drawing_held_back(db: Session, payload: DrawPayload) -> bool:
+    """Whether a job is on it already, or the last one ended for a reason of the file or the owner."""
+    latest = db.execute(
+        select(Job.state, Job.error_code)
+        .where(Job.kind == DRAW_KIND, Job.dedupe_key == f"{payload.content_id}:{payload.kind}")
+        .order_by(Job.finished_at.desc().nulls_first())
+    ).first()
+
+    if latest is None or latest.state == "succeeded":
+        return False
+
+    # A source that was away is no reason to stop: the file opens now, or nothing is queued.
+    return not (latest.state == "failed" and latest.error_code in UNAVAILABLE_CODES)
 
 
 def find_entry(db: Session, entry_id: UUID) -> Entry:

@@ -31,6 +31,7 @@ from runback.documents.work import (
     CANCELLED_CODE,
     READING_CANCELLED,
     RECOGNITION_CANCELLED,
+    DrawPayload,
     ReadPayload,
     RecognisePayload,
     queue_recognition,
@@ -71,6 +72,32 @@ def read_file(context: JobContext, payload: ReadPayload) -> Json:
             return _read_image(context, payload)
 
         return _read_pdf(context, payload)
+
+
+def draw_pictures(context: JobContext, payload: DrawPayload) -> Json:
+    """Draws the pictures of a file that was read before and whose picture files are gone."""
+    handle = open_for_job(context, payload.content_id)
+    copy = copy_to_scratch(context, handle)
+
+    try:
+        if payload.kind == "image":
+            _draw_thumbnail(context, payload.content_id, copy)
+        else:
+            facts = pdfs.read_facts(copy, context.scratch_dir)
+            _render_pages(context, payload.content_id, copy, facts.page_count)
+    except (pictures.BrokenImage, pdfs.UnreadablePdf) as error:
+        raise PermanentJobError(error.code, error.detail) from error
+    except ToolMissing as error:
+        raise PermanentJobError("not_installed", "The reader of this kind of file is not installed.") from error
+
+    return {"drawn": True}
+
+
+def _draw_thumbnail(context: JobContext, content_id: UUID, copy: Path) -> None:
+    _facts, small_copy = read_picture(copy, max_side=pictures.THUMBNAIL_SIZE, workdir=context.scratch_dir)
+
+    with context.db() as db, Image.open(small_copy, formats=("PNG",)) as thumbnail:
+        store.save_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY, thumbnail)
 
 
 def recognise(context: JobContext, payload: RecognisePayload) -> Json:
@@ -358,7 +385,12 @@ def _render_pages(context: JobContext, content_id: UUID, copy: Path, page_count:
         context.check_stop()
 
         with context.db() as db:
-            if store.find_picture(db, content_id, "page_image", store.page_key(page_number)):
+            is_drawn = store.find_picture(db, content_id, "page_image", store.page_key(page_number))
+
+            if page_number == 1:
+                is_drawn = is_drawn and store.find_picture(db, content_id, "thumbnail", store.THUMBNAIL_KEY)
+
+            if is_drawn:
                 continue
 
         image = None

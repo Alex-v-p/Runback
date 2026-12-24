@@ -13,6 +13,8 @@ from runback.sources.models import Entry
 READ_KIND = "documents.read"
 RECOGNISE_KIND = "documents.recognise_text"
 CATCH_UP_KIND = "documents.catch_up"
+# Only draws pictures again whose files are gone. What is known about the file stays as it is.
+DRAW_KIND = "documents.draw_pictures"
 
 # Lower runs first. Recognition is slow and nothing waits for it.
 RECOGNISE_PRIORITY = 500
@@ -36,6 +38,11 @@ class RecognisePayload(BaseModel):
     page_number: int
 
 
+class DrawPayload(BaseModel):
+    content_id: UUID
+    kind: ReadableKind
+
+
 class CatchUpPayload(BaseModel):
     pass
 
@@ -45,6 +52,19 @@ def queue_reading(db: Session, payload: ReadPayload, entry: Entry) -> None:
     enqueue(
         db,
         READ_KIND,
+        payload,
+        dedupe_key=f"{payload.content_id}:{payload.kind}",
+        requested_by=Actor("app"),
+        source_id=entry.source_id,
+        target_type="entry",
+        target_id=str(entry.id),
+    )
+
+
+def queue_drawing(db: Session, payload: DrawPayload, entry: Entry) -> None:
+    enqueue(
+        db,
+        DRAW_KIND,
         payload,
         dedupe_key=f"{payload.content_id}:{payload.kind}",
         requested_by=Actor("app"),
