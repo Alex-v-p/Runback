@@ -8,9 +8,11 @@ import { ListFilters, NO_FILTERS } from './list-filters';
 describe('FilterBar', () => {
   afterEach(() => (document.body.innerHTML = ''));
 
-  async function bar(value: ListFilters) {
+  async function bar(value: ListFilters, phone = false) {
     TestBed.configureTestingModule({
-      providers: [{ provide: WindowSize, useValue: { phone: signal(false), wide: signal(true) } }],
+      providers: [
+        { provide: WindowSize, useValue: { phone: signal(phone), wide: signal(!phone) } },
+      ],
     });
 
     const fixture = TestBed.createComponent(FilterBar);
@@ -19,13 +21,17 @@ describe('FilterBar', () => {
 
     document.body.append(element);
     fixture.componentRef.setInput('value', value);
-    fixture.componentRef.setInput('groups', {
-      games: [],
-      years: ['2024', '2025'],
-      sources: [],
-      hasVideos: true,
-      hasPictures: true,
-    });
+
+    const bringGroups = () =>
+      fixture.componentRef.setInput('groups', {
+        games: [],
+        years: ['2024', '2025'],
+        sources: [],
+        hasVideos: true,
+        hasPictures: true,
+      });
+
+    bringGroups();
     fixture.componentInstance.changed.subscribe((next) => {
       changes.push(next);
       fixture.componentRef.setInput('value', next);
@@ -43,7 +49,7 @@ describe('FilterBar', () => {
     };
     const focused = () => document.activeElement?.textContent?.trim();
 
-    return { fixture, changes, press, focused };
+    return { fixture, element, changes, press, focused, bringGroups };
   }
 
   it('takes out of the address what it can’t ask for', async () => {
@@ -60,6 +66,27 @@ describe('FilterBar', () => {
 
     await press('Remove filter: 2025');
     expect(focused()).toBe('Filters');
+  });
+
+  it('keeps what is chosen in the sheet when the groups are looked up again', async () => {
+    const { fixture, element, changes, press, bringGroups } = await bar(NO_FILTERS, true);
+
+    await press('Filters');
+    await press('2024');
+    bringGroups();
+    await fixture.whenStable();
+    element.querySelector<HTMLElement>('[data-show]')!.click();
+
+    expect(changes).toEqual([{ ...NO_FILTERS, year: ['2024'] }]);
+  });
+
+  it('changes nothing when the sheet is closed with the same choices', async () => {
+    const { element, changes, press } = await bar({ ...NO_FILTERS, year: ['2024'] }, true);
+
+    await press('Filters');
+    element.querySelector<HTMLElement>('[data-show]')!.click();
+
+    expect(changes).toEqual([]);
   });
 
   it('keeps the focus after Clear all and after closing the panel', async () => {

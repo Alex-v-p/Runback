@@ -29,6 +29,7 @@ import {
   STATE_LABELS,
   clearedFilters,
   isDay,
+  sameFilters,
   setRange,
   shownChips,
   toggleLength,
@@ -254,7 +255,12 @@ export class FilterPanel {
 
   protected show(): void {
     this.takeDays();
-    this.changed.emit(this.draft());
+
+    // The same filters again would only add a step to the browser's history.
+    if (!sameFilters(this.draft(), this.value())) {
+      this.changed.emit(this.draft());
+    }
+
     this.closed.emit();
   }
 

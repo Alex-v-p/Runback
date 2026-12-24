@@ -117,11 +117,14 @@ export class FilterBar {
 
   protected readonly open = signal(false);
 
-  protected readonly normal = computed(() =>
-    normalFilters(
-      this.value(),
-      this.groups().sources.map((source) => source.value),
-    ),
+  // Equal filters stay the same object, or new `groups` would undo what is chosen in the open sheet.
+  protected readonly normal = computed(
+    () =>
+      normalFilters(
+        this.value(),
+        this.groups().sources.map((source) => source.value),
+      ),
+    { equal: sameFilters },
   );
 
   protected readonly chips = computed(() => {
