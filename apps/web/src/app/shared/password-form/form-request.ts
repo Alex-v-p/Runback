@@ -164,8 +164,7 @@ export function createFormRequest<Result>(
   // Nobody can say whether an earlier try was saved, and the server can't be asked any more.
   let maybeSaved = false;
 
-  const contentsNow = () =>
-    options.savesNothing ? JSON.stringify(options.savesNothing()) : null;
+  const contentsNow = () => (options.savesNothing ? JSON.stringify(options.savesNothing()) : null);
 
   const startAnew = () => {
     number = newRequestNumber();
@@ -389,8 +388,7 @@ export function createFormRequest<Result>(
         .pipe(timeout(HEALTH_TIMEOUT_MS))
         .subscribe({
           next: () => !left && send(),
-          error: () =>
-            release({ kind: 'notReached', afterNoAnswer: open !== null || maybeSaved }),
+          error: () => release({ kind: 'notReached', afterNoAnswer: open !== null || maybeSaved }),
         });
     },
 
