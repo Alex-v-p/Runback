@@ -7,7 +7,7 @@ as a whole. It is the only place in `sources` that does so.
 Every move returns the ids it touched, so that undoing it takes back exactly those rows.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -104,6 +104,152 @@ def left_on(db: Session, content_id: UUID, current_content_id: UUID | None) -> O
         corrections=len(missed_groups)
         + (0 if recording is None else _count(db, GameRule, _rules_of(recording.id))),
     )
+
+
+def versions_with_work_left(db: Session, pairs: Collection[tuple[UUID, UUID]]) -> set[tuple[UUID, UUID]]:
+    """The `(earlier, current)` content pairs for which `left_on` finds something.
+
+    For lists: the number of queries does not grow with the number of pairs. Keep it in step with
+    `left_on`; a test compares the two.
+    """
+    if not pairs:
+        return set()
+
+    earlier = {old for old, _ in pairs}
+    contents = earlier | {current for _, current in pairs}
+    recordings = _recordings_of(db, contents)
+    recording_ids = {recording.id for recording in recordings.values()}
+    shown = _shown_recordings(db, {recordings[old].id for old in earlier if old in recordings})
+    moments = set(
+        db.scalars(
+            select(Moment.content_id).where(
+                Moment.content_id.in_(earlier),
+                Moment.deleted_at.is_(None),
+                or_(
+                    Moment.origin == "owner",
+                    exists().where(Bookmark.moment_id == Moment.id, Bookmark.deleted_at.is_(None)),
+                ),
+            )
+        )
+    )
+    pages = db.execute(
+        select(
+            Bookmark.content_id, Bookmark.entry_id, Bookmark.page_number, Bookmark.title, Bookmark.note
+        ).where(Bookmark.content_id.in_(contents), Bookmark.deleted_at.is_(None))
+    ).all()
+    marked_pages = {
+        (page.content_id, page.entry_id, page.page_number) for page in pages if page.page_number is not None
+    }
+    notes = db.execute(
+        select(Note.content_id, Note.recording_id).where(
+            Note.deleted_at.is_(None),
+            or_(
+                Note.content_id.in_(earlier),
+                and_(Note.content_id.is_(None), Note.recording_id.in_(recording_ids)),
+            ),
+        )
+    ).all()
+    noted_contents = {note.content_id for note in notes if note.content_id is not None}
+    noted_recordings = {note.recording_id for note in notes if note.content_id is None}
+    positions = set(
+        db.scalars(select(PlaybackPosition.content_id).where(PlaybackPosition.content_id.in_(contents)))
+    )
+    ruled = set(
+        db.scalars(
+            select(GameRule.recording_id).where(
+                GameRule.recording_id.in_(recording_ids), GameRule.revoked_at.is_(None)
+            )
+        )
+    )
+    found: set[tuple[UUID, UUID]] = set()
+
+    for old, current in pairs:
+        # As in `left_on`: work on a whole recording that a file still shows is not left behind.
+        recording = recordings.get(old)
+
+        if recording is not None and recording.id in shown:
+            recording = None
+
+        has_page = any(
+            page.content_id == old
+            and (
+                (current, page.entry_id, page.page_number) not in marked_pages
+                or page.title is not None
+                or page.note is not None
+            )
+            for page in pages
+        )
+        has_position = old in positions and current not in positions
+        has_work = old in moments or has_page or old in noted_contents or has_position
+
+        if recording is not None:
+            newer = recordings.get(current)
+            set_again = [] if newer is None else _owner_groups(newer)
+            has_work = (
+                has_work
+                or recording.id in noted_recordings
+                or recording.id in ruled
+                or any(group not in set_again for group in _owner_groups(recording))
+            )
+
+        if has_work:
+            found.add((old, current))
+
+    return found
+
+
+def _recordings_of(db: Session, content_ids: set[UUID]) -> dict[UUID, Recording]:
+    """As `_recording_of`, for many contents."""
+    rows = db.execute(
+        select(Rendition.content_id, Recording)
+        .join(Recording, Recording.id == Rendition.recording_id)
+        .where(Rendition.content_id.in_(content_ids))
+    ).all()
+    known = {recording.id: recording for _, recording in rows}
+
+    while missing := {
+        recording.merged_into_id
+        for recording in known.values()
+        if recording.merged_into_id is not None and recording.merged_into_id not in known
+    }:
+        found = db.scalars(select(Recording).where(Recording.id.in_(missing)))
+        known.update({recording.id: recording for recording in found})
+
+    kept: dict[UUID, Recording] = {}
+
+    for content_id, recording in rows:
+        while recording.merged_into_id is not None:
+            recording = known[recording.merged_into_id]
+
+        kept[content_id] = recording
+
+    return kept
+
+
+def _shown_recordings(db: Session, recording_ids: set[UUID]) -> set[UUID]:
+    """As `is_shown_by_a_file`, for many recordings."""
+    # Copies may still point at a recording that was merged into one of these.
+    root_of = {recording_id: recording_id for recording_id in recording_ids}
+    frontier = set(recording_ids)
+
+    while frontier:
+        rows = db.execute(
+            select(Recording.id, Recording.merged_into_id).where(Recording.merged_into_id.in_(frontier))
+        ).all()
+        frontier = {row.id for row in rows} - root_of.keys()
+        root_of.update({row.id: root_of[row.merged_into_id] for row in rows if row.id in frontier})
+
+    if not root_of:
+        return set()
+
+    is_held = exists().where(
+        Entry.content_id == Rendition.content_id,
+        Entry.presence == "present",
+        Entry.joined_into_id.is_(None),
+    )
+    held = db.scalars(select(Rendition.recording_id).where(Rendition.recording_id.in_(root_of), is_held))
+
+    return {root_of[recording_id] for recording_id in held}
 
 
 def count_pages_that_stay(db: Session, content_id: UUID, current_content_id: UUID) -> int:

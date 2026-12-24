@@ -9,9 +9,10 @@ the real file, within a time limit.
 
 import logging
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
@@ -22,13 +23,21 @@ from sqlalchemy.orm import Session
 
 from runback.core.errors import NotFound
 from runback.documents.models import DocumentInfo, DocumentReading, ImageInfo
+from runback.documents.service import UNPARSED_IMAGE_CODES
 from runback.media.models import MediaProbe
 from runback.sources.contracts import FileSource, FileSourceError
 from runback.sources.entries import real_path
 from runback.sources.models import ContentMatch, Dataset, Entry, EntryContent, Source, VersionAnswer
-from runback.sources.owner_data import left_on
-from runback.sources.questions import lost_entries, open_question
-from runback.sources.service import file_source, was_replaced
+from runback.sources.owner_data import versions_with_work_left
+from runback.sources.questions import lost_entries, open_question, unread_paths
+from runback.sources.service import (
+    FolderMarks,
+    file_source,
+    folder_marks,
+    folders_above,
+    is_left_out,
+    was_replaced,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +98,6 @@ READABLE_MEDIA_KINDS = ("video", "image", "pdf")
 
 # How long the real file gets to answer. A share that hangs would otherwise hold the request forever.
 READ_CHECK_SECONDS = 5.0
-# Checks that may wait for a share at once. Above this a file counts as away.
-MAX_WAITING_CHECKS = 16
 
 
 def in_order(states: Iterable[FileStateName]) -> tuple[FileStateName, ...]:
@@ -120,7 +127,8 @@ class FileStatus:
     # Its year looks different from before and the owner has not said yet what is true.
     waits_for_confirmation: bool = False
     missing_since: datetime | None = None
-    # Every other place the same bytes can be read from, the best first.
+    # Other places the same bytes can be read from, the best first. Only looked for while the file
+    # itself is away.
     copies: tuple[SameFile, ...] = ()
 
     @property
@@ -236,12 +244,16 @@ def kept_entry_id(db: Session, entry_id: UUID) -> UUID:
 
 def file_states(db: Session, entry_ids: Collection[UUID]) -> dict[UUID, FileStatus]:
     """The state of each file or folder, by the number asked for. Unknown numbers are left out."""
+    return _file_states(db, entry_ids, every_copy=False)
+
+
+def _file_states(db: Session, entry_ids: Collection[UUID], *, every_copy: bool) -> dict[UUID, FileStatus]:
     kept = kept_entry_ids(db, entry_ids)
 
     if not kept:
         return {}
 
-    facts = _load_facts(db, set(kept.values()))
+    facts = _load_facts(db, set(kept.values()), every_copy=every_copy)
     statuses = {entry_id: _status_of(facts, facts.places[entry_id]) for entry_id in set(kept.values())}
 
     return {requested: statuses[entry_id] for requested, entry_id in kept.items()}
@@ -266,21 +278,39 @@ class _Place:
 
 @dataclass(frozen=True)
 class _Question:
-    """The open question about a year: what a check did not find as it was."""
+    """The open question about a year. Nothing of such a year is saved until the owner answers."""
 
     lost: frozenset[UUID]
-    # Those of `lost` that are there with other bytes. Empty while the check does not keep them apart,
-    # and then they count as away.
+    # Those that are there with other bytes. Empty while the check does not keep them apart.
     changed: frozenset[UUID]
+    # Every known entry that the check did not see as it was: `lost`, and those that moved or were never
+    # identified. None while the check does not keep it, and then nothing is proven to be there.
+    displaced: frozenset[UUID] | None
+    # What the check could not read, relative to the source; "this folder" for all of it.
+    unread: tuple[str, ...]
+
+    def is_in_doubt(self, entry: Entry) -> bool:
+        """Whether the file may not be there."""
+        if entry.id in self.changed:
+            return False
+
+        if self.displaced is None or entry.id in self.displaced | self.lost:
+            return True
+
+        path = entry.relative_path
+
+        return any(
+            unread == "this folder" or path == unread or path.startswith(f"{unread}/")
+            for unread in self.unread
+        )
 
 
 @dataclass
 class _Facts:
     places: dict[UUID, _Place]
-    # Places of the same bytes, by content.
-    others: dict[UUID, list[_Place]]
-    # Keys of `(source_id, relative_path)`.
-    left_out_folders: set[tuple[UUID, str]]
+    # Places that can stand in for the same bytes, by content.
+    others: dict[UUID, tuple[SameFile, ...]]
+    marks: FolderMarks
     questions: dict[UUID, _Question | None]
     probes: dict[UUID, MediaProbe]
     images: dict[UUID, ImageInfo]
@@ -296,7 +326,7 @@ def _status_of(facts: _Facts, place: _Place) -> FileStatus:
     entry = place.entry
     states, question = _place_states(facts, place)
     change: Change | None = None
-    waits = question is not None and entry.id in question.lost
+    waits = question is not None and (entry.id in question.changed or question.is_in_doubt(entry))
 
     if entry.hidden_at is not None:
         states.add("hidden")
@@ -309,7 +339,7 @@ def _status_of(facts: _Facts, place: _Place) -> FileStatus:
 
         change = _change_of(facts, entry)
 
-        if change is not None or (waits and question is not None and entry.id in question.changed):
+        if change is not None or (question is not None and entry.id in question.changed):
             states.add("file_changed")
 
     status = FileStatus(
@@ -320,10 +350,12 @@ def _status_of(facts: _Facts, place: _Place) -> FileStatus:
         missing_since=entry.missing_since if entry.presence == "missing" else None,
     )
 
-    if entry.content_id is None:
+    if entry.content_id not in facts.others:
         return status
 
-    return replace(status, copies=_copies_of(facts, entry))
+    copies = tuple(copy for copy in facts.others[entry.content_id] if copy.entry_id != entry.id)
+
+    return replace(status, copies=copies)
 
 
 def _place_states(facts: _Facts, place: _Place) -> tuple[set[FileStateName], _Question | None]:
@@ -336,19 +368,27 @@ def _place_states(facts: _Facts, place: _Place) -> tuple[set[FileStateName], _Qu
     if source.removed_at is not None:
         states.add("source_removed")
 
-    if _is_left_out(facts, place):
+    if is_left_out(entry, dataset, facts.marks):
         states.add("left_out")
 
-    if "denied" in healths or entry.access == "denied":
+    above = folders_above(entry)
+
+    if "denied" in healths or entry.access == "denied" or facts.marks.denied.intersection(above):
         states.add("not_allowed")
+
+    # Below a folder that can't be read nobody knows what is there.
+    is_unreadable_folder = entry.kind == "directory" and entry.access == "unreadable"
+
+    if is_unreadable_folder or facts.marks.unreadable.intersection(above):
+        states.add("cant_be_reached")
 
     if not source.enabled or "offline" in healths or source.health == "unverified":
         states.add("cant_be_reached")
     elif dataset.health == "unverified":
         question = facts.questions.get(dataset.id)
 
-        # Without a question nobody knows what is there. With one, only what was not found as it was.
-        if question is None or (entry.id in question.lost and entry.id not in question.changed):
+        # Without a question nobody knows what is there.
+        if question is None or question.is_in_doubt(entry):
             states.add("cant_be_reached")
     elif dataset.health == "unknown":
         states.add("not_checked_yet")
@@ -358,20 +398,6 @@ def _place_states(facts: _Facts, place: _Place) -> tuple[set[FileStateName], _Qu
         states.add("no_longer_in_folder")
 
     return states, question
-
-
-def _is_left_out(facts: _Facts, place: _Place) -> bool:
-    entry = place.entry
-
-    if entry.access == "excluded" or entry.left_out_at or place.dataset.left_out_at:
-        return True
-
-    parts = entry.relative_path.split("/")
-
-    return any(
-        (entry.source_id, "/".join(parts[:length])) in facts.left_out_folders
-        for length in range(1, len(parts))
-    )
 
 
 def _content_states(facts: _Facts, entry: Entry) -> set[FileStateName]:
@@ -413,6 +439,10 @@ def _content_states(facts: _Facts, entry: Entry) -> set[FileStateName]:
     if read.state == "ok":
         return set()
 
+    # Too large to read is not damaged: the browser may still show it (rule 28).
+    if entry.media_kind == "image" and read.error_code in UNPARSED_IMAGE_CODES:
+        return set()
+
     return {"locked"} if read.state == "locked" else {"couldnt_be_read"}
 
 
@@ -427,60 +457,56 @@ def _change_of(facts: _Facts, entry: Entry) -> Change | None:
     return "looked_at" if entry.id in facts.marks_left else None
 
 
-def _copies_of(facts: _Facts, entry: Entry) -> tuple[SameFile, ...]:
-    assert entry.content_id is not None
-    found: list[_Place] = []
+def _copies_of_contents(facts: _Facts, content_ids: set[UUID], places: list[_Place]) -> None:
+    """For each content, the places that can stand in. Each place is judged once."""
+    found: dict[UUID, list[_Place]] = defaultdict(list)
 
-    for place in facts.others.get(entry.content_id, ()):
-        states, _question = _place_states(facts, place)
+    for place in places:
+        if _can_stand_in(facts, place):
+            assert place.entry.content_id is not None
+            found[place.entry.content_id].append(place)
 
-        if place.entry.id != entry.id and not states & NO_DOWNLOAD:
-            found.append(place)
-
-    found.sort(key=lambda place: (place.entry.hidden_at is not None, place.entry.id))
-
-    return tuple(
-        SameFile(
-            entry_id=place.entry.id,
-            source_id=place.source.id,
-            source_name=place.source.display_name,
-            folder=place.entry.relative_path.rpartition("/")[0],
+    for content_id in content_ids:
+        best_first = sorted(
+            found[content_id], key=lambda place: (place.entry.hidden_at is not None, place.entry.id)
         )
-        for place in found
-    )
+        facts.others[content_id] = tuple(
+            SameFile(
+                entry_id=place.entry.id,
+                source_id=place.source.id,
+                source_name=place.source.display_name,
+                folder=place.entry.relative_path.rpartition("/")[0],
+            )
+            for place in best_first
+        )
 
 
-# ---------------------------------------------------------------- loading, in as few queries as possible
+def _can_stand_in(facts: _Facts, place: _Place) -> bool:
+    """By its place and by the file itself: it must be certain to hold these bytes and to be readable."""
+    entry = place.entry
+
+    if entry.access != "ok" or entry.stability == "growing":
+        return False
+
+    states, question = _place_states(facts, place)
+
+    if question is not None and entry.id in question.lost | question.changed:
+        return False
+
+    return not states & NO_DOWNLOAD
 
 
-def _load_facts(db: Session, entry_ids: set[UUID]) -> _Facts:
+def _load_facts(db: Session, entry_ids: set[UUID], *, every_copy: bool) -> _Facts:
     places = {place.entry.id: place for place in _load_places(db, Entry.id.in_(entry_ids))}
     entries = [place.entry for place in places.values()]
     content_ids = {entry.content_id for entry in entries if entry.content_id is not None}
-    others: dict[UUID, list[_Place]] = defaultdict(list)
-
-    if content_ids:
-        same_bytes = _load_places(
-            db,
-            Entry.content_id.in_(content_ids),
-            Entry.presence == "present",
-            Entry.joined_into_id.is_(None),
-            Entry.set_aside_at.is_(None),
-        )
-
-        for place in same_bytes:
-            assert place.entry.content_id is not None
-            others[place.entry.content_id].append(place)
-
-    every_place = [*places.values(), *(place for found in others.values() for place in found)]
-    waiting = {place.dataset.id for place in every_place if place.dataset.health == "unverified"}
     replaced = _load_replaced(db, entries)
 
-    return _Facts(
+    facts = _Facts(
         places=places,
-        others=others,
-        left_out_folders=_load_left_out_folders(db, {place.source.id for place in every_place}),
-        questions={dataset_id: _load_question(db, dataset_id) for dataset_id in waiting},
+        others={},
+        marks=folder_marks(db),
+        questions=_load_questions(db, places.values()),
         probes={row.content_id: row for row in _rows_of(db, MediaProbe, content_ids)},
         images={row.content_id: row for row in _rows_of(db, ImageInfo, content_ids)},
         documents={row.content_id: row for row in _rows_of(db, DocumentInfo, content_ids)},
@@ -502,6 +528,40 @@ def _load_facts(db: Session, entry_ids: set[UUID]) -> _Facts:
             )
         ),
     )
+    _load_copies(db, facts, every_copy=every_copy)
+
+    return facts
+
+
+def _load_copies(db: Session, facts: _Facts, *, every_copy: bool) -> None:
+    """Only for files that are away, so that a healthy page loads none."""
+    wanted = {
+        place.entry.content_id
+        for place in facts.places.values()
+        if place.entry.content_id is not None
+        # Empty files are all alike.
+        and place.entry.size_bytes != 0
+        and (every_copy or _place_states(facts, place)[0] & AWAY)
+    }
+
+    if not wanted:
+        return
+
+    places = _load_places(
+        db,
+        Entry.content_id.in_(wanted),
+        Entry.presence == "present",
+        Entry.joined_into_id.is_(None),
+        Entry.set_aside_at.is_(None),
+    )
+    facts.questions.update(_load_questions(db, places))
+    _copies_of_contents(facts, wanted, places)
+
+
+def _load_questions(db: Session, places: Iterable[_Place]) -> dict[UUID, _Question | None]:
+    waiting = {place.dataset.id for place in places if place.dataset.health == "unverified"}
+
+    return {dataset_id: _load_question(db, dataset_id) for dataset_id in waiting}
 
 
 def _load_places(db: Session, *conditions: object) -> list[_Place]:
@@ -535,25 +595,22 @@ def _rows_of[Row: (MediaProbe, ImageInfo, DocumentInfo, DocumentReading)](
     return list(db.scalars(select(model).where(model.content_id.in_(content_ids))))
 
 
-def _load_left_out_folders(db: Session, source_ids: set[UUID]) -> set[tuple[UUID, str]]:
-    rows = db.execute(
-        select(Entry.source_id, Entry.relative_path).where(
-            Entry.source_id.in_(source_ids), Entry.kind == "directory", Entry.left_out_at.is_not(None)
-        )
-    )
-
-    return {(source_id, path) for source_id, path in rows}
-
-
 def _load_question(db: Session, dataset_id: UUID) -> _Question | None:
     run = open_question(db, dataset_id)
 
     if run is None:
         return None
 
-    changed = frozenset(UUID(entry_id) for entry_id in (run.detail or {}).get("changed", ()))
+    # BE4a: "changed" and "displaced" are not stored yet.
+    detail = run.detail or {}
+    displaced = detail.get("displaced")
 
-    return _Question(lost_entries(run), changed)
+    return _Question(
+        lost=lost_entries(run),
+        changed=frozenset(UUID(entry_id) for entry_id in detail.get("changed", ())),
+        displaced=None if displaced is None else frozenset(UUID(entry_id) for entry_id in displaced),
+        unread=tuple(unread_paths(run)),
+    )
 
 
 def _load_replaced(db: Session, entries: list[Entry]) -> dict[UUID, list[UUID]]:
@@ -578,26 +635,27 @@ def _load_marks_left(db: Session, places: dict[UUID, _Place], replaced: dict[UUI
     if not replaced:
         return set()
 
-    answered = set(
-        db.execute(
+    answered = {
+        (row.entry_id, row.content_id)
+        for row in db.execute(
             select(VersionAnswer.entry_id, VersionAnswer.content_id).where(
                 VersionAnswer.entry_id.in_(replaced)
             )
-        ).tuples()
-    )
-    marks_left: set[UUID] = set()
+        )
+    }
+    open_versions: dict[UUID, list[tuple[UUID, UUID]]] = {}
 
-    # Few files were ever replaced, so a look at each is cheap enough.
     for entry_id, content_ids in replaced.items():
         current = places[entry_id].entry.content_id
 
-        if current is not None and any(
-            (entry_id, content_id) not in answered and left_on(db, content_id, current)
-            for content_id in content_ids
-        ):
-            marks_left.add(entry_id)
+        if current is not None:
+            open_versions[entry_id] = [
+                (content_id, current) for content_id in content_ids if (entry_id, content_id) not in answered
+            ]
 
-    return marks_left
+    with_work = versions_with_work_left(db, {pair for pairs in open_versions.values() for pair in pairs})
+
+    return {entry_id for entry_id, pairs in open_versions.items() if with_work.intersection(pairs)}
 
 
 # ---------------------------------------------------------------- may this file be read now
@@ -620,13 +678,18 @@ class ReadAnswer:
 def may_read(db: Session, entry_id: UUID) -> ReadAnswer:
     """Whether the bytes can be read right now. Download asks this before anything else.
 
-    A place that is known to be away is not touched. Everything else is looked at on the real file,
-    which never takes longer than `READ_CHECK_SECONDS`.
-    """
-    status = file_status(db, entry_id)
-    entry = db.get_one(Entry, status.entry_id)
+    A place that is known to be away is not touched. Everything else is looked at on the real file, and
+    all looks together take no longer than `READ_CHECK_SECONDS`.
 
-    if entry.kind != "file":
+    Ends the transaction of `db` before it waits, so that a slow share holds no database connection.
+    Call it before any change, and ask `db` nothing afterwards.
+    """
+    # Every copy: the file may turn out to be gone on the real share.
+    statuses = _file_states(db, [entry_id], every_copy=True)
+    status = statuses.get(entry_id)
+    entry = None if status is None else db.get_one(Entry, status.entry_id)
+
+    if status is None or entry is None or entry.kind != "file":
         raise NotFound("This file does not exist.", code="file_not_found")
 
     refusal = ReadAnswer(
@@ -651,46 +714,66 @@ def may_read(db: Session, entry_id: UUID) -> ReadAnswer:
     if not away:
         candidates.insert(0, entry.id)
 
+    looks = _prepare_looks(db, candidates)
+    db.commit()
+
     reason = away[0] if away else None
     change = status.change
+    until = time.monotonic() + READ_CHECK_SECONDS
 
-    for candidate_id in candidates:
-        problem = _look_at(db, candidate_id)
+    for position, look in enumerate(looks):
+        # An equal share of what is left, so that a file that hangs still leaves time for its copy.
+        seconds = max(until - time.monotonic(), 0) / (len(looks) - position)
+        problem = _within_time_limit(look.root_path, look.check, seconds)
 
         if problem is None:
-            return replace(refusal, may_read=True, from_entry_id=candidate_id)
+            return replace(refusal, may_read=True, from_entry_id=look.entry_id)
+
+        is_own_file = look.entry_id == refusal.entry_id
+
+        # Other bytes at the same path are not stood in for: rule 41 names only away, refused and gone.
+        if is_own_file and problem == "file_changed":
+            return replace(refusal, reason=problem, change="not_looked_at")
 
         # The first problem met is that of the file itself.
         if reason is None:
             reason = problem
-            change = "not_looked_at" if problem == "file_changed" else change
 
     return replace(refusal, reason=reason, change=change)
 
 
-def _look_at(db: Session, entry_id: UUID) -> FileStateName | None:
-    """What keeps this one place from being read now, or None."""
-    entry, source, dataset = db.execute(
-        select(Entry, Source, Dataset)
-        .join(Source, Source.id == Entry.source_id)
-        .join(Dataset, Dataset.id == Entry.dataset_id)
-        .where(Entry.id == entry_id)
-    ).one()
+@dataclass(frozen=True)
+class _Look:
+    """One look at a real file, with all it needs, so that it never touches the database."""
+
+    entry_id: UUID
+    # The source it is on: a share that hangs, hangs as a whole.
+    root_path: str
+    check: Callable[[], FileStateName | None]
+
+
+def _prepare_looks(db: Session, entry_ids: list[UUID]) -> list[_Look]:
+    rows = db.execute(
+        select(Entry, Source).join(Source, Source.id == Entry.source_id).where(Entry.id.in_(entry_ids))
+    )
+    found = {entry.id: (entry, source) for entry, source in rows}
+
+    return [_look_at(*found[entry_id]) for entry_id in entry_ids]
+
+
+def _look_at(entry: Entry, source: Source) -> _Look:
     files = file_source(source)
     path = real_path(entry)
-    year_folder = dataset.relative_path
-
-    # Loaded here: the thread must not use the session.
     size_bytes, modified_at = entry.size_bytes, entry.modified_at
 
     def check() -> FileStateName | None:
-        return _check_file(files, path, year_folder, size_bytes, modified_at)
+        return _check_file(files, path, size_bytes, modified_at)
 
-    return _within_time_limit(source.root_path, check)
+    return _Look(entry.id, source.root_path, check)
 
 
 def _check_file(
-    files: FileSource, path: str, year_folder: str, size_bytes: int | None, modified_at: datetime | None
+    files: FileSource, path: str, size_bytes: int | None, modified_at: datetime | None
 ) -> FileStateName | None:
     try:
         facts = files.stat(path)
@@ -701,10 +784,9 @@ def _check_file(
         if error.code in ("denied", "unsafe"):
             return "not_allowed"
 
-        # A mount that is gone leaves an empty folder, in which every file seems deleted.
-        is_there = all(files.check(folder).state == "healthy" for folder in ("", year_folder))
-
-        return "no_longer_in_folder" if error.code == "missing" and is_there else "cant_be_reached"
+        # Never "gone": a mount that is away, or another disk in its place, makes every file seem
+        # deleted. Only a complete check may say so.
+        return "cant_be_reached"
 
     if was_replaced(facts, size_bytes, modified_at):
         return "file_changed"
@@ -712,40 +794,61 @@ def _check_file(
     return None
 
 
-_waiting_slots = threading.BoundedSemaphore(MAX_WAITING_CHECKS)
-# By source: a check that ran out of time and has not come back.
-_hung_checks: dict[str, threading.Thread] = {}
+@dataclass
+class _Running:
+    """The one look that a source may have at a time."""
+
+    overdue_at: float
+    done: threading.Event = field(default_factory=threading.Event)
+    answer: FileStateName | None = "cant_be_reached"
 
 
-def _within_time_limit(root_path: str, check: Callable[[], FileStateName | None]) -> FileStateName | None:
-    """A call to a share that hangs can't be interrupted, so it runs in a thread that may be left behind."""
-    hung = _hung_checks.get(root_path)
+_checks_lock = threading.Lock()
+# By source: the latest look, running or done.
+_checks: dict[str, _Running] = {}
 
-    # Asking a share that still hasn't answered would only leave one more thread behind.
-    if hung is not None and hung.is_alive():
+
+def _within_time_limit(
+    root_path: str, check: Callable[[], FileStateName | None], seconds: float
+) -> FileStateName | None:
+    """A call to a share that hangs can't be interrupted, so it runs in a thread that may be left behind.
+
+    A source never has more than one such thread, and none takes anything from another source.
+    """
+    until = time.monotonic() + seconds
+
+    while True:
+        with _checks_lock:
+            running = _checks.get(root_path)
+
+            if running is None or running.done.is_set():
+                mine = _Running(overdue_at=time.monotonic() + READ_CHECK_SECONDS)
+                _checks[root_path] = mine
+                _start(mine, check)
+                break
+
+        now = time.monotonic()
+
+        # A look that has had its time and still runs is hanging: nobody waits for it.
+        if now >= min(until, running.overdue_at):
+            return "cant_be_reached"
+
+        running.done.wait(min(until, running.overdue_at) - now)
+
+    if not mine.done.wait(max(until - time.monotonic(), 0)):
         return "cant_be_reached"
 
-    if not _waiting_slots.acquire(blocking=False):
-        return "cant_be_reached"
+    return mine.answer
 
-    answers: list[FileStateName | None] = []
 
+def _start(running: _Running, check: Callable[[], FileStateName | None]) -> None:
     def run() -> None:
         try:
-            answers.append(check())
+            running.answer = check()
         except Exception as error:
             # Only the kind: the message may hold a path of the NAS.
             logger.warning("A check whether a file can be read failed: %s", type(error).__name__)
         finally:
-            _waiting_slots.release()
+            running.done.set()
 
-    thread = threading.Thread(target=run, name="read-check", daemon=True)
-    thread.start()
-    thread.join(READ_CHECK_SECONDS)
-
-    if thread.is_alive():
-        _hung_checks[root_path] = thread
-
-        return "cant_be_reached"
-
-    return answers[0] if answers else "cant_be_reached"
+    threading.Thread(target=run, name="read-check", daemon=True).start()

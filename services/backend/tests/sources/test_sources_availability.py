@@ -202,12 +202,18 @@ def test_a_folder_that_was_left_out_covers_what_is_below_it(library: Library):
 # ---------------------------------------------------------------- a year that waits for the owner
 
 
-def _ask_about_the_year(library: Library, lost: list[Entry], changed: list[Entry]) -> None:
+def _ask_about_the_year(
+    library: Library, lost: list[Entry], changed: list[Entry], *, keeps_displaced: bool = True
+) -> None:
     library.dataset.health = "unverified"
     detail = {
         "lost": [str(entry.id) for entry in lost],
         "changed": [str(entry.id) for entry in changed],
     }
+
+    if keeps_displaced:
+        detail["displaced"] = [str(entry.id) for entry in lost]
+
     library.db.add(
         ScanRun(
             dataset_id=library.dataset.id,
@@ -217,6 +223,13 @@ def _ask_about_the_year(library: Library, lost: list[Entry], changed: list[Entry
             detail=detail,
         )
     )
+
+
+def test_in_a_waiting_year_without_the_list_of_what_was_seen_everything_is_away(library: Library):
+    library.build.video(library.source, "2024/Terraria/Run A/Session 3.mp4")
+    _ask_about_the_year(library, lost=[], changed=[], keeps_displaced=False)
+
+    assert library.status().states == ("cant_be_reached",)
 
 
 def test_in_a_waiting_year_what_is_not_there_is_away_and_the_rest_works(library: Library):
@@ -423,11 +436,11 @@ def share(db: Session, stores: Path) -> Share:
 
 @pytest.fixture(autouse=True)
 def no_hung_checks() -> Iterator[None]:
-    states._hung_checks.clear()
+    states._checks.clear()
 
     yield
 
-    states._hung_checks.clear()
+    states._checks.clear()
 
 
 def test_a_file_that_is_there_may_be_read(share: Share):
@@ -444,11 +457,11 @@ def test_a_file_that_was_replaced_since_the_check_may_not(share: Share):
     assert (answer.may_read, answer.reason, answer.change) == (False, "file_changed", "not_looked_at")
 
 
-def test_a_file_that_is_gone_since_the_check(share: Share):
+def test_a_file_that_is_gone_since_the_check_counts_as_away(share: Share):
     share.path(share.entry).unlink()
     (share.path(share.entry).parent / "other.txt").touch()
 
-    assert share.ask().reason == "no_longer_in_folder"
+    assert share.ask().reason == "cant_be_reached"
 
 
 def test_an_empty_share_does_not_say_the_file_is_gone(share: Share):

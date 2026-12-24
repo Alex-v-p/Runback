@@ -39,38 +39,66 @@ def availability() -> ColumnElement[str]:
     def when(condition: ColumnElement[bool], state: Availability) -> tuple[Any, Any]:
         return condition, literal(state, String)
 
-    # The order of rule 23, which `sources.availability` gives per file: what the owner left out, then
-    # the place, then the file. A place that is away never reads as gone.
+    is_left_out = or_(
+        Entry.access == "excluded",
+        Entry.left_out_at.is_not(None),
+        func.coalesce(FolderDataset.left_out_at, Dataset.left_out_at).is_not(None),
+    )
+    folder = aliased(Entry, name="marked_folder")
+    is_refusing = folder.presence == "present"
+
+    # The order of rule 23, which `sources.availability` gives per file: what the owner switched off,
+    # then the place, then the file. A place that is away never reads as gone.
     return case(
-        when(_is_left_out(), "excluded"),
-        when((Source.health == "denied") | (health == "denied") | (Entry.access == "denied"), "no_access"),
-        when(~Source.enabled | (Source.health == "offline") | (health == "offline"), "offline"),
+        # A source that is no longer used never counts as available.
+        when(
+            Source.removed_at.is_not(None)
+            | is_left_out
+            | _is_below(folder, folder.left_out_at.is_not(None) | (folder.access == "excluded")),
+            "excluded",
+        ),
+        when(
+            (Source.health == "denied")
+            | (health == "denied")
+            | (Entry.access == "denied")
+            | _is_below(folder, is_refusing & (folder.access == "denied")),
+            "no_access",
+        ),
+        when(
+            ~Source.enabled
+            | (Source.health == "offline")
+            | (health == "offline")
+            | _is_below(folder, is_refusing & (folder.access == "unreadable")),
+            "offline",
+        ),
         # A source as a whole is only "unknown" until its first check; its datasets say the rest.
         when((Source.health == "unverified") | health.in_(["unverified", "unknown"]), "not_checked"),
         when(Entry.presence == "missing", "missing"),
         when(Entry.stability == "growing", "growing"),
         when(Entry.access == "unreadable", "unreadable"),
+        # Its bytes are not known: new, or replaced and not looked at.
+        when((Entry.kind == "file") & Entry.content_id.is_(None), "not_checked"),
         else_=literal("available", String),
     )
 
 
-def _is_left_out() -> ColumnElement[bool]:
-    """By itself, with its year, or with a folder above it."""
-    folder = aliased(Entry, name="left_out_folder")
-    # Read once for the whole query: the owner leaves out few folders.
-    below_left_out = func.array(
-        select(cast(folder.source_id, String) + "/" + folder.relative_path + "/")
-        .where(folder.kind == "directory", folder.left_out_at.is_not(None))
+def _is_below(folder: Any, is_marked: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether a folder above the entry has the mark."""
+    # The folder's path with the source before it and a slash after it, also for the top of a source.
+    prefix = case(
+        (folder.relative_path == "", cast(folder.source_id, String) + "/"),
+        else_=cast(folder.source_id, String) + "/" + folder.relative_path + "/",
+    )
+    # An array, so that PostgreSQL reads the folders once for the whole query. Few are marked.
+    marked = func.array(
+        select(prefix)
+        .where(folder.kind == "directory", folder.joined_into_id.is_(None), is_marked)
         .scalar_subquery()
     )
     own_path = cast(Entry.source_id, String) + "/" + Entry.relative_path
 
-    return or_(
-        Entry.access == "excluded",
-        Entry.left_out_at.is_not(None),
-        func.coalesce(FolderDataset.left_out_at, Dataset.left_out_at).is_not(None),
-        own_path.op("^@")(any_(below_left_out)),
-    )
+    # The top of a source is not below itself.
+    return (Entry.relative_path != "") & own_path.op("^@")(any_(marked))
 
 
 def removed_sources() -> Any:

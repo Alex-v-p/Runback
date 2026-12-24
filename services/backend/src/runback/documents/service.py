@@ -24,7 +24,7 @@ from runback.documents.recognition import recognise_text
 from runback.documents.work import ReadPayload, queue_reading
 from runback.sources.contracts import ContentHandle, ContentUnavailable, FileSourceError
 from runback.sources.models import Content, Dataset, Entry, Source
-from runback.sources.service import REASON_BY_FILE_ERROR, open_content
+from runback.sources.service import REASON_BY_FILE_ERROR, is_switched_off, open_content
 
 __all__ = [
     "Availability",
@@ -41,6 +41,9 @@ __all__ = [
 ]
 
 Availability = Literal["available", "offline", "denied", "missing", "changed", "unreadable", "unknown"]
+
+# Read errors of a picture that may still open in the browser (rule 28): it is not "Couldn't be read".
+UNPARSED_IMAGE_CODES = ("too_large", "too_slow", "stopped")
 
 UNAVAILABLE_ERRORS: dict[str, tuple[int, str]] = {
     "offline": (503, "The folder with this file is offline."),
@@ -87,6 +90,9 @@ def find_entry(db: Session, entry_id: UUID) -> Entry:
 
 def open_original(db: Session, entry: Entry) -> ContentHandle:
     """An available location with the entry's bytes. Raises an `AppError` that says why not."""
+    if is_switched_off(db, entry):
+        raise _cannot_open("denied")
+
     if entry.content_id is None:
         reason: str = _entry_availability(db, entry)
         reason = "unknown" if reason == "available" else reason
@@ -107,6 +113,9 @@ def open_file(handle: ContentHandle) -> BinaryIO:
 
 
 def describe_availability(db: Session, entry: Entry) -> Availability:
+    if is_switched_off(db, entry):
+        return "denied"
+
     if entry.content_id is None:
         return _entry_availability(db, entry)
 
