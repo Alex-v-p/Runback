@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.activity.models import ActivityEvent
-from runback.activity.service import OWNER
+from runback.activity.service import OWNER, record
 from runback.core import clock
 from runback.games.decisions import (
     CorrectionTarget,
@@ -134,6 +134,115 @@ def test_undo_of_a_date_also_brings_back_which_answer_it_was(library: Library, d
     db.refresh(recording)
 
     assert (recording.date_answer, recording.date_answered_at) == ("confirmed", answered_at)
+
+
+def test_undo_of_a_first_date_leaves_no_answer(library: Library, db: Session):
+    video = library.file("2024/Hades/2024-03-14 20-11-03.mp4")
+    library.refresh()
+    recording = library.recording(video)
+
+    # Confirmed, and another date.
+    for value in (datetime(2024, 3, 14), datetime(2020, 1, 1)):
+        saved = set_recording_date(db, recording.id, value, "day", actor=OWNER)
+        changes = event_of(db, saved).changes or {}
+        assert [changes[name]["before"] for name in ("date_answer", "date_answered_at")] == [None, None]
+
+        undo(db, saved.event_id)
+        db.refresh(recording)
+
+        assert recording.recorded_origin != "owner"
+        assert (recording.date_answer, recording.date_answered_at) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("value", "answer"), [(datetime(2024, 3, 14), "confirmed"), (datetime(2020, 1, 1), "chosen")]
+)
+def test_undo_of_back_to_automatic_brings_the_answer_back(library: Library, db: Session, value, answer):
+    video = library.file("2024/Hades/2024-03-14 20-11-03.mp4")
+    library.refresh()
+    recording = library.recording(video)
+    set_recording_date(db, recording.id, value, "day", actor=OWNER)
+    answered_at = recording.date_answered_at
+    cleared = clear_recording_date(db, recording.id, actor=OWNER)
+    db.refresh(recording)
+    assert (recording.date_answer, recording.date_answered_at) == (None, None)
+
+    undo(db, cleared.event_id)
+    db.refresh(recording)
+
+    assert (recording.recorded_local, recording.recorded_origin) == (value, "owner")
+    assert (recording.date_answer, recording.date_answered_at) == (answer, answered_at)
+
+
+def date_event(db: Session, recording_id: UUID, action: str, changes: dict) -> UUID:
+    """As it was written before: with a wrong answer of then, or without any."""
+    event = record(
+        db,
+        actor=OWNER,
+        action=action,
+        target_type="recording",
+        target_id=recording_id,
+        summary="Date",
+        changes=changes,
+        source="library",
+    )
+
+    return event.id
+
+
+def test_older_events_about_a_date_can_be_undone(library: Library, db: Session):
+    video = library.file("2024/Hades/2024-03-14 20-11-03.mp4")
+    library.refresh()
+    recording = library.recording(video)
+    set_recording_date(db, recording.id, datetime(2024, 3, 14), "day", actor=OWNER)
+    answered_at = recording.date_answered_at
+    assert answered_at is not None
+    own = {"local": "2024-03-14T00:00:00", "precision": "day"}
+    wrong = date_event(
+        db,
+        recording.id,
+        "recording.date_set",
+        {
+            "own_date": {"before": None, "after": own},
+            "date_answer": {"before": "chosen", "after": "confirmed"},
+        },
+    )
+
+    undo(db, wrong)
+    db.refresh(recording)
+    assert (recording.date_answer, recording.date_answered_at) == (None, None)
+
+    without = date_event(
+        db, recording.id, "recording.date_cleared", {"own_date": {"before": own, "after": None}}
+    )
+    undo(db, without)
+    db.refresh(recording)
+    assert (recording.recorded_origin, recording.date_answer) == ("owner", "chosen")
+
+
+def test_joining_and_its_undo_carry_the_answer_about_the_date(library: Library, db: Session):
+    original = library.file("2024/Hades/a.mp4", seconds=60)
+    copy = library.file("2024/Hades/Mobile/a.mp4", seconds=60)
+    library.refresh()
+    kept, joined = library.recording(original), library.recording(copy)
+    set_recording_date(db, joined.id, datetime(2024, 3, 14), "day", actor=OWNER)
+    joined.date_answer = "confirmed"
+    db.flush()
+    answered_at = joined.date_answered_at
+    [pair_id] = library.candidate_ids()
+
+    accepted = accept_pairs(db, [AcceptedPair(pair_id)])
+    shown = library.recording(original)
+    assert (shown.date_answer, shown.date_answered_at) == ("confirmed", answered_at)
+
+    undo(db, accepted.event_id)
+
+    for recording in (kept, joined):
+        db.refresh(recording)
+
+    dated, plain = (joined, kept) if joined.recorded_origin == "owner" else (kept, joined)
+    assert (dated.date_answer, dated.date_answered_at) == ("confirmed", answered_at)
+    assert (plain.date_answer, plain.date_answered_at) == (None, None)
 
 
 def test_the_no_of_the_owner_is_a_refusal_that_can_be_undone(library: Library, db: Session):
