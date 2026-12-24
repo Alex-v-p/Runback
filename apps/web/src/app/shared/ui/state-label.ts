@@ -37,7 +37,7 @@ export class StateLabel {
 
     switch (this.look()) {
       case 'plate':
-        return `${base} rounded-tick bg-plate-label px-2 py-0.5 text-plate text-on-picture`;
+        return `${base} rounded-tick bg-plate-label px-2 py-0.5 text-badge text-on-picture`;
       case 'solid':
         return `${base} rounded-tick px-2 py-0.5 text-small font-state ${TONE_TEXT[tone]} ${TONE_GROUND[tone]}`;
       case 'plain':

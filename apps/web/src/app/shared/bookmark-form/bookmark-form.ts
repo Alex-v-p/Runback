@@ -15,11 +15,12 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { tap } from 'rxjs';
+import { Observable, catchError, map, of, timeout } from 'rxjs';
 
 import type { Address } from '../../core/addresses/addresses';
 import { ApiClient } from '../../core/api/api-client';
-import { ApiError } from '../../core/api/api-error';
+import { ApiError, NO_ANSWER } from '../../core/api/api-error';
+import { EarlierTry, earlierTryIn } from '../../core/api/change';
 import type { components } from '../../core/api/generated/schema';
 import { UNREACHABLE_REASON } from '../../core/availability/reasons';
 import { Drafts } from '../../core/drafts/drafts';
@@ -49,6 +50,8 @@ import {
 
 type BookmarkChange = components['schemas']['BookmarkChange'];
 
+type BookmarkPage = components['schemas']['Page_LibraryBookmark_'];
+
 interface Text {
   title: string;
   note: string;
@@ -59,6 +62,11 @@ const UNSAVED_LINE = 'The changes to this bookmark are not saved.';
 const REMOVED_ELSEWHERE = 'This bookmark was removed on another device.';
 
 const AWAY_TEXT = 'Runback can’t be reached. What you typed stays here.';
+
+const LOOK_TIMEOUT_MS = 10_000;
+
+// The newest come first, so a bookmark that was just made is among them.
+const LOOK_AT_MOST = 200;
 
 const NOTE_LINES = 3;
 
@@ -168,6 +176,9 @@ export class BookmarkForm implements OnInit {
 
   private sent: Text = { title: '', note: '' };
 
+  /** What was sent and is or may be saved: then `stored` may be older than what the server has. */
+  private readonly unsettled = signal<Text | null>(null);
+
   protected readonly unsavedLine = UNSAVED_LINE;
 
   protected readonly heading = computed(() => formHeading(this.subject()));
@@ -188,7 +199,7 @@ export class BookmarkForm implements OnInit {
 
   /** Nothing to save: an existing one that is unchanged, or a text that is too long. */
   protected readonly nothingToSave = computed(
-    () => this.tooLong() || (this.exists() && !this.dirty()),
+    () => this.tooLong() || (this.exists() && !this.dirty() && this.unsettled() === null),
   );
 
   protected readonly removing = computed(() => {
@@ -206,35 +217,30 @@ export class BookmarkForm implements OnInit {
     send: (context) => {
       const id = this.id();
       const text = { title: this.title(), note: this.note() };
-      const stored = this.stored();
 
       this.sent = text;
       this.taken.set(false);
 
-      const request =
-        id === null
-          ? this.api.post<BookmarkChange>(
-              '/library/bookmarks',
-              newBookmarkBody(this.subject(), text.title, text.note),
-              context,
-            )
-          : this.api.patch<BookmarkChange>(
-              `/library/bookmarks/${id}`,
-              // A field the owner didn't change is left out, so another device's text stays.
-              {
-                ...(text.title !== stored.title && { title: text.title || null }),
-                ...(text.note !== stored.note && { note: text.note || null }),
-              },
-              context,
-            );
-
-      return request.pipe(tap({ error: (error: unknown) => this.noteRefusal(error) }));
+      return id === null
+        ? this.api.post<BookmarkChange>(
+            '/library/bookmarks',
+            newBookmarkBody(this.subject(), text.title, text.note),
+            context,
+          )
+        : this.api.patch<BookmarkChange>(
+            `/library/bookmarks/${id}`,
+            this.changedFields(text),
+            context,
+          );
     },
+    beforeNew: (earlier) => this.settleEarlier(earlier),
+    failed: (error) => this.noteFailure(error),
     what: 'Your bookmark',
     detail: () => 'Runback couldn’t save this bookmark.',
     label: 'Save',
     awayText: AWAY_TEXT,
     saved: ({ bookmark }) => this.onSaved(bookmark),
+    savedWithoutAnswer: () => this.onSavedWithoutAnswer(),
   });
 
   protected readonly unreachable = computed(() =>
@@ -434,24 +440,105 @@ export class BookmarkForm implements OnInit {
     );
   }
 
-  private onSaved(bookmark: LibraryBookmark): void {
-    const sent = this.sent;
-    const sentUnder = this.draftKey();
-    const kept = this.drafts.read(sentUnder)?.fields;
-    // The form was opened again before this answer came, and typed in.
-    const keptByAnother =
-      this.destroyed &&
-      kept !== undefined &&
-      (kept['title'] !== this.title() || kept['note'] !== this.note());
+  /** A field the owner didn't change is left out, so another device's text stays. */
+  private changedFields(text: Text): Partial<Record<keyof Text, string | null>> {
+    const stored = this.stored();
+    const unsettled = this.unsettled();
+    const isChanged = (field: keyof Text) =>
+      text[field] !== stored[field] || (unsettled !== null && unsettled[field] !== stored[field]);
 
-    this.id.set(bookmark.id);
-    this.stored.set(sent);
+    return {
+      ...(isChanged('title') && { title: text.title || null }),
+      ...(isChanged('note') && { note: text.note || null }),
+    };
+  }
+
+  /**
+   * The owner typed on after a lost answer. When that try made the bookmark, the new text becomes a
+   * change of it; it is never made a second time.
+   */
+  private settleEarlier(earlier: EarlierTry<BookmarkChange>): Observable<boolean> {
+    if (earlier.kind === 'saved') {
+      this.takeAsSaved(earlier.result.bookmark.id);
+
+      // Typed back to what was sent: there is nothing more to save.
+      return of(this.dirty());
+    }
+
+    const id = this.id();
+
+    if (id !== null) {
+      if (earlier.kind === 'savedWithoutAnswer') {
+        this.takeAsSaved(id);
+
+        return of(this.dirty());
+      }
+
+      return of(true);
+    }
+
+    return this.findMade().pipe(
+      map((made) => {
+        // Another device's bookmark isn't taken over: the server refuses a second one there.
+        const isOurs =
+          made !== undefined &&
+          (earlier.kind === 'savedWithoutAnswer' ||
+            ((made.title ?? '') === this.sent.title && (made.note ?? '') === this.sent.note));
+
+        if (isOurs) {
+          this.takeAsSaved(made.id);
+        }
+
+        return !isOurs || this.dirty();
+      }),
+      // Not known either way, so nothing is sent; the next press looks again.
+      catchError(() => of(false)),
+    );
+  }
+
+  /** The bookmark on the place this form is about. */
+  private findMade(): Observable<LibraryBookmark | undefined> {
+    const { target, contentId, entryId, positionMs, page } = this.subject();
+    const isMoment = target === 'moment';
+
+    return this.api
+      .get<BookmarkPage>('/library/bookmarks', {
+        target,
+        // For a second this only adds its position in this version.
+        content_id: isMoment ? contentId : null,
+        entry_id: isMoment ? null : entryId,
+        limit: LOOK_AT_MOST,
+      })
+      .pipe(
+        timeout(LOOK_TIMEOUT_MS),
+        map(({ items }) =>
+          items.find((each) => {
+            if (!isMoment) {
+              return each.page_number === (page ?? null);
+            }
+
+            const isInThisVersion = each.content_id === contentId;
+
+            return (isInThisVersion ? each.position_ms : each.shown_position_ms) === positionMs;
+          }),
+        ),
+      );
+  }
+
+  /** What was sent is what the server has. */
+  private takeAsSaved(id: string): void {
+    const sentUnder = this.draftKey();
+    const keptByAnother = this.isKeptByAnother();
+
+    this.id.set(id);
+    this.stored.set(this.sent);
+    this.unsettled.set(null);
     this.removedElsewhere.set(false);
     this.keptAt.set(null);
 
     if (this.left) {
-      this.title.set(sent.title);
-      this.note.set(sent.note);
+      this.title.set(this.sent.title);
+      this.note.set(this.sent.note);
     }
 
     if (!keptByAnother) {
@@ -462,6 +549,21 @@ export class BookmarkForm implements OnInit {
 
       this.keepDraft();
     }
+  }
+
+  /** The form was opened again before the answer to this one came, and typed in. */
+  private isKeptByAnother(): boolean {
+    const kept = this.drafts.read(this.draftKey())?.fields;
+
+    return (
+      this.destroyed &&
+      kept !== undefined &&
+      (kept['title'] !== this.title() || kept['note'] !== this.note())
+    );
+  }
+
+  private onSaved(bookmark: LibraryBookmark): void {
+    this.takeAsSaved(bookmark.id);
 
     if (this.destroyed) {
       return;
@@ -481,7 +583,29 @@ export class BookmarkForm implements OnInit {
     }
   }
 
-  private noteRefusal(error: unknown): void {
+  /** Saved, but the server's copy didn't come: the page looks again and shows it. */
+  private onSavedWithoutAnswer(): void {
+    const isAsSent = this.title() === this.sent.title && this.note() === this.sent.note;
+
+    // What was typed since stays, on the device and in the form.
+    if (!isAsSent && !this.left) {
+      return;
+    }
+
+    if (!this.isKeptByAnother()) {
+      this.drafts.remove(this.draftKey());
+    }
+
+    this.stored.set(this.sent);
+    this.unsettled.set(null);
+    this.keptAt.set(null);
+
+    if (!this.destroyed) {
+      this.closed.emit();
+    }
+  }
+
+  private noteFailure(error: unknown): void {
     if (this.removedElsewhere()) {
       this.failedSinceRemoval.set(true);
     }
@@ -489,6 +613,11 @@ export class BookmarkForm implements OnInit {
     if (!(error instanceof ApiError)) {
       return;
     }
+
+    const isOrMayBeSaved =
+      error.code === NO_ANSWER || error.afterNoAnswer || earlierTryIn(error) !== null;
+
+    this.unsettled.set(isOrMayBeSaved ? this.sent : null);
 
     if (this.id() !== null && error.status === 404) {
       this.removedElsewhere.set(true);

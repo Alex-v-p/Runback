@@ -43,6 +43,11 @@ describe('Frame', () => {
               }),
           },
           { path: 'broken', loadComponent: () => Promise.reject(new Error('gone')) },
+          {
+            path: 'unfetched',
+            loadComponent: () => Promise.reject(new Error('gone')),
+            data: { frame: 'menu', width: 'page', top: 'back' },
+          },
           ...routes,
         ]),
         provideHttpClient(withInterceptors(apiInterceptors)),
@@ -81,7 +86,7 @@ describe('Frame', () => {
       }
 
       await navigation.catch((error: unknown) => {
-        if (to !== '/broken') {
+        if (to !== '/broken' && to !== '/unfetched') {
           throw error;
         }
       });
@@ -100,6 +105,16 @@ describe('Frame', () => {
 
     return { element, go, settle, titles };
   }
+
+  it('keeps the menu and the search when the first page cannot be fetched', async () => {
+    const { element, settle } = await open('/unfetched');
+
+    await settle();
+
+    expect(element.querySelector('app-side-menu')).not.toBeNull();
+    expect(element.querySelector('app-search-box')).not.toBeNull();
+    expect(document.activeElement?.textContent).toContain('This page couldn’t be loaded');
+  });
 
   /** Starts for /slow, with a clock that only moves by `pass`. */
   function openSlowPage() {
@@ -348,6 +363,8 @@ describe('Frame', () => {
     server
       .match('/api/app-info')
       .forEach((request) => request.flush({}, { status: 401, statusText: 'x' }));
+    // Why it ended is asked before anything else happens.
+    server.match('/api/auth/status').forEach((request) => request.flush({}));
     await settle();
 
     TestBed.inject(SessionState).markSignedIn();

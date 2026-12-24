@@ -175,4 +175,20 @@ describe('Menu', () => {
 
     expect(element.querySelector('dialog [role="alert"]')?.textContent).toBe('It wasn’t saved.');
   });
+
+  it('keeps Tab inside the sheet of the phone, between the cross and the entries', async () => {
+    phone.set(true);
+
+    const { press, focused } = await opened();
+
+    await press('ArrowDown');
+    await press('Tab');
+
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close');
+
+    await press('Tab');
+
+    expect(focused()).toBe('Resume');
+    expect(TestBed.inject(Menus).current()).not.toBeNull();
+  });
 });

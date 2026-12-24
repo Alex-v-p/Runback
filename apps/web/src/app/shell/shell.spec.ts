@@ -1,17 +1,27 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 
 import { apiInterceptors } from '../core/api/interceptors';
 import { ServerStatus } from '../core/server/server-status';
 import { Shell } from './shell';
 
+@Component({ template: '' })
+class AnyPage {}
+
+/** The mark of the frame stands only on pages with a menu. */
+const FRAMED = { path: '', component: AnyPage, data: { frame: 'menu', width: 'page' } };
+
+// Where a visitor without a session is led.
+const SIGN_IN = { path: 'sign-in', component: AnyPage };
+
 describe('Shell demo label', () => {
   async function render(answer: (server: HttpTestingController) => void): Promise<HTMLElement> {
     TestBed.configureTestingModule({
       providers: [
-        provideRouter([]),
+        provideRouter([FRAMED, SIGN_IN]),
         provideHttpClient(withInterceptors(apiInterceptors)),
         provideHttpClientTesting(),
       ],
@@ -19,6 +29,7 @@ describe('Shell demo label', () => {
 
     const fixture = TestBed.createComponent(Shell);
 
+    await TestBed.inject(Router).navigateByUrl('/');
     answer(TestBed.inject(HttpTestingController));
     await fixture.whenStable();
 

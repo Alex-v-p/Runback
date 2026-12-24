@@ -1,11 +1,12 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { catchError, tap, throwError } from 'rxjs';
+import { catchError, switchMap, tap, throwError } from 'rxjs';
 
+import { STATUS_PATH, SessionEnding } from '../session/session-end';
 import { SessionState } from '../session/session-state';
 import { API_BASE_PATH, CSRF, isApiRequest } from './api-config';
-import { toApiError } from './api-error';
+import { ApiError, toApiError } from './api-error';
 import { changeInterceptor } from './change-interceptor';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -31,7 +32,32 @@ export const csrfInterceptor: HttpInterceptorFn = (request, next) => {
 // Answers only with a session, so an answer of it means that there is one.
 const SESSION_PROOF = `${API_BASE_PATH}/app-info`;
 
-/** Turns failures into `ApiError` and records whether there is a session. */
+/**
+ * Holds back a refusal for lack of a session until the session is marked, with its reason. It goes
+ * first, so that asking doesn't count towards the time a change has for its answer.
+ */
+export const sessionEndInterceptor: HttpInterceptorFn = (request, next) => {
+  if (!isApiRequest(request.url) || request.url === STATUS_PATH) {
+    return next(request);
+  }
+
+  const ending = inject(SessionEnding);
+  const signIns = inject(SessionState).signInCount;
+
+  return next(request).pipe(
+    catchError((error: unknown) => {
+      const failure = throwError(() => error);
+
+      if (!(error instanceof ApiError) || error.status !== 401) {
+        return failure;
+      }
+
+      return ending.ended(signIns).pipe(switchMap(() => failure));
+    }),
+  );
+};
+
+/** Turns failures into `ApiError` and notes that there is a session. */
 export const apiErrorInterceptor: HttpInterceptorFn = (request, next) => {
   const session = inject(SessionState);
 
@@ -46,16 +72,17 @@ export const apiErrorInterceptor: HttpInterceptorFn = (request, next) => {
         return throwError(() => error);
       }
 
-      if (error.status === 401 && isApiRequest(request.url)) {
-        session.markSignedOut();
-      }
-
       return throwError(() => toApiError(error));
     }),
   );
 };
 
-export const apiInterceptors = [changeInterceptor, csrfInterceptor, apiErrorInterceptor];
+export const apiInterceptors = [
+  sessionEndInterceptor,
+  changeInterceptor,
+  csrfInterceptor,
+  apiErrorInterceptor,
+];
 
 function readCookie(cookies: string, name: string): string | null {
   const prefix = `${name}=`;

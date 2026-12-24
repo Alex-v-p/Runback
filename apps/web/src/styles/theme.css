@@ -251,9 +251,9 @@
   --text-small--font-weight: 400;
 
   /* 13/20: length and label on a picture. */
-  --text-plate: 0.8125rem;
-  --text-plate--line-height: 1.25rem;
-  --text-plate--font-weight: 600;
+  --text-badge: 0.8125rem;
+  --text-badge--line-height: 1.25rem;
+  --text-badge--font-weight: 600;
 
   /* 13/16: actions of the selection bar on the phone. */
   --text-selection: 0.8125rem;

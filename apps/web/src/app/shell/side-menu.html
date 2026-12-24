@@ -48,7 +48,7 @@
             @if (link.name === 'Check-up' && toDecide(); as count) {
               <!-- Beside the sign in the narrow menu; a long number has no room there. -->
               <span
-                class="rounded-full border border-edge bg-raised px-2 text-plate text-text"
+                class="rounded-full border border-edge bg-raised px-2 text-badge whitespace-nowrap text-text"
                 [class]="narrow() && count < 100 ? 'absolute left-10 top-0.5' : ''"
               >
                 {{ formatCount(count) }}

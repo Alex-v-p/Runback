@@ -1,8 +1,12 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
+  afterNextRender,
+  afterRenderEffect,
   computed,
+  inject,
   input,
   model,
   signal,
@@ -31,7 +35,9 @@ const LIMITS: Readonly<Record<'name' | 'note', number>> = {
   selector: 'app-field',
   imports: [Icon],
   template: `
-    <label class="text-body font-semibold" [for]="id">{{ label() }}</label>
+    <label class="text-body font-semibold" [class.sr-only]="hideLabel()" [for]="id">
+      {{ label() }}
+    </label>
 
     <span class="relative block">
       @if (lines() > 1) {
@@ -113,6 +119,12 @@ export class Field {
 
   readonly limit = input<FieldLimit>('none');
 
+  /** The label is still the name of the field, only not seen. */
+  readonly hideLabel = input(false);
+
+  /** In pixels: a field of several lines grows with its text up to this height, then scrolls. */
+  readonly growTo = input<number | null>(null);
+
   private readonly control = viewChild.required<ElementRef<HTMLElement>>('control');
 
   protected readonly id = nextId('field');
@@ -156,11 +168,70 @@ export class Field {
     return `block min-h-11 w-full rounded-control border bg-surface py-2.5 pl-3 ${room} text-body text-text placeholder:text-subtle ${border}`;
   });
 
+  constructor() {
+    // Once for every change of the text: the height is read and set, and nothing depends on it.
+    afterRenderEffect(() => {
+      this.value();
+
+      const limit = this.growTo();
+
+      if (limit !== null && this.lines() > 1) {
+        this.fitHeight(limit);
+      }
+    });
+
+    const destroyRef = inject(DestroyRef);
+
+    afterNextRender(() => {
+      const element = this.control().nativeElement;
+      const view = element.ownerDocument.defaultView;
+
+      if (this.growTo() === null || this.lines() === 1 || !view?.ResizeObserver) {
+        return;
+      }
+
+      // Narrower, for example when a phone is turned, the same text needs more lines.
+      let width = element.offsetWidth;
+      const observer = new view.ResizeObserver(() => {
+        const limit = this.growTo();
+
+        if (limit !== null && element.offsetWidth !== width) {
+          width = element.offsetWidth;
+          this.fitHeight(limit);
+        }
+      });
+
+      observer.observe(element);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
+
   focus(): void {
     this.control().nativeElement.focus();
   }
 
   protected typed(event: Event): void {
     this.value.set((event.target as HTMLInputElement | HTMLTextAreaElement).value);
+  }
+
+  private fitHeight(limit: number): void {
+    const element = this.control().nativeElement;
+    const wrapper = element.parentElement;
+
+    // Holds the height of the page meanwhile: a shorter one would move what is scrolled to.
+    if (wrapper) {
+      wrapper.style.height = `${wrapper.offsetHeight}px`;
+    }
+
+    // Back to its lines first, so that it also gets smaller.
+    element.style.height = 'auto';
+
+    const borders = element.offsetHeight - element.clientHeight;
+
+    element.style.height = `${Math.min(element.scrollHeight + borders, limit)}px`;
+
+    if (wrapper) {
+      wrapper.style.height = '';
+    }
   }
 }

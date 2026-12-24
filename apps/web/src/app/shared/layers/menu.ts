@@ -50,6 +50,9 @@ export class Menu {
 
   private readonly sheet = viewChild<ElementRef<HTMLDialogElement>>('sheet');
 
+  /** Where Tab comes back to among the entries. */
+  private lastEntry: HTMLElement | null = null;
+
   constructor() {
     let anchor: HTMLElement | null = null;
 
@@ -112,6 +115,15 @@ export class Menu {
   }
 
   protected onKey(event: KeyboardEvent): void {
+    // The sheet of the phone is a dialog: Tab goes around inside it.
+    if (event.key === 'Tab' && this.phone()) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.tab(event.shiftKey ? -1 : 1);
+
+      return;
+    }
+
     if (event.key === 'Escape' || event.key === 'Tab') {
       // The menu is the top layer: a dialog under it stays open.
       event.preventDefault();
@@ -131,7 +143,8 @@ export class Menu {
         to = (from + 1) % count;
         break;
       case 'ArrowUp':
-        to = (from - 1 + count) % count;
+        // From the cross, which is no entry, up is the last one.
+        to = from < 0 ? count - 1 : (from - 1 + count) % count;
         break;
       case 'Home':
         to = 0;
@@ -149,6 +162,24 @@ export class Menu {
       event.preventDefault();
       entries[to]?.focus();
     }
+  }
+
+  /** The cross, the entries as one stop, and the buttons of a message under them. */
+  private tab(step: 1 | -1): void {
+    const focused = this.document.activeElement as HTMLElement;
+    const entries = this.entries();
+
+    if (entries.includes(focused)) {
+      this.lastEntry = focused;
+    }
+
+    const entry = this.lastEntry ?? entries[0];
+    const stops = [...this.host.querySelectorAll<HTMLElement>('button, [href]')].filter(
+      (each) => each === entry || !entries.includes(each),
+    );
+    const from = stops.indexOf(focused);
+
+    stops[(from + step + stops.length) % stops.length]?.focus();
   }
 
   /** Not when a click elsewhere took the focus on purpose. */

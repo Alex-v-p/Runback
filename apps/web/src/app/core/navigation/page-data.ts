@@ -1,3 +1,5 @@
+import { ActivatedRouteSnapshot } from '@angular/router';
+
 /** What a route tells the frame about its page. */
 export interface PageData {
   /** `narrow`: the menu of 88 px at every width and no search box. `bare`: no menu at all. */
@@ -19,3 +21,14 @@ export const BARE_PAGE: PageData = {
   width: 'page',
   top: 'brand',
 };
+
+/** The data of the page that a route leads to. */
+export function pageData(root: ActivatedRouteSnapshot): PageData {
+  let route = root;
+
+  while (route.firstChild) {
+    route = route.firstChild;
+  }
+
+  return 'frame' in route.data ? (route.data as PageData) : BARE_PAGE;
+}

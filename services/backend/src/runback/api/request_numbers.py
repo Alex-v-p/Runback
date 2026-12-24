@@ -213,7 +213,7 @@ async def _claim_or_wait(
             if claim.outcome == "saved" and not is_sign_in:
                 raise Conflict(
                     "This was saved, but the answer got lost. Reload the page to see it.",
-                    code="request_result_unknown",
+                    code="request_saved",
                 )
 
             if claim.outcome != "running":
