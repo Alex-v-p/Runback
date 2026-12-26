@@ -3,6 +3,7 @@ import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/com
 import { inject } from '@angular/core';
 import { catchError, switchMap, tap, throwError } from 'rxjs';
 
+import { setTimeZone } from '../format/dates';
 import { STATUS_PATH, SessionEnding } from '../session/session-end';
 import { SessionState } from '../session/session-state';
 import { API_BASE_PATH, CSRF, isApiRequest } from './api-config';
@@ -79,6 +80,13 @@ export const apiErrorInterceptor: HttpInterceptorFn = (request, next) => {
     tap((event) => {
       if (event instanceof HttpResponse && request.url === SESSION_PROOF) {
         session.markSignedIn();
+
+        // Before the caller hears of it, so that no page is drawn in another zone first.
+        const zone = (event.body as { time_zone?: string } | null)?.time_zone;
+
+        if (zone) {
+          setTimeZone(zone);
+        }
       }
     }),
     catchError((error: unknown) => {

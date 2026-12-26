@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 
 import { apiInterceptors } from '../../../core/api/interceptors';
 import { Messages } from '../../../core/messages/messages';
+import { SharedLook } from '../../../core/refresh/shared-look';
 import { ServerStatus } from '../../../core/server/server-status';
 import { SignOut } from '../../../core/session/sign-out';
 import { Device, otherDevicesQuestion, usedWords } from './device-words';
@@ -139,6 +140,27 @@ describe('DevicesSection', () => {
 
     expect(names()).toEqual(['Firefox on Linux']);
     expect(messages()).toEqual(['3 devices signed out']);
+  });
+
+  it('takes away only the devices the server ended', async () => {
+    const phoneAgain = device('5', 'Chrome on Android');
+
+    await open([HERE, PHONE, LAPTOP]);
+    await press('[data-others]');
+    await confirm();
+    TestBed.inject(SharedLook).lookNow();
+    server.expectOne('/api/auth/sessions').flush({ items: [HERE, PHONE, LAPTOP, phoneAgain] });
+    await fixture.whenStable();
+
+    // The kept answer of a first run, after the phone had signed in again.
+    server.expectOne('/api/auth/sessions/sign-out-others').flush({ items: [PHONE, LAPTOP] });
+    await fixture.whenStable();
+    server
+      .match('/api/auth/sessions')
+      .forEach((request) => request.flush({ items: [HERE, phoneAgain] }));
+    await fixture.whenStable();
+
+    expect(names()).toEqual(['Firefox on Linux', 'Chrome on Android']);
   });
 
   it('shows the first 10 and then all', async () => {

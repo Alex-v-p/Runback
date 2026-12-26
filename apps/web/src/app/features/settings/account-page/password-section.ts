@@ -39,6 +39,12 @@ import { Button } from '../../../shared/ui/button';
 
 type AuthStatus = components['schemas']['AuthStatus'];
 
+/** An own change that got no answer, so it may have worked. */
+interface Unanswered {
+  /** Another new password was typed since it was sent. */
+  retyped: boolean;
+}
+
 export const PASSWORD_WORDS = {
   wrong: 'That isn’t your current password. Nothing was changed.',
   same: 'This is already your password. Choose a different one.',
@@ -83,7 +89,15 @@ export class PasswordSection {
   private readonly passwordFields = viewChildren(PasswordField);
 
   /** Stops holding "Sign in again" back; null while nothing is held. */
-  private readonly hold = signal<(() => void) | null>(null);
+  private hold: (() => void) | null = null;
+
+  /** Kept until a later answer settles it, also after the question was closed. */
+  private readonly unanswered = signal<Unanswered | null>(null);
+
+  /** A 429 that didn't say how long. */
+  private readonly untimedPause = signal(false);
+
+  private left = false;
 
   protected readonly check = createFormRequest<unknown>({
     send: (context) => this.api.post('/auth/password/check', this.body(), context),
@@ -114,6 +128,10 @@ export class PasswordSection {
   protected readonly sending = computed(() => !!this.change.busy());
 
   protected readonly formLine = computed<FormLineContent | null>(() => {
+    if (this.untimedPause()) {
+      return { text: FORM_LINES.pausedUntimed, problem: null };
+    }
+
     const outcome = this.check.outcome();
 
     return outcome ? this.lineOf(outcome, 'Runback couldn’t check your password.') : null;
@@ -133,13 +151,26 @@ export class PasswordSection {
   });
 
   constructor() {
-    // A look in the background may learn first that the change had worked.
+    // While an own change has no answer, a sign-in that ends may be its doing.
     effect(() => {
+      const signedOut = this.session.signedOut();
       const because = this.session.sessionEnd()?.signed_out_because;
+      const reachable = !this.serverStatus.isAway();
 
-      if (because === 'password_changed' && untracked(this.hold)) {
-        untracked(() => this.leaveForSignIn());
+      if (!this.unanswered() || !signedOut) {
+        return;
       }
+
+      untracked(() => {
+        if (because === 'password_changed') {
+          this.leaveForSignIn();
+        } else if (because) {
+          this.release();
+        } else if (reachable) {
+          // The reason couldn't be asked when the sign-in ended.
+          this.askWhy();
+        }
+      });
     });
 
     inject(DestroyRef).onDestroy(() => this.release());
@@ -147,6 +178,7 @@ export class PasswordSection {
 
   protected press(): void {
     this.check.clearOutcome();
+    this.untimedPause.set(false);
     this.currentError.set(this.current() === '' ? MISSING.password : '');
 
     const wrongNew = this.fields.check();
@@ -165,11 +197,17 @@ export class PasswordSection {
     this.currentError.set('');
   }
 
+  protected typeNew(value: string): void {
+    this.fields.typePassword(value);
+
+    if (this.unanswered()) {
+      this.unanswered.set({ retyped: true });
+    }
+  }
+
   protected confirm(): void {
     // Held from before sending: a 401 must be read before "Sign in again" says anything.
-    if (!this.hold()) {
-      this.hold.set(this.session.holdSignInAgain());
-    }
+    this.hold ??= this.session.holdSignInAgain();
 
     this.change.submit();
   }
@@ -179,29 +217,7 @@ export class PasswordSection {
       return;
     }
 
-    this.asking.set(false);
-    this.check.ready();
-
-    const outcome = this.change.outcome();
-    const unanswered = outcome?.kind === 'answerLost' || outcome?.kind === 'notReached';
-
-    if (!unanswered || !this.hold()) {
-      this.release();
-
-      return;
-    }
-
-    // Without an answer the change may have worked: ask before "Sign in again" may speak.
-    this.api.get<AuthStatus>('/auth/status').subscribe({
-      next: (status) => {
-        if (status.signed_out_because === 'password_changed') {
-          this.leaveForSignIn();
-        } else {
-          this.release();
-        }
-      },
-      error: () => this.release(),
-    });
+    this.closeQuestion();
   }
 
   private body(): components['schemas']['PasswordChange'] {
@@ -214,33 +230,58 @@ export class PasswordSection {
       this.asking.set(true);
     } else if (outcome.kind === 'refused') {
       this.refused(outcome.code);
-    } else if (outcome.kind === 'signedOut' && outcome.because === 'password_changed') {
-      // Only an own change without an answer can have done that here.
-      if (this.change.outcome()?.kind === 'answerLost') {
-        this.leaveForSignIn();
-      }
+    } else if (outcome.kind === 'paused' && outcome.seconds === null) {
+      this.untimedPause.set(true);
     }
+
+    // A sign-in that ended is read by the effect: only an own change makes it "your password".
   }
 
   private changed(outcome: FormOutcome<unknown>): void {
-    if (outcome.kind === 'saved' || outcome.kind === 'savedEarlier') {
+    if (outcome.kind === 'saved') {
+      // What is on screen now is what was saved.
+      this.unanswered.set(null);
+      this.leaveForSignIn();
+    } else if (outcome.kind === 'savedEarlier') {
       this.leaveForSignIn();
     } else if (outcome.kind === 'signedOut') {
-      if (outcome.because === 'password_changed') {
+      // Without an own try before this one, somebody else changed the password.
+      if (this.unanswered() && outcome.because === 'password_changed') {
         this.leaveForSignIn();
       } else {
         this.closeQuestion();
       }
     } else if (outcome.kind === 'refused') {
-      if (outcome.error.status === 429) {
-        this.closeQuestion();
-        this.check.pause(outcome.error.retryAfterSeconds ?? 0);
-      } else if (this.refused(outcome.code)) {
-        this.closeQuestion();
-      } else if (!outcome.afterNoAnswer) {
-        this.release();
+      this.changeRefused(outcome);
+    } else if (outcome.kind === 'answerLost') {
+      // Not repeatable: an answer about an earlier try, so what was typed since stays noted.
+      if (outcome.repeatable || !this.unanswered()) {
+        this.unanswered.set({ retyped: false });
       }
-    } else if (outcome.kind === 'notReached' && !outcome.afterNoAnswer) {
+    } else if (outcome.kind === 'notReached' && !this.unanswered()) {
+      this.release();
+    }
+  }
+
+  private changeRefused(outcome: FormOutcome<unknown> & { kind: 'refused' }): void {
+    if (!outcome.afterNoAnswer) {
+      // The server ran it, so no earlier try was saved.
+      this.unanswered.set(null);
+    }
+
+    if (outcome.error.status === 429) {
+      const seconds = outcome.error.retryAfterSeconds;
+
+      this.closeQuestion();
+
+      if (seconds) {
+        this.check.pause(seconds);
+      } else {
+        this.untimedPause.set(true);
+      }
+    } else if (this.refused(outcome.code)) {
+      this.closeQuestion();
+    } else if (!this.unanswered()) {
       this.release();
     }
   }
@@ -276,15 +317,33 @@ export class PasswordSection {
     setTimeout(run);
   }
 
+  /** "Sign in again" stays held back while an own change has no answer. */
   private closeQuestion(): void {
     this.asking.set(false);
     this.check.ready();
-    this.release();
+
+    if (!this.unanswered()) {
+      this.release();
+    }
   }
 
   private release(): void {
-    this.hold()?.();
-    this.hold.set(null);
+    this.hold?.();
+    this.hold = null;
+  }
+
+  private askWhy(): void {
+    this.api.get<AuthStatus>('/auth/status').subscribe({
+      next: (status) => {
+        if (status.signed_out_because === 'password_changed') {
+          this.leaveForSignIn();
+        } else {
+          this.release();
+        }
+      },
+      // Asked again when Runback is reached again.
+      error: () => undefined,
+    });
   }
 
   private lineOf(outcome: FormOutcome<unknown>, failed: string): FormLineContent | null {
@@ -313,9 +372,22 @@ export class PasswordSection {
   }
 
   private leaveForSignIn(): void {
-    const view = this.document.defaultView;
+    if (this.left) {
+      return;
+    }
 
-    leaveSignInNotice(view, 'passwordChanged');
+    this.left = true;
+
+    const view = this.document.defaultView;
+    const retyped = this.unanswered()?.retyped;
+
+    // No password stays behind, also when Sign in can't be opened.
+    this.current.set('');
+    this.fields.clear();
+    this.check.forget();
+    this.asking.set(false);
+
+    leaveSignInNotice(view, retyped ? 'firstTryWorked' : 'passwordChanged');
     keepAskedPage(this.document, addresses.account().commands.join('/').replace('//', '/'));
 
     // Not `end()`: that is signing out by hand, which removes unsaved text from this device.

@@ -216,7 +216,8 @@ export class DevicesSection {
     const attempt = () =>
       change.run().subscribe({
         next: ({ items }) => {
-          this.remove(this.others().map((device) => device.id));
+          // Only those the server ended: a kept answer is older than the list.
+          this.remove(items.map((device) => device.id));
 
           // The real number: a device may have signed in while the question was open.
           if (items.length === 1) {

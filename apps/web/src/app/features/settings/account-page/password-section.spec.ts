@@ -4,6 +4,7 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
+import { ApiClient } from '../../../core/api/api-client';
 import { apiInterceptors } from '../../../core/api/interceptors';
 import { ServerStatus } from '../../../core/server/server-status';
 import { SessionState } from '../../../core/session/session-state';
@@ -129,19 +130,6 @@ describe('PasswordSection', () => {
     expect(navigate).toHaveBeenCalledWith(['/', 'sign-in']);
   });
 
-  it('asks why when the question is closed without an answer', async () => {
-    await askQuestion();
-    (await change()).error(new ProgressEvent('error'));
-    await fixture.whenStable();
-
-    button('Cancel').click();
-    server.expectOne('/api/auth/status').flush({ signed_out_because: null });
-    await fixture.whenStable();
-
-    expect(TestBed.inject(SessionState).signInAgainHeld()).toBe(false);
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
   it('keeps what was typed when saving fails', async () => {
     await askQuestion();
     (await change()).flush(...refuse(500, 'internal_error'));
@@ -163,5 +151,69 @@ describe('PasswordSection', () => {
 
     expect(host.textContent).toContain('You can try again in 4:32.');
     expect(inputs().map((input) => input.value)).toEqual(['', NEW, NEW]);
+  });
+
+  const signedOutAnswers = () =>
+    server.expectOne('/api/auth/status').flush({ signed_out_because: 'password_changed' });
+
+  it('doesn’t call another device’s change its own', async () => {
+    await askQuestion();
+    (await change()).flush(...refuse(401, 'not_signed_in'));
+    signedOutAnswers();
+    await fixture.whenStable();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(takeSignInNotice(window)).toBeNull();
+    expect(TestBed.inject(SessionState).signInAgainHeld()).toBe(false);
+  });
+
+  it('names the first try when another password was typed after it got no answer', async () => {
+    await askQuestion();
+    (await change()).error(new ProgressEvent('error'));
+    await fixture.whenStable();
+    button('Cancel').click();
+    server.match('/api/auth/status').forEach((request) => request.error(new ProgressEvent('x')));
+    await fixture.whenStable();
+
+    for (const index of [1, 2]) {
+      inputs()[index].value = 'nine cats on the stairs';
+      inputs()[index].dispatchEvent(new Event('input'));
+    }
+
+    await fixture.whenStable();
+    button('Change password').click();
+    (await send('/api/auth/password/check')).flush(...refuse(401, 'not_signed_in'));
+    signedOutAnswers();
+    await fixture.whenStable();
+
+    expect(takeSignInNotice(window)).toBe('firstTryWorked');
+    expect(inputs().map((input) => input.value)).toEqual(['', '', '']);
+  });
+
+  it('still leads to Sign in when the change shows only after the question was closed', async () => {
+    const api = TestBed.inject(ApiClient);
+    const session = TestBed.inject(SessionState);
+
+    await askQuestion();
+    (await change()).error(new ProgressEvent('error'));
+    await fixture.whenStable();
+    button('Cancel').click();
+
+    // The server is still at work, or away: nothing says the password changed yet.
+    server
+      .match('/api/auth/status')
+      .forEach((request) => request.flush({ signed_out_because: null }));
+    await fixture.whenStable();
+
+    expect(session.signInAgainHeld()).toBe(true);
+
+    // The next look.
+    api.get('/auth/sessions').subscribe({ error: () => undefined });
+    server.expectOne('/api/auth/sessions').flush(...refuse(401, 'not_signed_in'));
+    signedOutAnswers();
+    await fixture.whenStable();
+
+    expect(takeSignInNotice(window)).toBe('passwordChanged');
+    expect(navigate).toHaveBeenCalledWith(['/', 'sign-in']);
   });
 });
