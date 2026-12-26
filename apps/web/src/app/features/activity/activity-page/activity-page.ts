@@ -14,7 +14,6 @@ import {
 import { RouterLink } from '@angular/router';
 
 import { addresses } from '../../../core/addresses/addresses';
-import { keepFocusIn } from '../../../core/keyboard/focus';
 import { formatCounted } from '../../../core/format/numbers';
 import { RovingList } from '../../../core/keyboard/roving-list';
 import { ProblemReport } from '../../../core/messages/report';
@@ -130,8 +129,6 @@ export class ActivityPage {
     const first = this.host.querySelector<HTMLElement>('li[data-roving-item]');
     const before = first?.getBoundingClientRect().top ?? 0;
 
-    // The button leaves at the newest line.
-    keepFocusIn(first?.closest('app-loading') ?? null);
     this.store.loadNewer();
 
     const arrived = effect(
@@ -143,10 +140,17 @@ export class ActivityPage {
         arrived.destroy();
         afterNextRender(
           () => {
-            if (first?.isConnected) {
-              const moved = first.getBoundingClientRect().top - before;
+            const { ownerDocument } = this.host;
 
-              this.host.ownerDocument.defaultView?.scrollBy?.(0, moved);
+            if (!first?.isConnected) {
+              return;
+            }
+
+            ownerDocument.defaultView?.scrollBy?.(0, first.getBoundingClientRect().top - before);
+
+            // At the newest line the button leaves; the focus goes to the line it stood above.
+            if (ownerDocument.activeElement === ownerDocument.body) {
+              first.querySelector<HTMLElement>('a')?.focus({ preventScroll: true });
             }
           },
           { injector: this.injector },
