@@ -52,7 +52,10 @@
       heading="Nothing has happened yet"
       text="New files, your corrections and your bookmarks will appear here."
     >
-      <a appButton [routerLink]="folders.commands">Open folders</a>
+      <a appButton [routerLink]="folders.commands">
+        <app-icon name="folder" [size]="18" />
+        Open folders
+      </a>
     </app-state-panel>
   } @else if (isEmpty()) {
     <app-state-panel icon="search" heading="No entry fits" [text]="noFit()">
