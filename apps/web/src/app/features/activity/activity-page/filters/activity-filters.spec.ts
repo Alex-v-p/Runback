@@ -60,6 +60,15 @@ describe('ActivityFilters', () => {
     expect(element.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
+  it('puts the focus in a menu that opens', async () => {
+    const { fixture, button } = await shown({ kind: ['searches'] });
+
+    button('Saved searches').click();
+    await fixture.whenStable();
+
+    expect(document.activeElement?.getAttribute('aria-checked')).toBe('true');
+  });
+
   it('takes only its own choice off with the cross', async () => {
     const { changed, button } = await shown({ when: '7d', who: 'runback' });
 

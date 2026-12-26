@@ -7,6 +7,8 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  Injector,
+  afterNextRender,
   inject,
   input,
   model,
@@ -98,6 +100,8 @@ export class FilterMenu {
   /** Without room to the right of its chip, the menu ends where the chip ends. */
   protected readonly opensLeftwards = signal(false);
 
+  private readonly injector = inject(Injector);
+
   protected toggle(): void {
     const view = this.host.ownerDocument.defaultView;
 
@@ -109,6 +113,23 @@ export class FilterMenu {
     }
 
     this.open.set(!this.open());
+
+    if (this.open()) {
+      afterNextRender(() => this.focusFirst(), { injector: this.injector });
+    }
+  }
+
+  /**
+   * The chosen row, else the field or the first row. From here: what stands in the menu is made
+   * with the page, long before the menu opens.
+   */
+  private focusFirst(): void {
+    const panel = this.host.querySelector('[role="dialog"]');
+    const first =
+      panel?.querySelector<HTMLElement>('[aria-checked="true"]') ??
+      panel?.querySelector<HTMLElement>('input, [data-choice]');
+
+    first?.focus();
   }
 
   protected on(): boolean {

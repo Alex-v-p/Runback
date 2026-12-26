@@ -4,7 +4,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  afterNextRender,
   inject,
   input,
   output,
@@ -87,16 +86,6 @@ export class MenuChoices {
   readonly chosenChange = output<string[]>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-
-  constructor() {
-    afterNextRender(() => {
-      const first =
-        this.host.querySelector<HTMLElement>('[aria-checked="true"]') ??
-        this.host.querySelector<HTMLElement>('[data-choice]');
-
-      first?.focus();
-    });
-  }
 
   protected isChosen(value: string): boolean {
     return this.chosen().includes(value);
