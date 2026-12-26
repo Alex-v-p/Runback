@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
-import { filter } from 'rxjs';
+import { Subscription, filter, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
 import type { components } from '../../core/api/generated/schema';
@@ -22,6 +22,8 @@ import { createSignInForm } from './sign-in-form';
 import { signedOutWords } from './signed-out-cause';
 
 type AuthStatus = components['schemas']['AuthStatus'];
+
+const CHECK_TIMEOUT_MS = 10_000;
 
 const WELCOME = 'Welcome back. Your text is still here.';
 
@@ -66,8 +68,8 @@ export class SignInAgainDialog {
 
   protected readonly form = createSignInForm(() => this.goOn(true));
 
-  /** While the server is asked whether this browser is signed in. */
-  private asking = false;
+  /** The question to the server whether this browser is signed in, while it is under way. */
+  private check: Subscription | null = null;
 
   constructor() {
     const destroyRef = inject(DestroyRef);
@@ -132,25 +134,28 @@ export class SignInAgainDialog {
 
   /** An answer of this request means that there is a session, and the frame takes the dialog away. */
   private goOn(justSignedIn: boolean): void {
-    if (this.asking) {
+    // After an own sign-in the form waits for this answer, so an older check doesn't stand in.
+    if (this.check && !justSignedIn) {
       return;
     }
 
-    this.asking = true;
+    this.check?.unsubscribe();
+    this.check = this.api
+      .get('/app-info')
+      .pipe(timeout(CHECK_TIMEOUT_MS))
+      .subscribe({
+        next: () => {
+          this.check = null;
+          this.messages.worked(WELCOME, { actions: [{ label: 'Close', run: () => undefined }] });
+        },
+        error: () => {
+          this.check = null;
 
-    this.api.get('/app-info').subscribe({
-      next: () => {
-        this.asking = false;
-        this.messages.worked(WELCOME, { actions: [{ label: 'Close', run: () => undefined }] });
-      },
-      error: () => {
-        this.asking = false;
-
-        if (justSignedIn) {
-          this.form.request.ready();
-          this.messages.failed(ERROR_TEXT.noAnswer, { retry: () => this.goOn(true) });
-        }
-      },
-    });
+          if (justSignedIn) {
+            this.form.request.ready();
+            this.messages.failed(ERROR_TEXT.noAnswer, { retry: () => this.goOn(true) });
+          }
+        },
+      });
   }
 }

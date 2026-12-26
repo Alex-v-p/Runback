@@ -91,4 +91,20 @@ describe('SignInAgainDialog', () => {
 
     expect(TestBed.inject(Messages).messages()).toEqual([]);
   });
+
+  it('checks anew after its own sign-in, also while an earlier check hangs', async () => {
+    const { fixture, element, field } = await open();
+
+    window.dispatchEvent(new Event('focus'));
+    server.expectOne('/api/app-info');
+
+    await type(field()!, 'a made up password');
+    element.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    server.expectOne('/api/health').flush({});
+    server.expectOne('/api/auth/sign-in').flush(null);
+    server.expectOne('/api/app-info').error(new ProgressEvent('error'));
+    await fixture.whenStable();
+
+    expect(field()!.readOnly).toBe(false);
+  });
 });
