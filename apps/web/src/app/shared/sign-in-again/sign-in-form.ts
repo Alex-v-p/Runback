@@ -147,5 +147,8 @@ export function createSignInForm(signedIn: () => void): SignInForm {
 }
 
 function isWrongPassword(outcome: FormOutcome<unknown>): boolean {
-  return outcome.kind === 'refused' && outcome.code === 'sign_in_failed';
+  // A password too long for the server to read at all is a wrong one too: the only field sent.
+  return (
+    outcome.kind === 'refused' && ['sign_in_failed', 'validation_failed'].includes(outcome.code)
+  );
 }

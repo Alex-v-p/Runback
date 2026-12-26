@@ -78,6 +78,19 @@ describe('createSignInForm', () => {
     expect(made.error()).toBe('');
   });
 
+  it('calls a password that is too long to be read a wrong one', () => {
+    const made = form();
+
+    send(made, 'x'.repeat(1025)).flush(
+      { code: 'validation_failed' },
+      { status: 422, statusText: 'x' },
+    );
+
+    expect(made.error()).not.toBe('');
+    expect(made.line()).toBeNull();
+    expect(control.select).toHaveBeenCalled();
+  });
+
   it('empties the field for a pause and gives it the cursor at 0:00', () => {
     const made = form();
 

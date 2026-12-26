@@ -19,7 +19,7 @@ import { OwnerName } from '../../../shared/password-form/owner-name';
 import { PasswordField } from '../../../shared/password-form/password-field';
 import { resetCodeProblem } from '../../../shared/password-form/password-rules';
 import { Button } from '../../../shared/ui/button';
-import { resetRefusal } from './reset-words';
+import { ResetRefusal, resetRefusal } from './reset-words';
 
 /** Code, new password twice, one button. No pause: a right code always works. */
 @Component({
@@ -27,7 +27,8 @@ import { resetRefusal } from './reset-words';
   imports: [Button, CodeField, FormLine, OwnerName, PasswordField],
   template: `
     <form class="flex flex-col gap-4" novalidate (submit)="$event.preventDefault(); press()">
-      <app-owner-name />
+      <!-- No gap of its own above the first field. -->
+      <app-owner-name class="contents" />
 
       <app-code-field
         label="Code from your server"
@@ -65,7 +66,12 @@ import { resetRefusal } from './reset-words';
       <div class="mt-2 flex flex-col">
         <app-form-line [class]="line() ? 'mb-3' : ''" [line]="line()" />
 
-        <button appButton="primary" type="submit" class="min-h-12 w-full" [busy]="request.busy()">
+        <button
+          appButton="primary"
+          type="submit"
+          class="min-h-12 w-full phone:min-h-12"
+          [busy]="request.busy()"
+        >
           Save new password
         </button>
       </div>
@@ -109,9 +115,8 @@ export class ResetForm {
         this.saved.emit();
       } else if (outcome.kind === 'savedEarlier') {
         this.savedEarlier.emit();
-      } else if (resetRefusal(outcome).codeError) {
-        // Not selected: the code is compared letter by letter.
-        this.codeField().focus();
+      } else {
+        this.showRefusal(resetRefusal(outcome));
       }
     },
   });
@@ -136,6 +141,18 @@ export class ResetForm {
 
     if (this.incomplete()) {
       this.incomplete.set(resetCodeProblem(code));
+    }
+  }
+
+  private showRefusal({ codeError, passwordError }: ResetRefusal): void {
+    if (codeError) {
+      // Not selected: the code is compared letter by letter.
+      this.codeField().focus();
+    } else if (passwordError) {
+      this.fields.refusePassword(passwordError);
+
+      // The field is grey until the answer is in the page.
+      setTimeout(() => this.passwordFields()[0].focus());
     }
   }
 

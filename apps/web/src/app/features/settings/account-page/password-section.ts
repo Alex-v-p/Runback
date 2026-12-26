@@ -289,7 +289,8 @@ export class PasswordSection {
 
   /** Puts a refusal at its field. False when it is about no field. */
   private refused(code: string): boolean {
-    if (code === 'wrong_password') {
+    // The server doesn't read a current password over 1024 characters; the new one can't be that long.
+    if (code === 'wrong_password' || code === 'validation_failed') {
       this.currentError.set(PASSWORD_WORDS.wrong);
       this.afterRender(() => this.passwordFields()[0].select());
 
@@ -402,7 +403,11 @@ export class PasswordSection {
 }
 
 function isAtField(code: string): boolean {
-  return ['wrong_password', 'same_password', 'password_too_short', 'password_too_long'].includes(
-    code,
-  );
+  return [
+    'wrong_password',
+    'validation_failed',
+    'same_password',
+    'password_too_short',
+    'password_too_long',
+  ].includes(code);
 }

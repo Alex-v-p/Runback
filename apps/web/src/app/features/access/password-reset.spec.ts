@@ -7,6 +7,7 @@ import { Router, provideRouter } from '@angular/router';
 import { apiInterceptors } from '../../core/api/interceptors';
 import { ServerStatus } from '../../core/server/server-status';
 import { PasswordReset } from './password-reset';
+import { RESET_WORDS } from './reset/reset-words';
 
 @Component({ template: '' })
 class AnyPage {}
@@ -90,6 +91,24 @@ describe('PasswordReset', () => {
     TestBed.createComponent(PasswordReset);
 
     expect(navigate).toHaveBeenCalledWith(['/'], { replaceUrl: true });
+  });
+
+  it('calls a code wrong also after many wrong ones', async () => {
+    const { element, fill, press } = await open();
+
+    fill('abcdefghjklmnpqr', PASSWORD, PASSWORD);
+    await press();
+    server.expectOne('/api/health').flush({});
+
+    // What the server answers from the sixth wrong code on: no Retry-After.
+    server
+      .expectOne('/api/auth/reset-password')
+      .flush({ code: 'too_many_attempts' }, { status: 429, statusText: 'x' });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(element.querySelector('app-code-field')?.textContent).toContain(
+      RESET_WORDS.wrongCodeAgain,
+    );
   });
 
   it('opens Sign in when the first try had worked with what was typed then', async () => {
