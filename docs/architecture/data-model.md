@@ -51,11 +51,11 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 These facts decide whether a file that Runback made can be made again. The answer itself is never stored: it is worked out at each question, and unknown counts as not certain.
 
-- `entry_content.last_found` is what a check last found at the path of a file, about the bytes it held: there, gone, another file under its name, away or not allowed. "Gone" and "other_file" are proven, and change only when a check sees those bytes there again. "Away" and "not_allowed" are for a file that could not be seen while the rest of its year was read, and never replace those two. A year or source that is away as a whole is only in `health`. For bytes that a file held more than once, the latest row counts.
+- `entry_content.last_found` is what a check last found at the path of a file, about the bytes it held: there, gone, another file under its name, away or not allowed. "Gone" and "other_file" are proven, and change only when a check sees those bytes there again. "Away" and "not_allowed" are for a file that could not be seen while the rest of its year was read, and never replace those two. A folder that refuses access does not keep its year from being checked completely, so every file below it must say "not_allowed", or it would seem checked. A year or source that is away as a whole is only in `health`. For bytes that a file held more than once, the latest row counts.
 - Stopping a source or leaving out a year changes none of this: `last_found`, `presence`, `access`, `health`, `damage_check` and `readable_range` stay as the checks left them.
 - `dataset.last_complete_scan_started_at` and `last_complete_scan_at` are the beginning and the end of the last complete check of a year.
-- `damage_check` has the last finished check per file, content and kind: "ends" (the start and the end) or "whole". The same bytes in another folder have rows of their own. Where the damage is stands in `readable_range`, per content.
-- `installation.restored_at` is when a backup was last put back. Only a check that began after it is certain. What the restored records know as gone or damaged stays so.
+- `damage_check` has the last finished check per file, content and kind: "ends" is every check that did not read everything, "whole" one that did. A picture gets "whole" only when it has one frame. A PDF never does in milestone 1, because a check reads only part of its pages. A wrong "whole" could let a last copy go. The same bytes in another folder have rows of their own, and that of the file that would be read decides. Where the damage is stands in `readable_range`, per content, so the place can belong to another file with the same bytes.
+- `installation.restores` counts how often a backup was put back; without a row it is 0. `damage_check.restores` and `dataset.last_complete_scan_restores` keep the number that held when the check began, also when it went on after a restore. A finished check is certain only when its number equals that of today. The times are for the texts and never decide this, because a clock can have been ahead. A year without `last_complete_scan_at` was never checked, whatever its number. What the restored records know as gone or damaged stays so.
 - `installation.number` is also in a marker in each store of files. No row means no number yet. After a restore the number from the backup holds.
 
 ## Content and meaning
@@ -130,6 +130,7 @@ Revisions `0003_facts_to_keep`, `0004_design_records` and `0005_watching_and_pre
 
 - The beginning of the last complete check of a year is known while the run of that check is still there.
 - `last_found` is "gone" for the bytes of a missing file and "other_file" where other bytes were read under the name later. Everything else is empty until the next check. A source that is no longer used gets no next check, but there empty means the same as "there": not now.
+- The numbers of restores start at 0.
 - `damage_check` starts empty. `media_probe.full_checked_at` still says that a whole check once ended, but not when it began or which file it read.
 - `installation` starts empty, `made_from` too.
 - Of saved pictures of the same moment, the first one holds the picture. The others stay.

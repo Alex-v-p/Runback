@@ -49,7 +49,8 @@ LocationReason = Literal["first_seen", "replaced", "moved"]
 # What a check last found at the path of a file, about the bytes that it held. "other_file": another file has
 # its name. Damage is apart, because a damaged file is there: see `DamageCheck`.
 FoundState = Literal["there", "gone", "other_file", "away", "not_allowed"]
-# "ends": the start and the end, as for a new video. "whole": everything, also for a picture or a PDF.
+# "whole": every byte that can show damage was read. "ends": every other check, such as the start and the end
+# of a video, the first of several frames of a picture, and any check of a PDF.
 DamageCheckKind = Literal["ends", "whole"]
 MatchReason = Literal["possible_duplicate", "possible_move"]
 # What the first bytes of a file say it is, whatever its name.
@@ -101,10 +102,12 @@ class Dataset(Base):
     health_detail: Mapped[str | None] = mapped_column(Text)
     health_checked_at: Mapped[datetime | None]
     last_seen_healthy_at: Mapped[datetime | None]
-    # When the last complete check of it began and ended. A backup that was put back in between makes it
-    # count as not checked, so the beginning decides. NULL: not known, which is never certain.
+    # When the last complete check of it began and ended. NULL: never, or for the beginning not known.
     last_complete_scan_started_at: Mapped[datetime | None]
     last_complete_scan_at: Mapped[datetime | None]
+    # `Installation.restores` when that check began. Another number now: not certain since a backup was put
+    # back.
+    last_complete_scan_restores: Mapped[int] = mapped_column(default=0)
     generation: Mapped[int] = mapped_column(default=0)
     # The owner confirmed that it is empty. Cleared when a file is found, and by undo.
     emptied_confirmed_at: Mapped[datetime | None]
@@ -400,6 +403,8 @@ class DamageCheck(Base):
     # When its first part was read, also when it went on after a stop.
     started_at: Mapped[datetime]
     finished_at: Mapped[datetime]
+    # `Installation.restores` at that beginning. No default: a check that forgets it must fail.
+    restores: Mapped[int]
     # Where the damage is: `media.models.ReadableRange`.
     found_damage: Mapped[bool]
 
