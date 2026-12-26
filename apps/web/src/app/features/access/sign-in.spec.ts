@@ -125,4 +125,19 @@ describe('SignIn', () => {
     expect(element.querySelector('input[type="password"]')!.hasAttribute('readonly')).toBe(false);
     expect(TestBed.inject(Messages).messages()).toHaveLength(1);
   });
+
+  it('shows no form before it knows that this browser is not signed in', async () => {
+    const fixture = TestBed.createComponent(SignIn);
+    const element = fixture.nativeElement as HTMLElement;
+
+    server.expectOne('/api/auth/status').flush(status);
+    await fixture.whenStable();
+
+    expect(element.querySelector('form')).toBeNull();
+
+    server.expectOne('/api/app-info').flush({}, { status: 401, statusText: 'x' });
+    await fixture.whenStable();
+
+    expect(element.querySelector('form')).not.toBeNull();
+  });
 });

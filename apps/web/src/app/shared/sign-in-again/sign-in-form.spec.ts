@@ -103,4 +103,18 @@ describe('createSignInForm', () => {
     expect(signedIn).toHaveBeenCalled();
     expect(made.password()).toBe('');
   });
+
+  it('keeps nothing of a try without an answer once it is told to forget', () => {
+    const made = form();
+    const first = send(made, 'the same password');
+
+    first.error(new ProgressEvent('error'));
+    made.forget();
+
+    const second = send(made, 'the same password');
+
+    expect(second.request.headers.get('X-Request-Number')).not.toBe(
+      first.request.headers.get('X-Request-Number'),
+    );
+  });
 });

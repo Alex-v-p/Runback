@@ -12,8 +12,8 @@ const SIGNED_OUT_KEY = 'runback.signedOutAt';
 // The commands start with "/".
 const SIGN_IN_PATH = `/${addresses.signIn().commands.slice(1).join('/')}`;
 
-/** Pages that show nothing of the library. */
-const PUBLIC_PATHS = /^\/(sign-in|reset|setup)(\/|$)/;
+/** Pages that show nothing of the library. The later steps of First setup show folders. */
+const PUBLIC_PATHS = /^\/(sign-in|reset|setup)\/?$/;
 
 /** After signing out here has worked. */
 export function tellOtherTabs(window: Window | null): void {
@@ -22,6 +22,16 @@ export function tellOtherTabs(window: Window | null): void {
 
 /** Listens for the other tabs. Returns how to stop. */
 export function watchSignOutElsewhere(window: Window): () => void {
+  let leaving = false;
+
+  // Registered before the page asks "Leave site?" about unsaved names: after signing out, nothing
+  // may keep the library on screen.
+  const stayUnasked = (event: BeforeUnloadEvent) => {
+    if (leaving) {
+      event.stopImmediatePropagation();
+    }
+  };
+
   const signedOutElsewhere = (event: StorageEvent) => {
     if (event.key !== SIGNED_OUT_KEY || PUBLIC_PATHS.test(window.location.pathname)) {
       return;
@@ -30,10 +40,15 @@ export function watchSignOutElsewhere(window: Window): () => void {
     // A later sign-in starts at Home, as after signing out in this tab.
     takeAskedPage(window.document);
     leaveSignInNotice(window, 'signedOut');
+    leaving = true;
     window.location.replace(SIGN_IN_PATH);
   };
 
+  window.addEventListener('beforeunload', stayUnasked);
   window.addEventListener('storage', signedOutElsewhere);
 
-  return () => window.removeEventListener('storage', signedOutElsewhere);
+  return () => {
+    window.removeEventListener('beforeunload', stayUnasked);
+    window.removeEventListener('storage', signedOutElsewhere);
+  };
 }

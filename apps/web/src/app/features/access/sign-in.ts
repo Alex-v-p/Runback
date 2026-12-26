@@ -7,6 +7,7 @@ import {
   computed,
   effect,
   inject,
+  signal,
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -16,10 +17,12 @@ import { Subscription, switchMap, timeout } from 'rxjs';
 import { addresses } from '../../core/addresses/addresses';
 import { ApiClient } from '../../core/api/api-client';
 import { CSRF } from '../../core/api/api-config';
+import { ApiError } from '../../core/api/api-error';
 import type { components } from '../../core/api/generated/schema';
 import { createLoad } from '../../core/api/load';
 import { Drafts } from '../../core/drafts/drafts';
 import { ERROR_TEXT } from '../../core/format/errors';
+import { Announcer } from '../../core/messages/announcer';
 import { Messages } from '../../core/messages/messages';
 import { askedPage, forgetAskedPage } from '../../core/session/require-session';
 import { SessionState } from '../../core/session/session-state';
@@ -45,13 +48,16 @@ const CHECK_TIMEOUT_MS = 10_000;
       [demo]="status.value()?.demo ?? false"
     >
       <app-loading [load]="status">
-        <div class="flex flex-col gap-6">
-          @if (notice(); as shown) {
-            <app-notice-box [tone]="shown.tone" [heading]="shown.title" [text]="shown.text" />
-          }
+        <!-- A browser that is signed in already sees no form (A6). -->
+        @if (checked()) {
+          <div class="flex flex-col gap-6">
+            @if (notice(); as shown) {
+              <app-notice-box [tone]="shown.tone" [heading]="shown.title" [text]="shown.text" />
+            }
 
-          <app-sign-in-fields [form]="form" />
-        </div>
+            <app-sign-in-fields [form]="form" />
+          </div>
+        }
       </app-loading>
     </app-access-frame>
   `,
@@ -82,10 +88,20 @@ export class SignIn {
 
   private readonly sentASignIn = this.document.cookie.includes(`${CSRF.cookieName}=`);
 
+  /** What the first check found: not signed in, or nothing because it failed. */
+  protected readonly checked = signal<'signedOut' | 'unknown' | null>(null);
+
   protected readonly notice = computed(() => {
     const status = this.status.value();
 
-    return status ? signInNotice(this.left, status, this.sentASignIn) : null;
+    if (!status) {
+      return null;
+    }
+
+    // Without an answer of the check, this browser may well be signed in.
+    const sentASignIn = this.checked() === 'signedOut' && this.sentASignIn;
+
+    return signInNotice(this.left, status, sentASignIn);
   });
 
   private pauseTaken = false;
@@ -112,6 +128,20 @@ export class SignIn {
     this.destroyRef.onDestroy(() => {
       view?.removeEventListener('focus', cameBack);
       this.document.removeEventListener('visibilitychange', cameBack);
+    });
+
+    const announcer = inject(Announcer);
+
+    // The box comes after the focus is on the title, so it is said besides.
+    let said = '';
+
+    effect(() => {
+      const notice = this.checked() ? this.notice() : null;
+
+      if (notice && notice.title !== said) {
+        said = notice.title;
+        announcer.say(`${notice.title}. ${notice.text}`);
+      }
     });
 
     effect(() => {
@@ -167,8 +197,12 @@ export class SignIn {
           this.check = null;
           this.goOn(status);
         },
-        error: () => {
+        error: (error: unknown) => {
           this.check = null;
+
+          const signedOut = error instanceof ApiError && error.status === 401;
+
+          this.checked.set(signedOut ? 'signedOut' : 'unknown');
 
           // Otherwise: not signed in, or Runback is away, and the form just stays.
           if (afterOwnSignIn) {

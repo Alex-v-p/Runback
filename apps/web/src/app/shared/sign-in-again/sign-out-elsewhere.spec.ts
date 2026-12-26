@@ -5,18 +5,29 @@ describe('watchSignOutElsewhere', () => {
   const replace = vi.fn();
 
   function tabAt(pathname: string) {
-    const listeners: ((event: StorageEvent) => void)[] = [];
+    const listeners: Record<string, (event: unknown) => void> = {};
     const tab = {
       location: { pathname, replace },
       document,
       sessionStorage,
-      addEventListener: (_name: string, listener: (event: StorageEvent) => void) =>
-        listeners.push(listener),
+      addEventListener: (name: string, listener: (event: unknown) => void) =>
+        (listeners[name] = listener),
     };
 
     watchSignOutElsewhere(tab as unknown as Window);
 
-    return (key: string) => listeners.forEach((listener) => listener({ key } as StorageEvent));
+    const stored = (key: string) => listeners['storage']({ key });
+
+    /** True when other listeners of the page are kept from asking "Leave site?". */
+    const unloadUnasked = () => {
+      const stop = vi.fn();
+
+      listeners['beforeunload']({ stopImmediatePropagation: stop });
+
+      return stop.mock.calls.length > 0;
+    };
+
+    return Object.assign(stored, { unloadUnasked });
   }
 
   beforeEach(() => {
@@ -37,5 +48,16 @@ describe('watchSignOutElsewhere', () => {
     tabAt('/games')('runback.draft.x');
 
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('also leaves the folders of First setup, without being held back', () => {
+    const tab = tabAt('/setup/folders');
+
+    expect(tab.unloadUnasked()).toBe(false);
+
+    tab('runback.signedOutAt');
+
+    expect(replace).toHaveBeenCalled();
+    expect(tab.unloadUnasked()).toBe(true);
   });
 });

@@ -141,7 +141,7 @@ export function createSignInForm(signedIn: () => void): SignInForm {
     forget() {
       password.set('');
       missing.set('');
-      request.clearOutcome();
+      request.forget();
     },
   };
 }
