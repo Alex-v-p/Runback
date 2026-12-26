@@ -19,7 +19,10 @@
   <!-- Fills the dialog, so a click on the dialog element itself is one outside it. -->
   <div class="flex min-h-0 flex-auto flex-col gap-5 p-6 phone:gap-4 phone:p-4">
     <div class="flex items-start gap-3">
-      <h2 class="min-w-0 flex-1 text-section wrap-anywhere phone:text-heading" [id]="id">
+      <h2
+        class="min-w-0 flex-1 text-section wrap-anywhere phone:flex phone:min-h-11 phone:items-center phone:text-heading"
+        [id]="id"
+      >
         {{ asking() ? 'Leave without saving?' : heading() }}
       </h2>
 

@@ -55,7 +55,7 @@ const SAVED_MARK = 'passwordSaved';
             <button
               appButton="primary"
               type="button"
-              class="min-h-12 w-full"
+              class="min-h-12 w-full phone:min-h-12"
               (click)="openRunback()"
             >
               Open Runback

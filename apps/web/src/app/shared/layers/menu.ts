@@ -164,6 +164,11 @@ export class Menu {
     }
   }
 
+  /** With its ring: an entry flush with the edge counts as in view, and keeps a cut ring. */
+  protected showWhole(entry: EventTarget | null): void {
+    (entry as HTMLElement).scrollIntoView?.({ block: 'nearest' });
+  }
+
   /** The cross, the entries as one stop, and the buttons of a message under them. */
   private tab(step: 1 | -1): void {
     const focused = this.document.activeElement as HTMLElement;

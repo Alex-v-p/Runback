@@ -22,6 +22,7 @@
 
 @if (!nothingYet()) {
   <app-activity-filters
+    class="desktop:mb-2 desktop:mt-3"
     [query]="store.query()"
     [aboutName]="aboutName()"
     [total]="store.total()"
@@ -63,14 +64,12 @@
     </app-state-panel>
   } @else if (isEmpty()) {
     <app-state-panel icon="search" heading="No entry fits" [text]="noFit()">
-      @if (store.words().length > 0) {
-        <button appButton type="button" (click)="store.change({ q: undefined })">
-          Clear the words
-        </button>
+      @if (searched()) {
+        <button appButton type="button" (click)="clearWords()">Clear the words</button>
       }
 
       @if (store.filters() > 0) {
-        <button appButton type="button" (click)="store.clearFilters()">Clear all filters</button>
+        <button appButton type="button" (click)="clearFilters()">Clear all filters</button>
       }
     </app-state-panel>
   } @else {
@@ -102,7 +101,7 @@
 
           <ul>
             @for (line of day.lines; track line.id) {
-              <li [attr.data-roving-item]="line.id">
+              <li class="last:border-b last:border-line" [attr.data-roving-item]="line.id">
                 <app-activity-row
                   [line]="line"
                   [query]="store.query()"

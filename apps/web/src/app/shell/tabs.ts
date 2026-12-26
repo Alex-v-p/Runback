@@ -11,12 +11,13 @@ import { LIBRARY_LINKS } from './menu-entries';
   template: `
     <nav aria-label="Main menu">
       <!-- The room around the tabs holds their ring. With large text the row scrolls. -->
-      <ul class="flex overflow-x-auto px-1.5 pb-3 pt-1.5">
+      <!-- The room at the sides gives way first, so that four tabs fit with large text. -->
+      <ul class="flex overflow-x-auto px-[min(--spacing(1.5),1.5vw)] pb-3 pt-1.5" tabindex="-1">
         @for (link of links; track link.name) {
           <li class="flex-1">
             <a
               #tab
-              class="group scroll-mx-1.5 flex min-h-14 flex-col items-center justify-center gap-0.75 whitespace-nowrap rounded-control border-t-2 border-transparent px-1 py-1 text-center text-tab text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-heading aria-[current=page]:text-text forced-colors:border-[Canvas] forced-colors:aria-[current=page]:border-[Highlight]"
+              class="group scroll-mx-1.5 flex min-h-14 flex-col items-center justify-center gap-0.75 whitespace-nowrap rounded-control border-t-2 border-transparent px-[min(--spacing(1),1vw)] py-1 text-center text-tab text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-heading aria-[current=page]:text-text forced-colors:border-[Canvas] forced-colors:aria-[current=page]:border-[Highlight]"
               [routerLink]="link.address.commands"
               [state]="mark"
               routerLinkActive

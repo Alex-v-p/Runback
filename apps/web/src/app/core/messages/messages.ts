@@ -150,6 +150,13 @@ export class Messages {
     });
   }
 
+  /** Something is under way. It stays until the caller closes it. */
+  working(text: string): number {
+    this.announcer.say(text);
+
+    return this.add({ kind: 'note', text, actions: [], kept: true });
+  }
+
   note(text: string): number {
     this.announcer.say(text);
 
@@ -247,7 +254,7 @@ export class Messages {
   private add(content: Omit<Message, 'id'>): number {
     this.lastId += 1;
 
-    const message = { ...content, id: this.lastId, kept: this.keep() };
+    const message = { ...content, id: this.lastId, kept: content.kept || this.keep() };
 
     // One situation never shows two messages.
     if (message.subject) {

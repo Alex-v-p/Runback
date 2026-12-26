@@ -46,6 +46,15 @@
     html {
       scrollbar-gutter: stable;
     }
+
+    /* The dimming of a dialog leaves that room bright, so it is painted the same here. */
+    html:has(dialog[open]) {
+      background: color-mix(in srgb, rgb(8 9 11) 62%, var(--bg));
+    }
+
+    html:has(dialog[open]) body {
+      min-height: 100dvh;
+    }
   }
 
   /* The page behind a dialog or menu stays where it is. */

@@ -21,11 +21,12 @@
 
   <!-- A press between the entries leaves the focus on them, so Esc and the arrows go on working. -->
   <div
-    class="fixed left-(--menu-x) top-(--menu-y) z-50 flex max-h-[80vh] w-75 max-w-[calc(100vw-(--spacing(4)))] flex-col overflow-y-auto rounded-panel border border-line bg-raised p-1.5 text-text shadow-overlay phone:inset-x-0 phone:bottom-0 phone:top-auto phone:w-auto phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet phone:p-2 phone:pb-5"
+    class="fixed left-(--menu-x) top-(--menu-y) z-50 scroll-py-2 flex max-h-[80vh] w-75 max-w-[calc(100vw-(--spacing(4)))] flex-col overflow-y-auto rounded-panel border border-line bg-raised p-1.5 text-text shadow-overlay phone:inset-x-0 phone:bottom-0 phone:top-auto phone:w-auto phone:max-w-full phone:rounded-b-none phone:rounded-t-sheet phone:p-2 phone:pb-5"
     data-panel
     [style.--menu-x.px]="place().x"
     [style.--menu-y.px]="place().y"
     (mousedown)="$event.preventDefault()"
+    (focusin)="showWhole($event.target)"
   >
     <span
       class="mx-auto my-1 hidden h-1 w-9 shrink-0 rounded-full bg-edge phone:block"

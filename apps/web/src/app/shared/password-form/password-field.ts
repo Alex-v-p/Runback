@@ -52,7 +52,7 @@ export type PasswordKind = 'current-password' | 'new-password';
       <!-- A mouse press must not take the cursor out of the field. -->
       <button
         type="button"
-        class="absolute right-0 top-0 inline-flex size-11 cursor-pointer items-center
+        class="absolute right-0 top-0 inline-flex size-12 cursor-pointer items-center
           justify-center rounded-control border-0 bg-transparent"
         [class]="waiting() ? 'text-text/60' : 'text-muted'"
         [attr.aria-label]="(revealed() ? 'Hide ' : 'Show ') + spoken()"
@@ -134,7 +134,7 @@ export class PasswordField {
     const border = this.error() ? 'border-danger' : 'border-edge';
     const ground = this.waiting() ? 'bg-transparent text-text/60' : 'bg-surface text-text';
 
-    return `block min-h-11 w-full rounded-control border py-2.5 pl-3 pr-12 text-body ${ground} ${border}`;
+    return `block min-h-12 w-full rounded-control border py-2.5 pl-3 pr-12 text-body ${ground} ${border}`;
   });
 
   focus(): void {

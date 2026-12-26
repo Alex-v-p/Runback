@@ -92,11 +92,20 @@ describe('PasswordSection', () => {
   it('says a wrong current password at its field before any question', async () => {
     await fill();
     button('Change password').click();
-    (await send('/api/auth/password/check')).flush(...refuse(422, 'wrong_password'));
+    (await send('/api/auth/password/check')).flush(...refuse(400, 'wrong_password'));
     await fixture.whenStable();
 
     expect(host.textContent).toContain(PASSWORD_WORDS.wrong);
     expect(host.querySelector('app-dialog')).toBeNull();
+  });
+
+  it('calls a current password that is too long to be read a wrong one', async () => {
+    await fill();
+    button('Change password').click();
+    (await send('/api/auth/password/check')).flush(...refuse(422, 'validation_failed'));
+    await fixture.whenStable();
+
+    expect(host.textContent).toContain(PASSWORD_WORDS.wrong);
   });
 
   it('asks once and leads to Sign in with the right words, keeping the way back', async () => {

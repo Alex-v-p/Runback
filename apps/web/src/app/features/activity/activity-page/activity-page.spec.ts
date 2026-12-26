@@ -130,6 +130,19 @@ describe('ActivityPage', () => {
     ).toBe(words);
   });
 
+  it('names words of signs alone, and gives the title the focus once they are cleared', async () => {
+    await shown({ q: '--' });
+    await answer({ items: [], total: 0 });
+
+    expect(element.textContent).toContain('No line has “--”. Try another word.');
+
+    // Not by its words: the cross in the search field has the same ones.
+    element.querySelector<HTMLButtonElement>('app-state-panel button')!.click();
+    await settle();
+
+    expect(document.activeElement?.hasAttribute('data-page-title')).toBe(true);
+  });
+
   it('tries a failed page again and keeps the focus on the page', async () => {
     await shown();
     await fail(500);

@@ -14,6 +14,9 @@ export const RESET_WORDS = {
   wrongCodeAgain:
     'That code isn’t right. Check it, or make a new one on your server. A right code works at once.',
   notSaved: 'Your new password wasn’t saved. The same code still works.',
+  // ASSUMPTION(A-16): the fields refuse these before sending, so no board has words for them.
+  tooShort: 'Use at least 12 characters.',
+  tooLong: 'Use at most 200 characters.',
   unreachable: 'Runback can’t be reached. Nothing was saved. Try again in a moment.',
   // For when the first answer can't be had any more (design-m1-later.md).
   mayHaveWorked:
@@ -24,12 +27,14 @@ export const RESET_WORDS = {
 export interface ResetRefusal {
   /** At the field of the code. */
   codeError: string;
+  /** At the field of the new password. */
+  passwordError: string;
   /** Above the button. */
   line: FormLineContent | null;
 }
 
 export function resetRefusal(outcome: FormOutcome<unknown> | null): ResetRefusal {
-  const nothing: ResetRefusal = { codeError: '', line: null };
+  const nothing: ResetRefusal = { codeError: '', passwordError: '', line: null };
   const above = (text: string): ResetRefusal => ({ ...nothing, line: { text, problem: null } });
 
   if (!outcome) {
@@ -49,9 +54,20 @@ export function resetRefusal(outcome: FormOutcome<unknown> | null): ResetRefusal
     }
 
     if (outcome.code === 'wrong_reset_code') {
-      const many = outcome.error.status === 429;
+      return { ...nothing, codeError: RESET_WORDS.wrongCode };
+    }
 
-      return { ...nothing, codeError: many ? RESET_WORDS.wrongCodeAgain : RESET_WORDS.wrongCode };
+    // After many wrong codes the server says this, and only ever for a wrong one.
+    if (outcome.code === 'too_many_attempts') {
+      return { ...nothing, codeError: RESET_WORDS.wrongCodeAgain };
+    }
+
+    if (outcome.code === 'password_too_short') {
+      return { ...nothing, passwordError: RESET_WORDS.tooShort };
+    }
+
+    if (outcome.code === 'password_too_long') {
+      return { ...nothing, passwordError: RESET_WORDS.tooLong };
     }
 
     return {

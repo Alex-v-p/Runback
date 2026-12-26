@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { Router } from '@angular/router';
 
 import { addresses } from '../core/addresses/addresses';
+import { formatCount } from '../core/format/numbers';
 import { MenuFacts } from '../core/navigation/menu-facts';
 import { PageHead } from '../core/navigation/page-head';
 import { QuickOpen } from '../core/navigation/quick-open';
@@ -105,6 +106,6 @@ export class TopBar {
   private withToDecide(name: string): string {
     const count = this.toDecide();
 
-    return count ? `${name}, ${count} to decide` : name;
+    return count ? `${name}, ${formatCount(count)} to decide` : name;
   }
 }
