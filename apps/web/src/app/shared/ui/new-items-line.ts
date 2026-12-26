@@ -39,11 +39,18 @@ export class NewItemsLine {
 
   readonly many = input<string>();
 
+  /** Words for more than 99, where a board has them, such as "Many new entries." */
+  readonly overNinetyNine = input('');
+
   readonly shown = output<void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly words = computed(() => {
+    if (this.count() > 99 && this.overNinetyNine()) {
+      return this.overNinetyNine();
+    }
+
     const word = this.count() === 1 ? this.one() : (this.many() ?? `${this.one()}s`);
 
     return `${formatCount(this.count())} new ${word}.`;
