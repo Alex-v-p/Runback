@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { Subscription, switchMap } from 'rxjs';
+import { Subscription, switchMap, timeout } from 'rxjs';
 
 import { addresses } from '../../core/addresses/addresses';
 import { ApiClient } from '../../core/api/api-client';
@@ -19,6 +19,8 @@ import { CSRF } from '../../core/api/api-config';
 import type { components } from '../../core/api/generated/schema';
 import { createLoad } from '../../core/api/load';
 import { Drafts } from '../../core/drafts/drafts';
+import { ERROR_TEXT } from '../../core/format/errors';
+import { Messages } from '../../core/messages/messages';
 import { askedPage, forgetAskedPage } from '../../core/session/require-session';
 import { SessionState } from '../../core/session/session-state';
 import { NoticeBox } from '../../shared/sign-in-again/notice-box';
@@ -30,6 +32,8 @@ import { AccessFrame } from './access-frame';
 import { signInNotice } from './sign-in/sign-in-notices';
 
 type AuthStatus = components['schemas']['AuthStatus'];
+
+const CHECK_TIMEOUT_MS = 10_000;
 
 @Component({
   selector: 'app-sign-in-page',
@@ -63,11 +67,13 @@ export class SignIn {
 
   private readonly drafts = inject(Drafts);
 
+  private readonly messages = inject(Messages);
+
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly status = createLoad(() => this.api.get<AuthStatus>('/auth/status'));
 
-  protected readonly form = createSignInForm(() => this.goOnIfSignedIn());
+  protected readonly form = createSignInForm(() => this.goOnIfSignedIn(true));
 
   private readonly signedOutHere = inject(SessionState).endedByOwner();
 
@@ -142,15 +148,18 @@ export class SignIn {
   }
 
   /** The page that was asked for, or the step of setup that is still to do. */
-  private goOnIfSignedIn(): void {
-    if (this.leaving || this.check) {
+  private goOnIfSignedIn(afterOwnSignIn = false): void {
+    // After an own sign-in the form waits for this answer, so an older check doesn't stand in.
+    if (this.leaving || (this.check && !afterOwnSignIn)) {
       return;
     }
 
+    this.check?.unsubscribe();
     this.check = this.api
       .get('/app-info')
       .pipe(
         switchMap(() => this.api.get<AuthStatus>('/auth/status')),
+        timeout(CHECK_TIMEOUT_MS),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
@@ -158,9 +167,20 @@ export class SignIn {
           this.check = null;
           this.goOn(status);
         },
-        // Not signed in, or Runback is away: the form stays.
-        error: () => (this.check = null),
+        error: () => {
+          this.check = null;
+
+          // Otherwise: not signed in, or Runback is away, and the form just stays.
+          if (afterOwnSignIn) {
+            this.offerAnotherTry();
+          }
+        },
       });
+  }
+
+  private offerAnotherTry(): void {
+    this.form.request.ready();
+    this.messages.failed(ERROR_TEXT.noAnswer, { retry: () => this.goOnIfSignedIn(true) });
   }
 
   private goOn(status: AuthStatus): void {

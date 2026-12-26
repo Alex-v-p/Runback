@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
 import { apiInterceptors } from '../../core/api/interceptors';
+import { Messages } from '../../core/messages/messages';
 import { ServerStatus } from '../../core/server/server-status';
 import { keepAskedPage } from '../../core/session/require-session';
 import { SignIn } from './sign-in';
@@ -101,5 +102,27 @@ describe('SignIn', () => {
 
     expect(navigateByUrl).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem('runback.askedPage')).toBe('/watch/7?at=95');
+  });
+
+  it('can be used again when the check after a sign-in fails', async () => {
+    const fixture = TestBed.createComponent(SignIn);
+    const element = fixture.nativeElement as HTMLElement;
+
+    server.expectOne('/api/auth/status').flush(status);
+    server.expectOne('/api/app-info').flush({}, { status: 401, statusText: 'x' });
+    await fixture.whenStable();
+
+    const field = element.querySelector<HTMLInputElement>('input[type="password"]')!;
+
+    field.value = 'a made up password';
+    field.dispatchEvent(new Event('input'));
+    element.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    server.expectOne('/api/health').flush({});
+    server.expectOne('/api/auth/sign-in').flush(null);
+    server.expectOne('/api/app-info').error(new ProgressEvent('error'));
+    await fixture.whenStable();
+
+    expect(element.querySelector('input[type="password"]')!.hasAttribute('readonly')).toBe(false);
+    expect(TestBed.inject(Messages).messages()).toHaveLength(1);
   });
 });
