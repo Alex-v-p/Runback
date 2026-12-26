@@ -75,7 +75,15 @@ describe('SettingsList', () => {
 
     await fixture.whenStable();
     server.expectOne('/api/app-info').flush({}, { status: 500, statusText: 'x' });
-    server.expectOne('/api/sources').flush({ items: [] });
+    // All fine, so the words of the line depend on the library, which isn't known.
+    const fine = {
+      health: 'healthy',
+      datasets: [],
+      scan: null,
+      last_complete_scan_at: '2026-12-22T10:00:00Z',
+    };
+
+    server.expectOne('/api/sources').flush({ items: [fine] });
     await fixture.whenStable();
 
     const host = fixture.nativeElement as HTMLElement;

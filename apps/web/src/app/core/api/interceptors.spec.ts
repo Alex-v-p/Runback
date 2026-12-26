@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 
-import { formatClock } from '../format/dates';
+import { formatClock, setTimeZone } from '../format/dates';
 import { dayKey } from '../../shared/activity-line/activity-words';
 import { SessionState } from '../session/session-state';
 import { ApiClient } from './api-client';
@@ -25,6 +25,8 @@ describe('API interceptors', () => {
   });
 
   afterEach(() => {
+    // The zone outlives a test, and other files count on the one before any answer.
+    setTimeZone('Europe/Brussels');
     server.verify();
     document.cookie = 'runback_csrf=; max-age=0';
   });

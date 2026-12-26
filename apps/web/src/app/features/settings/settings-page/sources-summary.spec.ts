@@ -60,8 +60,12 @@ describe('sourcesSummary', () => {
 
     expect(sourcesSummary([away], null)).toMatchObject({ sign: 'alert' });
     expect(sourcesSummary([source('Recordings')], null)).toBeNull();
-    expect(sourcesSummary([source('Recordings', { scan: { state: 'paused' } as Source['scan'] })], false))
-      .toMatchObject({ text: 'Paused', sign: null });
+    expect(
+      sourcesSummary(
+        [source('Recordings', { scan: { state: 'paused' } as Source['scan'] })],
+        false,
+      ),
+    ).toMatchObject({ text: 'Paused', sign: null });
   });
 
   it('names a time zone by its city', () => {

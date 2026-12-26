@@ -86,8 +86,9 @@ const PAGE_FAILED = 'This page couldn’t be loaded';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Loading {
-  readonly load =
-    input.required<Pick<Load<unknown>, 'phase' | 'reload'> & Partial<Pick<Load<unknown>, 'error'>>>();
+  readonly load = input.required<
+    Pick<Load<unknown>, 'phase' | 'reload'> & Partial<Pick<Load<unknown>, 'error'>>
+  >();
 
   /** A part that offers "See details" beside Try again. */
   readonly details = input(false, { transform: booleanAttribute });

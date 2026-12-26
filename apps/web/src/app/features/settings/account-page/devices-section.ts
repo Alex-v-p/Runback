@@ -137,9 +137,7 @@ export class DevicesSection {
     };
   });
 
-  protected readonly away = computed(() =>
-    this.serverStatus.isAway() ? UNREACHABLE_REASON : '',
-  );
+  protected readonly away = computed(() => (this.serverStatus.isAway() ? UNREACHABLE_REASON : ''));
 
   protected press(device: Device): void {
     if (device.current) {

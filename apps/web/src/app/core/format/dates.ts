@@ -181,7 +181,9 @@ export function formatAge(instant: string | Date, now: Date): string {
 
 function inZone(instant: string | Date): CalendarTime {
   const parts = new Map(
-    zoneFormats().parts.formatToParts(new Date(instant)).map((part) => [part.type, Number(part.value)]),
+    zoneFormats()
+      .parts.formatToParts(new Date(instant))
+      .map((part) => [part.type, Number(part.value)]),
   );
 
   return {
