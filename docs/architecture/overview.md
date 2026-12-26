@@ -11,11 +11,15 @@ One deployable app: a web UI, an API and a media worker over one PostgreSQL data
 
 The API and the worker run the same image with a different command. They share one Python package and one schema, and hand work over only through the job tables (PostgreSQL row locks with leases). There is no message broker: add one only when a measured need appears.
 
+How a job ended is written to the history in the same transaction (`jobs/results.py`). Work whose source is away waits and uses no try (`jobs/leases.py`). A job that shows no measurable progress for 15 minutes is taken from its thread, which another replaces; when the folder of its source does not answer either, all work of that source waits (`jobs/hanging.py`).
+
 The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WORKER_*`), and starts the periodic jobs that features list. The limits count per worker process. The container's health check, `python -m runback.worker.health`, fails when the worker has shown no sign of life for a minute: it hangs, lost a thread or cannot reach the database. Docker then only reports the container as unhealthy; it does not restart it.
 
 ## Code placement
 
 - `services/backend/src/runback/<feature>/`: a feature's routes, service functions, models and job handlers together (`routes.py`, `service.py`, `models.py`, `jobs.py`). A feature changes another feature's records through that feature's service functions, not through its tables. Reading them directly is allowed where a query needs a join: `library` is the read side and joins most tables for its list pages, `games`, `media` and `documents` read the files and contents of `sources`, `games` also reads video lengths, and `media`, `sources` and `documents` read the state of their own jobs. Two exceptions write: `documents` records its pictures in `derived_asset`, because `media` has no service function for that yet, and `sources/owner_data.py` moves the owner's work between two files or versions in the tables of other features, so that it succeeds or fails as a whole. Foreign keys may point at another feature's tables.
+- A feature with several parts has one `routes_<part>.py` and `schemas_<part>.py` per part.
+- History sentences are made while showing (`activity/words/`), never stored; `summary` is the fallback. Every action needs words there for each outcome it is written with, or tests fail. `activity/context.py` reads the tables of other features, to keep their names with an event.
 - `services/backend/src/runback/features.py`: the explicit list of features: routers, public routers, job handlers, periodic jobs and the listeners that queue work for a new file or a checked video.
 - `services/backend/src/runback/core/`, `api/`, `worker/`: shared basics, the API process and the worker process.
 - `services/backend/migrations/`: Alembic, one head. The schema and its rules: [data model](data-model.md).
@@ -28,10 +32,15 @@ The worker runs jobs side by side, with a limit per resource class (`RUNBACK_WOR
 - All routes sit under `/api`, JSON is snake_case, and an operation id is the name of the route function.
 - **Default deny.** `create_app` puts the session and CSRF checks in front of every router outside the public list. For requests that change something, a middleware checks them before the body is read. A test walks all routes and fails when one that is not on its literal allowlist answers without a session.
 - The session is the `runback_session` cookie. Requests that change something also repeat the value of the `runback_csrf` cookie in the `X-CSRF-Token` header.
-- Errors are `application/problem+json` with `{type, title, status, code, detail, correlation_id}`: `code` is stable, `detail` is an English sentence for the owner.
+- Errors are `application/problem+json` with `{type, title, status, code, detail, correlation_id}`: `code` is stable, `detail` is an English sentence for the owner. Some also hold `ids`, `answered` or `activity_event_id`.
+- JSON answers, errors included, carry `Cache-Control: no-store` (`api/caching.py`). Media, pictures and files set their own caching.
+- A change may carry `X-Request-Number`. A result that worked is kept 15 minutes and given again, not done again, and only after the session and CSRF checks; setup, sign-in and reset sign in again instead (`api/request_numbers.py`).
+- `X-Answered-From: check-up` on a change tells the history that the answer was given in Check-up.
+- The state of a file and its order come from `sources/availability.py`. A read by file number follows a join with its `kept_entry_id`.
+- A save the owner did not press, such as a note or the place in a video, sets `RUNS_BY_ITSELF` in the web app (`core/api/request-number.ts`): refused for lack of a session, it does not reopen "Sign in again".
 - Set cookies without a `Domain`, so that stacks on different `*.localhost` names stay apart.
 - Lists return `{items, next_cursor, total?}`. A cursor names its list and sort order (`encode_list_cursor` and `decode_list_cursor` in `core/pagination.py`); a malformed one, or one of another list, is a 400 with code `invalid_cursor`.
-- A request is one transaction, committed before the response is sent.
+- A request is one transaction, committed before the response is sent. A route that commits its change outside `get_db` must call `core.db.about_to_save(db)` in that transaction, or a fault can let a repeat run it twice; nothing enforces this.
 - An original image or PDF is served with `nosniff` and a sandbox Content-Security-Policy, and inline only when its bytes are a picture or a PDF. Anything else is a download. Browsers may refuse to show a sandboxed PDF inline: use the page pictures, or `?download=true`.
 
 ## Client address
