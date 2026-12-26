@@ -7,11 +7,15 @@ import { SessionState } from '../../core/session/session-state';
 import { SignInAgain } from './sign-in-again';
 
 describe('SignInAgain', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      imports: [SignInAgain],
       deferBlockBehavior: DeferBlockBehavior.Manual,
     });
+
+    // A component with a deferred part has to be compiled first.
+    await TestBed.compileComponents();
   });
 
   it('says that the sign-in ended when the code of its dialog does not load', async () => {
@@ -19,6 +23,8 @@ describe('SignInAgain', () => {
     TestBed.inject(SessionState).markSignedOut();
 
     const fixture = TestBed.createComponent(SignInAgain);
+    await fixture.whenStable();
+
     const [block] = await fixture.getDeferBlocks();
 
     await block.render(DeferBlockState.Error);
@@ -37,6 +43,8 @@ describe('SignInAgain', () => {
     session.markSignedOut();
 
     const fixture = TestBed.createComponent(SignInAgain);
+
+    await fixture.whenStable();
 
     expect(await fixture.getDeferBlocks()).toEqual([]);
 
