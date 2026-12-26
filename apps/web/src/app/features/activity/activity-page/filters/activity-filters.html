@@ -1,4 +1,4 @@
-<div class="flex flex-wrap items-center gap-2">
+<div class="flex flex-wrap items-center gap-2" (keydown)="moveBetweenChips($event)">
   <div class="relative w-full desktop:w-60">
     <app-icon
       class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
@@ -11,6 +11,7 @@
       type="text"
       class="min-h-9 w-full rounded-control border border-edge bg-surface pl-10 pr-10 text-control text-text placeholder:text-subtle phone:min-h-11"
       aria-label="Search in Activity"
+      maxlength="200"
       placeholder="Search in Activity"
       [value]="typed()"
       (input)="type(field.value)"
@@ -30,25 +31,43 @@
   </div>
 
   @if (phone()) {
-    <button appChip [opens]="false" [chosen]="false" (click)="sheetOpen.set(true)">
-      <span class="inline-flex items-center gap-1.5">
-        <app-icon name="filter" [size]="16" />
+    <!-- One row that scrolls sideways; the padding keeps the focus ring in view. -->
+    <div class="-m-1 flex w-[calc(100%+0.5rem)] gap-2 overflow-x-auto p-1">
+      <button appChip data-chip [opens]="false" [chosen]="false" (click)="sheetOpen.set(true)">
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <app-icon name="filter" [size]="16" />
 
-        {{ count() > 0 ? 'Filters, ' + count() : 'Filters' }}
-      </span>
-    </button>
-
-    @for (chip of quickChips(); track chip.words) {
-      <button appChip [chosen]="chip.on" (click)="change(chip.patch)">{{ chip.words }}</button>
-    }
-
-    @for (chip of otherChips(); track chip.words) {
-      <button appChip [chosen]="true" [removes]="chip.words" (click)="change(chip.patch)">
-        {{ chip.words }}
+          {{ chipCount() > 0 ? 'Filters, ' + chipCount() : 'Filters' }}
+        </span>
       </button>
-    }
+
+      @for (chip of quickChips(); track chip.words) {
+        <button
+          appChip
+          data-chip
+          class="whitespace-nowrap"
+          [chosen]="chip.on"
+          (click)="change(chip.patch)"
+        >
+          {{ chip.words }}
+        </button>
+      }
+
+      @for (chip of otherChips(); track chip.words) {
+        <button
+          appChip
+          data-chip
+          class="whitespace-nowrap"
+          [chosen]="true"
+          [removes]="chip.words"
+          (click)="takeOff($event, chip.patch)"
+        >
+          {{ chip.words }}
+        </button>
+      }
+    </div>
   } @else {
-    <button appChip [chosen]="query().who === 'you'" (click)="toggleYou()">You</button>
+    <button appChip data-chip [chosen]="query().who === 'you'" (click)="toggleYou()">You</button>
 
     <app-filter-menu
       #timeMenu
@@ -57,6 +76,7 @@
       (removed)="change({ when: undefined })"
     >
       <app-menu-choices
+        label="Any time"
         [choices]="times"
         [chosen]="[whenChosen()]"
         (chosenChange)="timeMenu.close(); chooseTime($event[0])"
@@ -75,7 +95,7 @@
     <app-filter-menu
       #anythingMenu
       name="Anything"
-      [choice]="query().about ? aboutName() : ''"
+      [choice]="query().about ? chipName() : ''"
       (removed)="change({ about: undefined })"
     >
       <app-anything-search [chosen]="thing()" (picked)="anythingMenu.close(); pick($event)" />
@@ -88,6 +108,7 @@
       (removed)="change({ who: undefined })"
     >
       <app-menu-choices
+        label="Anyone"
         [choices]="actors"
         [chosen]="[query().who ?? '']"
         (chosenChange)="whoMenu.close(); chooseWho($event[0])"
@@ -112,13 +133,11 @@
 @if (narrowed()) {
   <div class="flex flex-wrap items-center gap-3">
     @if (countWords()) {
-      <span class="text-control text-muted" role="status">{{ countWords() }}</span>
+      <span class="text-control text-muted">{{ countWords() }}</span>
     }
 
     @if (count() > 0) {
-      <button appButton="quiet" type="button" size="small" (click)="cleared.emit()">
-        Clear all
-      </button>
+      <button appButton="quiet" type="button" size="small" (click)="clearAll()">Clear all</button>
     }
   </div>
 }

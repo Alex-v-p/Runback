@@ -4,7 +4,10 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  Injector,
+  afterNextRender,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -12,18 +15,21 @@ import { RouterLink } from '@angular/router';
 
 import { addresses } from '../../../core/addresses/addresses';
 import { keepFocusIn } from '../../../core/keyboard/focus';
+import { formatCounted } from '../../../core/format/numbers';
 import { RovingList } from '../../../core/keyboard/roving-list';
 import { ProblemReport } from '../../../core/messages/report';
+import { LongListEnd } from '../../../shared/long-list/long-list-end';
 import { Button } from '../../../shared/ui/button';
 import { Icon } from '../../../shared/ui/icon';
 import { Loading } from '../../../shared/ui/loading';
 import { PageLine } from '../../../shared/ui/page-line';
+import { NewItemsLine } from '../../../shared/ui/new-items-line';
 import { PageTitle } from '../../../shared/ui/page-title';
+import { PartFailedLine } from '../../../shared/ui/part-failed-line';
 import { StatePanel } from '../../../shared/ui/state-panel';
 import { ActivityRow } from '../activity-line/activity-row';
 import { ActivityStore } from '../activity.store';
 import { ActivityEntryPanel } from '../entry/entry-panel';
-import { ActivityEnd } from './activity-end';
 import { aboutName } from './filters/about-name';
 import { ActivityFilters } from './filters/activity-filters';
 import type { Thing } from './filters/anything-search';
@@ -31,15 +37,17 @@ import type { Thing } from './filters/anything-search';
 @Component({
   selector: 'app-activity-page',
   imports: [
-    ActivityEnd,
     ActivityEntryPanel,
     ActivityFilters,
     ActivityRow,
     Button,
     Icon,
     Loading,
+    LongListEnd,
+    NewItemsLine,
     PageLine,
     PageTitle,
+    PartFailedLine,
     RouterLink,
     RovingList,
     StatePanel,
@@ -56,13 +64,15 @@ export class ActivityPage {
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
+  private readonly injector = inject(Injector);
+
   protected readonly folders = addresses.folders();
 
   protected readonly list = this.store.list;
 
   /** Nothing has happened at all: search and filters are then left out. */
   protected readonly isEmpty = computed(
-    () => this.list.first.phase() === 'ready' && this.list.items().length === 0,
+    () => this.list.first.phase() === 'ready' && this.store.lines().length === 0,
   );
 
   protected readonly nothingYet = computed(() => this.isEmpty() && !this.store.narrowed());
@@ -78,17 +88,22 @@ export class ActivityPage {
       return '';
     }
 
-    return picked?.about === about ? picked.name : aboutName(about, this.list.items());
+    return picked?.about === about ? picked.name : aboutName(about, this.store.lines());
   });
 
-  protected readonly newWords = computed(() => {
-    const count = this.list.newCount();
+  protected readonly endWords = computed(() => {
+    const narrowed = this.store.narrowed();
+    // Without a filter everything is loaded at the end, so the lines can be counted.
+    const all = narrowed ? this.store.total() : this.list.items().length;
 
-    if (count > 99) {
-      return 'Many new entries.';
+    // From the day of an entry the newer ones aren't counted.
+    if (all === null || this.list.newCount() > 0 || this.store.startsInThePast()) {
+      return 'That’s all.';
     }
 
-    return count === 1 ? '1 new entry.' : `${count} new entries.`;
+    const counted = formatCounted(all, 'entry', 'entries');
+
+    return narrowed ? `That’s all ${counted} that fit.` : `That’s all ${counted}.`;
   });
 
   protected readonly noFit = computed(() => {
@@ -106,10 +121,39 @@ export class ActivityPage {
   });
 
   protected showNew(): void {
-    // The line leaves once its lines are in the list.
-    keepFocusIn(this.host);
     this.list.showNew();
     this.host.ownerDocument.defaultView?.scrollTo(0, 0);
+  }
+
+  /** The newer lines arrive above, and what is being read stays where it is. */
+  protected showNewer(): void {
+    const first = this.host.querySelector<HTMLElement>('li[data-roving-item]');
+    const before = first?.getBoundingClientRect().top ?? 0;
+
+    // The button leaves at the newest line.
+    keepFocusIn(first?.closest('app-loading') ?? null);
+    this.store.loadNewer();
+
+    const arrived = effect(
+      () => {
+        if (this.store.loadingNewer()) {
+          return;
+        }
+
+        arrived.destroy();
+        afterNextRender(
+          () => {
+            if (first?.isConnected) {
+              const moved = first.getBoundingClientRect().top - before;
+
+              this.host.ownerDocument.defaultView?.scrollBy?.(0, moved);
+            }
+          },
+          { injector: this.injector },
+        );
+      },
+      { injector: this.injector },
+    );
   }
 
   protected showDetails(): void {

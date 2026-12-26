@@ -4,7 +4,6 @@
  * in `[below]`.
  */
 
-import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -30,42 +29,20 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
   hidden: 'eye-off',
   sources: 'folder',
   preparing: 'file',
-  access: 'lock',
+  access: 'key',
 };
 
 @Component({
   selector: 'app-activity-line',
-  imports: [Icon, NgTemplateOutlet, RouterLink],
+  imports: [Icon, RouterLink],
   template: `
-    <ng-template #whoSign>
-      @if (byOwner()) {
-        <svg:circle cx="12" cy="8" r="3.5" />
-        <svg:path d="M5 20a7 6 0 0 1 14 0" />
-      } @else {
-        <svg:path fill="currentColor" d="M11 6 3 12l8 6ZM21 6l-8 6 8 6Z" />
-      }
-    </ng-template>
-
     @if (look() === 'activity') {
       <time class="hidden w-12 shrink-0 text-control text-muted wide:block" [attr.datetime]="at()">
         {{ clock() }}
       </time>
 
       <span class="hidden w-24 shrink-0 items-center gap-2 text-control wide:flex">
-        <svg
-          class="shrink-0 text-muted"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <ng-container [ngTemplateOutlet]="whoSign" />
-        </svg>
+        <app-icon class="text-muted" [name]="whoSign()" [size]="16" />
 
         {{ who() }}
       </span>
@@ -119,20 +96,7 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
         class="flex items-center gap-1.5 text-small text-muted"
         [class.wide:hidden]="look() === 'activity'"
       >
-        <svg
-          class="shrink-0 "
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <ng-container [ngTemplateOutlet]="whoSign" />
-        </svg>
+        <app-icon [name]="whoSign()" [size]="14" />
 
         <time [attr.datetime]="at()">{{ clock() }}</time>, {{ who() }}
       </p>
@@ -202,7 +166,9 @@ export class ActivityLine {
 
   protected readonly who = computed(() => whoWords(this.line().actor_type));
 
-  protected readonly byOwner = computed(() => this.line().actor_type === 'owner');
+  protected readonly whoSign = computed<IconName>(() =>
+    this.line().actor_type === 'owner' ? 'person' : 'runback',
+  );
 
   protected readonly kindIcon = computed(() => {
     const { kind } = this.line();
@@ -226,9 +192,13 @@ export class ActivityLine {
   protected readonly label = computed(() => resultLabel(this.line(), this.now()));
 
   protected readonly labelClasses = computed(() => {
-    const tone = this.label()?.tone ?? 'muted';
+    const { tone = 'muted', dashed = false } = this.label() ?? {};
 
-    // A muted label has no ground, so it needs no room beside its words.
+    // A dashed label has an edge and no ground. A muted one has neither, so no room beside it.
+    if (dashed) {
+      return `${TONE_TEXT[tone]} border border-dashed border-current px-2`;
+    }
+
     return `${TONE_TEXT[tone]} ${TONE_GROUND[tone]} ${TONE_GROUND[tone] ? 'px-2' : ''}`;
   });
 }

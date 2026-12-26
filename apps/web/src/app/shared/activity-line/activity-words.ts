@@ -11,6 +11,8 @@ export interface ResultLabel {
   words: string;
   icon: IconName;
   tone: StateTone;
+  /** A question, which waits for an answer. */
+  dashed?: boolean;
 }
 
 export interface TextPiece {
@@ -110,10 +112,10 @@ function waitingLabel(action: string): ResultLabel {
   }
 
   if (QUESTION_ACTIONS.has(action)) {
-    return { words: 'Waiting for you', icon: 'question', tone: 'accent' };
+    return { words: 'Waiting for you', icon: 'question', tone: 'accent', dashed: true };
   }
 
-  return { words: 'Still busy', icon: 'hourglass', tone: 'muted' };
+  return { words: 'Still busy', icon: 'clock', tone: 'accent' };
 }
 
 /** The words that the server searches for in what was typed. */

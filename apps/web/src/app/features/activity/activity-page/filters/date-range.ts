@@ -173,7 +173,16 @@ export class DateRange implements OnInit {
 
   protected readonly fromError = computed(() => (this.left().from ? this.problems().from : ''));
 
-  protected readonly toError = computed(() => (this.left().to ? this.problems().to : ''));
+  protected readonly toError = computed(() => {
+    const { from, to } = this.left();
+
+    if (to) {
+      return this.problems().to;
+    }
+
+    // Changing From alone can turn the order round, and Apply must not be grey without a reason.
+    return from ? this.orderProblem() : '';
+  });
 
   protected readonly usable = computed(() => {
     const { from, to } = this.problems();

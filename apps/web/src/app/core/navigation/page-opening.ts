@@ -64,7 +64,9 @@ export class PageOpening {
   private readonly shownPath = signal(this.router.navigated ? pathOf(this.router.url) : null);
 
   /** Of the page on screen, for its other addresses. */
-  private shownData = this.router.navigated ? pageData(this.router.routerState.snapshot.root) : null;
+  private shownData = this.router.navigated
+    ? pageData(this.router.routerState.snapshot.root)
+    : null;
 
   /** As for a load (rule 381); `ready` while no page is asked for. */
   readonly phase = computed<LoadPhase>(() => this.opening()?.phase ?? 'ready');

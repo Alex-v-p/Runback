@@ -3,6 +3,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   Injector,
   afterNextRender,
@@ -41,7 +42,16 @@ interface Group {
   rows: Row[];
 }
 
+interface Found {
+  groups: Group[];
+  /** The server had hits that aren't listed, so nothing can be said about the name. */
+  leftOut: boolean;
+}
+
 const PER_GROUP = 5;
+
+/** The most that Quick open gives, for all kinds together. */
+const MOST_HITS = 50;
 
 const TYPING_PAUSE_MS = 300;
 
@@ -77,7 +87,7 @@ const TYPING_PAUSE_MS = 300;
     @if (searched()) {
       @switch (results.phase()) {
         @case ('ready') {
-          @for (group of results.value(); track group.heading) {
+          @for (group of results.value()?.groups; track group.heading) {
             <h3 class="px-3 pb-1 pt-2 text-small text-muted">{{ group.heading }}</h3>
 
             @for (row of group.rows; track row.about) {
@@ -96,9 +106,11 @@ const TYPING_PAUSE_MS = 300;
               </button>
             }
           } @empty {
-            <p class="px-3 py-2 text-control text-muted" role="status">
-              Nothing is called “{{ searched() }}”.
-            </p>
+            @if (!results.value()?.leftOut) {
+              <p class="px-3 py-2 text-control text-muted" role="status">
+                Nothing is called “{{ searched() }}”.
+              </p>
+            }
           }
         }
 
@@ -149,6 +161,7 @@ export class AnythingSearch {
 
     // The cursor stands in the field when the menu opens.
     afterNextRender(() => this.host.querySelector('input')?.focus(), { injector });
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.pause));
   }
 
   protected type(text: string): void {
@@ -161,21 +174,26 @@ export class AnythingSearch {
     }, TYPING_PAUSE_MS);
   }
 
-  private search(): Observable<Group[]> {
+  private search(): Observable<Found> {
     const words = this.searched();
 
     if (!words) {
-      return of([]);
+      return of({ groups: [], leftOut: false });
     }
 
     const known = this.sources();
     const sources = known ? of(known) : this.api.get<Source[]>('/library/sources');
 
-    return forkJoin([this.api.get<Hit[]>('/library/quick-open', { q: words }), sources]).pipe(
-      map(([hits, found]) => {
+    const hits = this.api.get<Hit[]>('/library/quick-open', { q: words, limit: MOST_HITS });
+
+    return forkJoin([hits, sources]).pipe(
+      map(([answer, found]) => {
         this.sources.set(found);
 
-        return groupsOf(words, hits, found);
+        const leftOut =
+          answer.length === MOST_HITS || answer.some((hit) => hit.kind === 'recording');
+
+        return { groups: groupsOf(words, answer, found), leftOut };
       }),
     );
   }

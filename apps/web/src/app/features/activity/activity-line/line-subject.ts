@@ -25,6 +25,9 @@ const PICTURE_NAME = /\.(png|jpe?g|webp|gif|bmp|avif|pdf)$/i;
 /** A thing that was taken away can't be opened any more. */
 const GONE_ACTION = /\.(removed|deleted|ungrouped)$/;
 
+/** Undone, such a line made nothing that is still there. */
+const MADE_ACTION = /\.(added|saved|created)$/;
+
 export function namedIn(line: ActivityLineData, subject: string): Named | null {
   const found = line.context?.[subject] as Named | undefined;
 
@@ -45,7 +48,9 @@ export function fileAddress(line: ActivityLineData): { name: string; address: Ad
 }
 
 export function lineSubject(line: ActivityLineData): LineSubject | null {
-  if (line.part_count > 1 || GONE_ACTION.test(line.action)) {
+  const isTakenBack = !!line.undone_by && MADE_ACTION.test(line.action);
+
+  if (line.part_count > 1 || GONE_ACTION.test(line.action) || isTakenBack) {
     return null;
   }
 
@@ -89,8 +94,28 @@ export function lineSubject(line: ActivityLineData): LineSubject | null {
     default: {
       const file = fileAddress(line);
       const entry = namedIn(line, 'file');
+      const folder = namedIn(line, 'folder');
 
-      return file && subject(file.name, file.address, entry ? `file:${entry.id}` : null);
+      if (file) {
+        return subject(file.name, file.address, entry ? `file:${entry.id}` : null);
+      }
+
+      // A note of a playthrough, and a line about a folder.
+      if (game && playthrough) {
+        return subject(
+          playthrough.name,
+          addresses.playthrough(game.id, playthrough.id),
+          `playthrough:${playthrough.id}`,
+        );
+      }
+
+      return folder?.path && source?.key
+        ? subject(
+            folder.name,
+            addresses.folder(source.key, folder.path),
+            `folder:${source.key}/${folder.path}`,
+          )
+        : null;
     }
   }
 }
@@ -99,7 +124,11 @@ export function lineSubject(line: ActivityLineData): LineSubject | null {
 export function pictureFileId(line: ActivityLineData): string | null {
   const file = namedIn(line, 'file');
 
-  return file && PICTURE_NAME.test(file.name) && !VIDEO_NAME.test(file.name) ? file.id : null;
+  return file && pictureOfName(file.name) ? file.id : null;
+}
+
+export function pictureOfName(name: string): boolean {
+  return PICTURE_NAME.test(name) && !VIDEO_NAME.test(name);
 }
 
 function subject(name: string, address: Address, history: string | null): LineSubject {

@@ -7,13 +7,18 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  inject,
   input,
   model,
   output,
+  signal,
   viewChild,
 } from '@angular/core';
 
 import { Icon } from '../../../../shared/ui/icon';
+
+/** The widest a menu gets, `max-w-80`, in root font sizes. */
+const MENU_WIDTH_REM = 20;
 
 @Component({
   selector: 'app-filter-menu',
@@ -25,13 +30,14 @@ import { Icon } from '../../../../shared/ui/icon';
     >
       <button
         #trigger
+        data-chip
         type="button"
         class="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-full
           border-0 bg-transparent py-1 pl-3.5 text-left text-control"
         [class]="on() ? 'pr-1' : 'pr-3.5'"
         aria-haspopup="dialog"
         [attr.aria-expanded]="open()"
-        (click)="open.set(!open())"
+        (click)="toggle()"
         (keydown.delete)="takeOff($event)"
       >
         {{ words() }}
@@ -59,7 +65,8 @@ import { Icon } from '../../../../shared/ui/icon';
       <div class="fixed inset-0 z-20" (click)="close()" aria-hidden="true"></div>
 
       <div
-        class="absolute left-0 top-full z-30 mt-2 flex max-h-[70vh] w-max min-w-52 max-w-80 flex-col
+        [class]="opensLeftwards() ? 'right-0' : 'left-0'"
+        class="absolute top-full z-30 mt-2 flex max-h-[70vh] w-max min-w-52 max-w-80 flex-col
           overflow-y-auto rounded-panel border border-line bg-raised p-2 text-text shadow-overlay"
         role="dialog"
         [attr.aria-label]="name()"
@@ -85,6 +92,24 @@ export class FilterMenu {
   readonly removed = output<void>();
 
   private readonly trigger = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
+  /** Without room to the right of its chip, the menu ends where the chip ends. */
+  protected readonly opensLeftwards = signal(false);
+
+  protected toggle(): void {
+    const view = this.host.ownerDocument.defaultView;
+
+    if (view && !this.open()) {
+      const root = this.host.ownerDocument.documentElement;
+      const width = MENU_WIDTH_REM * parseFloat(view.getComputedStyle(root).fontSize || '16');
+
+      this.opensLeftwards.set(this.host.getBoundingClientRect().left + width > root.clientWidth);
+    }
+
+    this.open.set(!this.open());
+  }
 
   protected on(): boolean {
     return this.choice() !== '';

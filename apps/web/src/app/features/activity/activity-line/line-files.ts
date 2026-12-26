@@ -18,7 +18,7 @@ import type { components } from '../../../core/api/generated/schema';
 import { Load, createLoad } from '../../../core/api/load';
 import { fileStillUrl } from '../../../shared/library/pictures';
 import { Loading } from '../../../shared/ui/loading';
-import { fileAddress, pictureFileId } from './line-subject';
+import { fileAddress, pictureFileId, pictureOfName } from './line-subject';
 
 type ListItem = components['schemas']['ActivityListItem'];
 type FoundFile = components['schemas']['FoundFile'];
@@ -48,6 +48,7 @@ interface Row {
                   alt=""
                   loading="lazy"
                   [src]="row.picture"
+                  (error)="hide($event)"
                 />
               }
 
@@ -85,6 +86,11 @@ export class ActivityLineFiles implements OnInit {
     this.load = runInInjectionContext(this.injector, () => createLoad(() => this.request()));
   }
 
+  /** A picture that can't be made leaves its place. */
+  protected hide(event: Event): void {
+    (event.target as HTMLImageElement).hidden = true;
+  }
+
   private request(): Observable<Row[]> {
     const line = this.line();
     const added = line.action === 'scan.finished' ? Number(line.changes?.['added'] ?? 0) : 0;
@@ -114,7 +120,9 @@ export class ActivityLineFiles implements OnInit {
 
 // ASSUMPTION(view-entry): the page of a file takes a new video on to the player.
 function foundRow(file: FoundFile): Row {
-  return { id: file.id, name: file.name, address: addresses.view(file.id), picture: '' };
+  const picture = pictureOfName(file.name) ? fileStillUrl(file.id) : '';
+
+  return { id: file.id, name: file.name, address: addresses.view(file.id), picture };
 }
 
 function partRow(part: ListItem): Row {

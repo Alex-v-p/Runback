@@ -1,20 +1,13 @@
 /** One line of the list with what can be done with it: Undo…, its menu and its files. */
 
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DOCUMENT,
-  computed,
-  inject,
-  input,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 
 import { ActivityQuery, addresses } from '../../../core/addresses/addresses';
 import type { components } from '../../../core/api/generated/schema';
 import { formatClock } from '../../../core/format/dates';
 import { formatCount } from '../../../core/format/numbers';
+import { Clipboard } from '../../../core/messages/clipboard';
 import { Messages } from '../../../core/messages/messages';
 import { ServerStatus } from '../../../core/server/server-status';
 import { ActivityLine } from '../../../shared/activity-line/activity-line';
@@ -135,7 +128,7 @@ export class ActivityRow {
 
   private readonly router = inject(Router);
 
-  private readonly document = inject(DOCUMENT);
+  private readonly clipboard = inject(Clipboard);
 
   private readonly messages = inject(Messages);
 
@@ -174,9 +167,13 @@ export class ActivityRow {
   });
 
   // ASSUMPTION(parts): the parts of any other line are files; the server doesn't say what they are.
-  protected readonly unit = computed(() =>
-    this.line().action === 'playthroughs.organised' ? 'changes' : 'files',
-  );
+  // Those of saved changes and of answers in Check-up can be questions, so they are "changes".
+  protected readonly unit = computed(() => {
+    const { action } = this.line();
+    const isChanges = action === 'playthroughs.organised' || action.startsWith('check_up.');
+
+    return isChanges ? 'changes' : 'files';
+  });
 
   protected readonly filesLabel = computed(() =>
     this.count() > 1 ? `Show the ${formatCount(this.count())} ${this.unit()}` : null,
@@ -274,23 +271,18 @@ export class ActivityRow {
   private async copyDetails(): Promise<void> {
     const line = this.line();
     const now = this.now();
-    const result = resultLabel(line, now)?.words ?? 'Done';
+    // A line that worked has no label, and neither has a question that was answered.
+    const worked = line.outcome === 'succeeded' || line.outcome === 'pending';
     const text = [
       line.title,
       line.detail,
       `${whoWords(line.actor_type)}, ${dayHeading(line.occurred_at, now)} at ${formatClock(line.occurred_at)}`,
-      result,
+      resultLabel(line, now)?.words ?? (worked ? 'Done' : null),
       line.reference ? `Reference ${line.reference}` : null,
     ];
 
-    try {
-      await this.document.defaultView!.navigator.clipboard.writeText(
-        text.filter(Boolean).join('\n'),
-      );
+    if (await this.clipboard.copy(text.filter(Boolean).join('\n'), 'details')) {
       this.messages.worked('Details copied');
-    } catch {
-      // No board has words for this, and What went wrong has nothing to add.
-      this.messages.note('Couldn’t copy.');
     }
   }
 }

@@ -6,7 +6,10 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  ElementRef,
   computed,
+  effect,
   inject,
   input,
   linkedSignal,
@@ -15,6 +18,8 @@ import {
 } from '@angular/core';
 
 import type { ActivityQuery } from '../../../../core/addresses/addresses';
+import { shortenName } from '../../../../core/format/names';
+import { Announcer } from '../../../../core/messages/announcer';
 import { WindowSize } from '../../../../core/navigation/window-size';
 import { Button } from '../../../../shared/ui/button';
 import { Chip } from '../../../../shared/ui/chip';
@@ -28,6 +33,12 @@ import { FilterSheet } from './filter-sheet';
 import { MenuChoice, MenuChoices } from './menu-choices';
 
 const TYPING_PAUSE_MS = 300;
+
+/** The number of entries is read out this long after the last change (Y3). */
+const COUNT_READ_AFTER_MS = 1_000;
+
+/** A longer name loses its middle on a chip (Y1). */
+const CHIP_NAME_LENGTH = 24;
 
 const BETWEEN = 'between';
 
@@ -65,6 +76,10 @@ export class ActivityFilters {
 
   protected readonly phone = inject(WindowSize).phone;
 
+  private readonly announcer = inject(Announcer);
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
   protected readonly datesOpen = signal(false);
 
   protected readonly sheetOpen = signal(false);
@@ -79,6 +94,15 @@ export class ActivityFilters {
   });
 
   protected readonly count = computed(() => filterCount(this.query()));
+
+  /** On the phone each value is a chip of its own, and Filters counts them. */
+  protected readonly chipCount = computed(() => {
+    const { when, kind = [], about, who, result = [] } = this.query();
+
+    return [when, about, who].filter(Boolean).length + kind.length + result.length;
+  });
+
+  protected readonly chipName = computed(() => shortenName(this.aboutName(), CHIP_NAME_LENGTH));
 
   protected readonly times: MenuChoice[] = [
     { value: '', label: 'Any time' },
@@ -159,21 +183,24 @@ export class ActivityFilters {
       chips.push({ words: this.whenWords(), patch: { when: undefined } });
     }
 
+    for (const value of kind ?? []) {
+      chips.push({
+        words: chosenWords([value], KINDS, 'kinds'),
+        patch: { kind: (kind ?? []).filter((each) => each !== value) },
+      });
+    }
+
+    if (about) {
+      chips.push({ words: this.chipName(), patch: { about: undefined } });
+    }
+
     if (who === 'runback') {
       chips.push({ words: 'Runback', patch: { who: undefined } });
     }
 
-    if (kind) {
-      chips.push({ words: this.kindWords(), patch: { kind: undefined } });
-    }
-
-    if (about) {
-      chips.push({ words: this.aboutName(), patch: { about: undefined } });
-    }
-
     for (const value of result.filter((each) => each !== 'failed')) {
       chips.push({
-        words: RESULTS.find(([known]) => known === value)?.[1] ?? value,
+        words: chosenWords([value], RESULTS, 'results'),
         patch: { result: result.filter((each) => each !== value) },
       });
     }
@@ -190,6 +217,47 @@ export class ActivityFilters {
 
     return total === 1 ? '1 entry' : `${total.toLocaleString('en-GB')} entries`;
   });
+
+  constructor() {
+    effect((onCleanup) => {
+      const words = this.countWords();
+
+      if (words) {
+        const timer = setTimeout(() => this.announcer.say(words), COUNT_READ_AFTER_MS);
+
+        onCleanup(() => clearTimeout(timer));
+      }
+    });
+
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.pause));
+  }
+
+  /** Clear all leaves with the last filter, so the focus goes to the search field first. */
+  protected clearAll(): void {
+    this.host.querySelector('input')?.focus();
+    this.cleared.emit();
+  }
+
+  /** A chip of the phone leaves with its filter: the focus goes to the one beside it. */
+  protected takeOff(event: Event, patch: Partial<ActivityQuery>): void {
+    const chip = event.currentTarget as HTMLElement;
+    const beside = chip.nextElementSibling ?? chip.previousElementSibling;
+
+    (beside as HTMLElement | null)?.focus();
+    this.change(patch);
+  }
+
+  /** Arrows move between the chips (Y3). */
+  protected moveBetweenChips(event: KeyboardEvent): void {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    const chips = [...this.host.querySelectorAll<HTMLElement>('[data-chip]')];
+    const next = chips[chips.indexOf(event.target as HTMLElement) + (step ?? 0)];
+
+    if (step && next && chips.includes(event.target as HTMLElement)) {
+      event.preventDefault();
+      next.focus();
+    }
+  }
 
   protected change(patch: Partial<ActivityQuery>): void {
     this.changed.emit({ patch, replace: false });

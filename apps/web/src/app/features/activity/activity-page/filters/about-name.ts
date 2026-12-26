@@ -30,6 +30,10 @@ export function aboutName(about: string, lines: readonly Line[]): string {
   ];
 
   // A year and a folder say their own name.
+  if (kind === 'year' && value.endsWith('/other')) {
+    return 'Other';
+  }
+
   if (kind === 'year' || kind === 'folder') {
     return value.split('/').filter(Boolean).at(-1) ?? KIND_WORDS[kind];
   }

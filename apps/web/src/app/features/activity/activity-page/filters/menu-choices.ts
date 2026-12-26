@@ -67,7 +67,11 @@ export interface MenuChoice {
       </button>
     }
   `,
-  host: { class: 'flex flex-col' },
+  host: {
+    class: 'flex flex-col',
+    '[attr.role]': 'several() ? null : "radiogroup"',
+    '[attr.aria-label]': 'several() ? null : label()',
+  },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MenuChoices {
@@ -76,6 +80,9 @@ export class MenuChoices {
   readonly chosen = input<readonly string[]>([]);
 
   readonly several = input(false);
+
+  /** Names the group of choices of which one is chosen. */
+  readonly label = input('');
 
   readonly chosenChange = output<string[]>();
 

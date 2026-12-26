@@ -114,7 +114,7 @@ describe('ActivityStore', () => {
     const { store, http, navigate } = create({ about: 'thing:1' });
 
     listRequest(http).flush(
-      { code: 'invalid_request', status: 422 },
+      { code: 'unknown_about', status: 422 },
       { status: 422, statusText: 'Refused' },
     );
     TestBed.tick();
