@@ -28,7 +28,7 @@ import { PartFailedLine } from '../../../shared/ui/part-failed-line';
 import { StatePanel } from '../../../shared/ui/state-panel';
 import { ActivityRow } from '../activity-line/activity-row';
 import { ActivityStore } from '../activity.store';
-import { ActivityEntryPanel } from '../entry/entry-panel';
+import { ActivityEntryPanel, ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { aboutName } from './filters/about-name';
 import { ActivityFilters } from './filters/activity-filters';
 import type { Thing } from './filters/anything-search';
@@ -64,6 +64,8 @@ export class ActivityPage {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   private readonly injector = inject(Injector);
+
+  protected readonly entryIsBuilt = inject(ENTRY_PANEL_IS_BUILT);
 
   protected readonly folders = addresses.folders();
 

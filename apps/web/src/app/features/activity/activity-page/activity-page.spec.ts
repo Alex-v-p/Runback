@@ -9,6 +9,7 @@ import { apiErrorInterceptor } from '../../../core/api/interceptors';
 import { WindowSize } from '../../../core/navigation/window-size';
 import { SharedLook } from '../../../core/refresh/shared-look';
 import { historyLine } from '../../../shared/activity-line/activity-line.testing';
+import { ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { ActivityPage } from './activity-page';
 
 describe('ActivityPage', () => {
@@ -16,7 +17,10 @@ describe('ActivityPage', () => {
   let element: HTMLElement;
   let http: HttpTestingController;
 
-  async function shown(query: Params = {}, { entryId = '', isPhone = false } = {}) {
+  async function shown(
+    query: Params = {},
+    { entryId = '', isPhone = false, entryIsBuilt = true } = {},
+  ) {
     const params = new BehaviorSubject<Params>(query);
     const path = convertToParamMap(entryId ? { entryId } : {});
 
@@ -25,6 +29,7 @@ describe('ActivityPage', () => {
         provideHttpClient(withInterceptors([apiErrorInterceptor])),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: ENTRY_PANEL_IS_BUILT, useValue: entryIsBuilt },
         { provide: WindowSize, useValue: { phone: signal(isPhone), wide: signal(!isPhone) } },
         {
           provide: ActivatedRoute,
@@ -92,6 +97,13 @@ describe('ActivityPage', () => {
   const hasFocus = () => element.contains(document.activeElement);
 
   afterEach(() => (document.body.innerHTML = ''));
+
+  it('does not ask to open a line before an entry can open', async () => {
+    await shown({}, { entryIsBuilt: false });
+    await answer({ items: [line('a')] });
+
+    expect(element.textContent).not.toContain('Open a line');
+  });
 
   it('tells nothing yet apart from nothing that fits', async () => {
     await shown();

@@ -47,6 +47,12 @@ export const ACTORS = [
 /** A day or a range; either end of a range may be left open. */
 const RANGE = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/;
 
+/**
+ * The state of a navigation from a line. The history keeps it over Back and a reload, so such an
+ * entry never counts as a link, which would start the list at its day.
+ */
+export const FROM_THE_LIST = { fromList: true };
+
 /** The first and last day that the server takes. */
 const EARLIEST_DAY = '1900-01-01';
 

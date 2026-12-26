@@ -75,13 +75,18 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
           data-roving
           [routerLink]="link.commands"
           [queryParams]="link.queryParams"
+          [state]="linkState()"
         >
           @for (piece of titlePieces(); track $index) {
             <span [class.text-accent]="piece.found">{{ piece.text }}</span>
           }
         </a>
       } @else {
-        <span class="max-w-full text-body font-semibold wrap-anywhere">{{ title() }}</span>
+        <span class="max-w-full text-body font-semibold wrap-anywhere">
+          @for (piece of titlePieces(); track $index) {
+            <span [class.text-accent]="piece.found">{{ piece.text }}</span>
+          }
+        </span>
       }
 
       @if (secondPieces().length > 0) {
@@ -143,6 +148,9 @@ export class ActivityLine {
 
   /** Where a press on the line leads; without it the line isn't a link. */
   readonly link = input<Address | null>(null);
+
+  /** Goes with a press on the line, and stays with the entry in the history. */
+  readonly linkState = input<Record<string, unknown>>();
 
   /** The searched words, shown in blue. */
   readonly words = input<readonly string[]>([]);

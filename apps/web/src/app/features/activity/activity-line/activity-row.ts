@@ -20,6 +20,7 @@ import { CopyActions } from '../../../shared/menus/copy-actions';
 import { greyed, menuOf } from '../../../shared/menus/menu-parts';
 import { Button } from '../../../shared/ui/button';
 import { Icon } from '../../../shared/ui/icon';
+import { FROM_THE_LIST } from '../activity-page/activity-query';
 import { ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { ActivityLineFiles, FIRST_FILES } from './line-files';
 import { lineSubject, pictureFileId } from './line-subject';
@@ -37,7 +38,8 @@ type ListItem = components['schemas']['ActivityListItem'];
       [menuTitle]="line().title"
       (menuChosen)="choose($event)"
       [line]="line()"
-      [link]="link()"
+      [link]="entryIsBuilt ? link() : null"
+      [linkState]="fromTheList"
       [words]="words()"
       [now]="now()"
       [pictureSrc]="pictureSrc()"
@@ -65,6 +67,7 @@ type ListItem = components['schemas']['ActivityListItem'];
                   text-accent phone:min-h-11"
                 [routerLink]="link().commands"
                 [queryParams]="link().queryParams"
+                [state]="fromTheList"
               >
                 Show all {{ formatCount(count()) }} {{ unit() }}
               </a>
@@ -91,11 +94,14 @@ type ListItem = components['schemas']['ActivityListItem'];
 
         <!-- The three dots stand in the place of the arrow while the line is pointed at. -->
         <span class="relative inline-flex size-9 items-center justify-center phone:hidden">
-          <app-icon
-            class="text-muted group-focus-within:invisible group-hover:invisible"
-            name="right"
-            [size]="16"
-          />
+          @if (entryIsBuilt) {
+            <app-icon
+              class="text-muted group-focus-within:invisible group-hover:invisible"
+              name="right"
+              [size]="16"
+              data-arrow
+            />
+          }
 
           <button
             #dots
@@ -104,6 +110,7 @@ type ListItem = components['schemas']['ActivityListItem'];
               rounded-control border-0 bg-transparent text-text opacity-0
               group-focus-within:opacity-100 group-hover:opacity-100"
             aria-haspopup="menu"
+            [attr.data-roving]="entryIsBuilt ? null : ''"
             [attr.aria-label]="'More for ' + line().title"
             (click)="menu.open(dots)"
           >
@@ -141,6 +148,8 @@ export class ActivityRow {
   protected readonly entryIsBuilt = inject(ENTRY_PANEL_IS_BUILT);
 
   protected readonly firstFiles = FIRST_FILES;
+
+  protected readonly fromTheList = FROM_THE_LIST;
 
   protected readonly formatCount = formatCount;
 
@@ -208,7 +217,7 @@ export class ActivityRow {
     const showsFiles = this.count() > 1 && this.entryIsBuilt;
 
     return menuOf([
-      { id: 'open', label: 'Open', key: 'Enter' },
+      this.entryIsBuilt && { id: 'open', label: 'Open', key: 'Enter' },
       !!undo && greyed({ id: 'undo', label: undo, icon: 'undo' }, this.serverStatus.isAway()),
       isUndone && { id: 'undo', label: 'Undo…', icon: 'undo', reason: 'Already undone' },
       !!subject && { id: 'show', label: `Show ${subject.name}` },
@@ -222,7 +231,7 @@ export class ActivityRow {
           label: `History of ${subject.name}`,
           icon: 'history',
         },
-      { id: 'link', label: 'Copy link', icon: 'link' },
+      this.entryIsBuilt && { id: 'link', label: 'Copy link', icon: 'link' },
       { id: 'details', label: 'Copy details', icon: 'copy' },
     ]);
   });
@@ -265,7 +274,10 @@ export class ActivityRow {
     { commands, queryParams }: { commands: string[]; queryParams: Record<string, string> },
     state?: Record<string, unknown>,
   ): Promise<boolean> {
-    return this.router.navigate(commands, { queryParams, state });
+    return this.router.navigate(commands, {
+      queryParams,
+      state: { ...FROM_THE_LIST, ...state },
+    });
   }
 
   private async copyDetails(): Promise<void> {

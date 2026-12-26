@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
 import { WindowSize } from '../../../core/navigation/window-size';
+import { Menus } from '../../../shared/layers/menus';
 import { historyLine } from '../../../shared/activity-line/activity-line.testing';
 import { ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { ActivityRow } from './activity-row';
@@ -53,9 +54,41 @@ describe('ActivityRow', () => {
 
     expect(navigate).toHaveBeenCalledWith(['/', 'activity', 'line-1'], {
       queryParams: {},
-      state: { toUndo: true },
+      state: { fromList: true, toUndo: true },
     });
     TestBed.inject(HttpTestingController).expectNone((request) => request.method === 'POST');
+  });
+
+  it('marks a line it opens as opened from the list', async () => {
+    const { element } = await shown({});
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+
+    element.querySelector('a')!.click();
+
+    expect(navigate.mock.calls[0][1]?.state).toEqual({ fromList: true });
+  });
+
+  it('promises no entry before there is one, and keeps the line usable', async () => {
+    const { fixture, element } = await shown({ part_count: 7 }, false);
+    const open = vi.spyOn(TestBed.inject(Menus), 'open').mockResolvedValue(null);
+    const dots = element.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+
+    fixture.componentRef.setInput('words', ['session']);
+    await fixture.whenStable();
+    dots.click();
+
+    expect(element.querySelector('a')).toBeNull();
+    expect(element.querySelector('app-icon[data-arrow]')).toBeNull();
+    const offered = open.mock.calls[0][0].items.map((item) =>
+      typeof item === 'string' ? item : item.id,
+    );
+
+    expect(offered).toContain('details');
+    expect(offered).not.toContain('open');
+    expect(offered).not.toContain('link');
+    // The arrow keys go from line to line by this.
+    expect(dots.hasAttribute('data-roving')).toBe(true);
+    expect(element.querySelector('.text-accent')?.textContent).toBe('Session');
   });
 
   it('shows the first files of a check, the new ones first', async () => {

@@ -3,6 +3,7 @@
  * days they stand in.
  */
 
+import { Location } from '@angular/common';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
@@ -14,7 +15,13 @@ import { ApiError } from '../../core/api/api-error';
 import type { components } from '../../core/api/generated/schema';
 import { dayHeading, dayKey, searchWords } from '../../shared/activity-line/activity-words';
 import { ListPart, createLongList } from '../../shared/long-list/long-list';
-import { apiQuery, filterCount, readQuery, searchedWords } from './activity-page/activity-query';
+import {
+  FROM_THE_LIST,
+  apiQuery,
+  filterCount,
+  readQuery,
+  searchedWords,
+} from './activity-page/activity-query';
 
 export type ActivityItem = components['schemas']['ActivityListItem'];
 type ActivityPage = components['schemas']['ActivityPage'];
@@ -36,6 +43,8 @@ export class ActivityStore {
 
   private readonly route = inject(ActivatedRoute);
 
+  private readonly location = inject(Location);
+
   readonly query = toSignal(this.route.queryParams.pipe(map(readQuery)), {
     initialValue: readQuery(this.route.snapshot.queryParams),
   });
@@ -46,7 +55,7 @@ export class ActivityStore {
   });
 
   /** From a link to an entry the list starts at its day, until the filters change. */
-  private readonly around = signal(this.route.snapshot.paramMap.get('entryId'));
+  private readonly around = signal(this.linkedEntry());
 
   readonly startsInThePast = computed(() => this.around() !== null);
 
@@ -158,6 +167,13 @@ export class ActivityStore {
     });
   }
 
+  /** The entry of an address that a link or typing led to, not a line of this list. */
+  private linkedEntry(): string | null {
+    const state = this.location.getState() as Partial<typeof FROM_THE_LIST> | null;
+
+    return state?.fromList ? null : this.route.snapshot.paramMap.get('entryId');
+  }
+
   /** Puts words or filters in the address; the list follows. */
   change(patch: Partial<ActivityQuery>, { replace = false } = {}): void {
     const { commands, queryParams } = addresses.activity({ ...this.query(), ...patch });
@@ -206,7 +222,8 @@ export class ActivityStore {
         },
         error: () => {
           this.loadingNewer.set(false);
-          this.newerFailed.set(true);
+          // A failure for filters that are gone is no news.
+          this.newerFailed.set(subject === this.subject() && this.around() !== null);
         },
       });
   }

@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -11,7 +12,9 @@ import { historyLine } from '../../shared/activity-line/activity-line.testing';
 describe('ActivityStore', () => {
   const params = new BehaviorSubject<Record<string, string>>({});
 
-  function create(query: Record<string, string> = {}) {
+  function create(query: Record<string, string> = {}, { entryId = '', state = {} } = {}) {
+    const path = convertToParamMap(entryId ? { entryId } : {});
+
     params.next(query);
 
     TestBed.configureTestingModule({
@@ -24,12 +27,15 @@ describe('ActivityStore', () => {
           provide: ActivatedRoute,
           useValue: {
             queryParams: params,
-            paramMap: new BehaviorSubject(convertToParamMap({})),
-            snapshot: { queryParams: query, paramMap: convertToParamMap({}) },
+            paramMap: new BehaviorSubject(path),
+            snapshot: { queryParams: query, paramMap: path },
           },
         },
       ],
     });
+
+    // What the history holds for this entry, also after Back and a reload.
+    TestBed.inject(Location).replaceState('/activity', '', state);
 
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const store = TestBed.inject(ActivityStore);
@@ -108,6 +114,20 @@ describe('ActivityStore', () => {
     newer.flush({ items: [historyLine({ id: 'new' })], next_cursor: null, total: 1 });
     expect(store.list.items().map((line) => line.id)).toEqual(['new']);
     expect(store.total()).toBe(1);
+  });
+
+  it('starts at the day of an entry that a link opened, not one opened from the list', () => {
+    const opened = { entryId: 'old', state: { fromList: true } };
+    const fromList = create({}, opened);
+
+    expect(listRequest(fromList.http).request.params.has('around')).toBe(false);
+    expect(fromList.store.startsInThePast()).toBe(false);
+
+    TestBed.resetTestingModule();
+
+    const fromLink = create({}, { entryId: 'old' });
+
+    expect(listRequest(fromLink.http).request.params.get('around')).toBe('old');
   });
 
   it('shows all entries when the link names something unknown', () => {
