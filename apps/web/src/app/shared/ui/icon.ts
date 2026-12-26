@@ -10,6 +10,10 @@ import { ICON_PATHS, IconName } from './icon-paths';
       <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M4 2.2v11.6L13.5 8z" fill="currentColor" />
       </svg>
+    } @else if (name() === 'runback') {
+      <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M11 6 3 12l8 6ZM21 6l-8 6 8 6Z" fill="currentColor" />
+      </svg>
     } @else {
       <svg
         [attr.width]="size()"
@@ -38,6 +42,6 @@ export class Icon {
   protected readonly path = computed(() => {
     const name = this.name();
 
-    return name === 'play' ? '' : ICON_PATHS[name];
+    return name === 'play' || name === 'runback' ? '' : ICON_PATHS[name];
   });
 }
