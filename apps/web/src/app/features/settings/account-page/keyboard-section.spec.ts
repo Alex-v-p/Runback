@@ -72,6 +72,23 @@ describe('the settings of Account', () => {
     expect(host.textContent).not.toContain('Saved');
   });
 
+  it('says nothing of an earlier press once a later one failed', async () => {
+    let first: (saved: boolean) => void = () => undefined;
+
+    account.change.mockReturnValueOnce(new Promise<boolean>((resolve) => (first = resolve)));
+    account.change.mockResolvedValueOnce(false);
+
+    const { fixture, host } = await open(KeyboardSection);
+    const press = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+
+    press();
+    press();
+    first(true);
+    await fixture.whenStable();
+
+    expect(host.textContent).not.toContain('Saved');
+  });
+
   it('greys the switches while Runback can’t be reached, but not Show all keys', async () => {
     away = true;
 

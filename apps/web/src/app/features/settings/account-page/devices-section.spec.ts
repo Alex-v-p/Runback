@@ -187,6 +187,12 @@ describe('the words of the devices', () => {
     expect(usedWords('2025-12-09T09:00:00Z', now)).toBe('Used 9 December 2025');
   });
 
+  it('counts calendar days when the clock goes back', () => {
+    const late = new Date('2026-10-25T22:30:00Z');
+
+    expect(usedWords('2026-10-24T10:00:00Z', late)).toBe('Used yesterday at 12:00');
+  });
+
   it('names at most three devices in the question', () => {
     const others = ['A', 'B', 'C', 'D', 'E', 'F'].map((label) => device(label, label));
 

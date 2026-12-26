@@ -10,6 +10,7 @@ import { Router } from '@angular/router';
 
 import { addresses } from '../../../core/addresses/addresses';
 import { ApiClient } from '../../../core/api/api-client';
+import { UNREACHABLE_REASON } from '../../../core/availability/reasons';
 import type { components } from '../../../core/api/generated/schema';
 import { REPEATABLE, createChange } from '../../../core/api/change';
 import { createLoad } from '../../../core/api/load';
@@ -137,7 +138,7 @@ export class DevicesSection {
   });
 
   protected readonly away = computed(() =>
-    this.serverStatus.isAway() ? 'Runback can’t be reached' : '',
+    this.serverStatus.isAway() ? UNREACHABLE_REASON : '',
   );
 
   protected press(device: Device): void {

@@ -6,7 +6,8 @@ import { sourceFacts } from '../../../core/navigation/menu-facts';
 
 export type Source = components['schemas']['SourceOut'];
 
-export function sourcesSummary(sources: Source[], demo: boolean): SourceLine {
+/** `demo` is null while the library isn't known: then only what is wrong can be said. */
+export function sourcesSummary(sources: Source[], demo: boolean | null): SourceLine | null {
   if (sources.length === 0) {
     return { text: 'No sources yet', tone: 'muted', sign: null, needsWarning: false };
   }
@@ -32,7 +33,12 @@ export function sourcesSummary(sources: Source[], demo: boolean): SourceLine {
 
   // Nothing to report: count what there is.
   if (line.text !== '') {
-    return line;
+    // A6b has one sign here: the triangle of what needs a look.
+    return { ...line, sign: line.tone === 'warn' ? 'alert' : null };
+  }
+
+  if (demo === null) {
+    return null;
   }
 
   const yearCount = facts.reduce((total, each) => total + each.years.length, 0);

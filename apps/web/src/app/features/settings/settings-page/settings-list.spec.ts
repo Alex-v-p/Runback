@@ -63,11 +63,11 @@ describe('SettingsList', () => {
     await fixture.whenStable();
 
     expect(backup()!.getAttribute('aria-expanded')).toBe('true');
-    expect(replaceState).toHaveBeenLastCalledWith('/settings/backup');
+    expect(replaceState).toHaveBeenLastCalledWith('/settings/backup', '', null);
 
     backup()!.click();
 
-    expect(replaceState).toHaveBeenLastCalledWith('/settings');
+    expect(replaceState).toHaveBeenLastCalledWith('/settings', '', null);
   });
 
   it('keeps the rest working when the details can’t be loaded', async () => {

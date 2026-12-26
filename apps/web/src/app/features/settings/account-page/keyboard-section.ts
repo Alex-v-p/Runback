@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 
 import { AccountSettings } from '../../../core/account/account-settings';
+import { UNREACHABLE_REASON } from '../../../core/availability/reasons';
 import { Shortcuts } from '../../../core/keyboard/shortcuts';
 import { Announcer } from '../../../core/messages/announcer';
 import { ServerStatus } from '../../../core/server/server-status';
@@ -78,25 +79,36 @@ export class KeyboardSection {
 
   private timer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Only the newest press may say "Saved". */
+  private presses = 0;
+
   constructor() {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
   }
 
   protected away(): string {
-    return this.serverStatus.isAway() ? 'Runback can’t be reached' : '';
+    return this.serverStatus.isAway() ? UNREACHABLE_REASON : '';
   }
 
   protected async change(name: SwitchName, on: boolean): Promise<void> {
+    const press = ++this.presses;
+
     clearTimeout(this.timer);
     this.saved.set(null);
 
     // A switch that isn't saved goes back by itself, and a message says so.
-    if (!(await this.account.change({ [name]: on }))) {
+    const isSaved = await this.account.change({ [name]: on });
+
+    if (press !== this.presses) {
       return;
     }
 
-    this.saved.set(name);
-    this.announcer.say('Saved');
-    this.timer = setTimeout(() => this.saved.set(null), SAVED_SHOWN_MS);
+    clearTimeout(this.timer);
+    this.saved.set(isSaved ? name : null);
+
+    if (isSaved) {
+      this.announcer.say('Saved');
+      this.timer = setTimeout(() => this.saved.set(null), SAVED_SHOWN_MS);
+    }
   }
 }

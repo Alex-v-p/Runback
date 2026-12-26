@@ -51,14 +51,18 @@ export class SettingsList {
 
   protected readonly summary = computed(() => {
     const sources = this.sources.value();
-    const info = this.info.value();
 
-    // Which words end the line depends on the library.
-    return sources && info ? sourcesSummary(sources.items, this.demo()) : null;
+    if (!sources) {
+      return null;
+    }
+
+    return sourcesSummary(sources.items, this.info.value() ? this.demo() : null);
   });
 
   protected readonly summaryFailed = computed(
-    () => this.sources.phase() === 'failed' || this.info.phase() === 'failed',
+    () =>
+      this.summary() === null &&
+      (this.sources.phase() === 'failed' || this.info.phase() === 'failed'),
   );
 
   protected readonly about = computed(() => {
@@ -86,7 +90,10 @@ export class SettingsList {
     // Only the address follows: the page stays, and Back has no step for it.
     const address = open ? addresses.backup() : addresses.settings();
 
-    this.location.replaceState(address.commands.join('/').replace('//', '/'));
+    const path = address.commands.join('/').replace('//', '/');
+
+    // With its state: the frame keeps the way back there.
+    this.location.replaceState(path, '', this.location.getState());
   }
 
   protected retryAbout(): void {

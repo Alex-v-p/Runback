@@ -153,6 +153,15 @@ describe('PasswordSection', () => {
     expect(inputs().map((input) => input.value)).toEqual(['', NEW, NEW]);
   });
 
+  it('says that tries are paused when nobody says how long', async () => {
+    await fill();
+    button('Change password').click();
+    (await send('/api/auth/password/check')).flush(...refuse(429, 'too_many_attempts'));
+    await fixture.whenStable();
+
+    expect(host.textContent).toContain('Too many tries. Try again later.');
+  });
+
   const signedOutAnswers = () =>
     server.expectOne('/api/auth/status').flush({ signed_out_because: 'password_changed' });
 

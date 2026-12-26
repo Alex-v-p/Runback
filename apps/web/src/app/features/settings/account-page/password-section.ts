@@ -14,6 +14,7 @@ import { Router } from '@angular/router';
 
 import { addresses } from '../../../core/addresses/addresses';
 import { ApiClient } from '../../../core/api/api-client';
+import { UNREACHABLE_REASON } from '../../../core/availability/reasons';
 import type { components } from '../../../core/api/generated/schema';
 import { ERROR_TEXT } from '../../../core/format/errors';
 import { Messages } from '../../../core/messages/messages';
@@ -49,7 +50,7 @@ export const PASSWORD_WORDS = {
   wrong: 'That isn’t your current password. Nothing was changed.',
   same: 'This is already your password. Choose a different one.',
   failed: 'Your password wasn’t changed. Every device is still signed in.',
-  away: 'Runback can’t be reached',
+  away: UNREACHABLE_REASON,
 } as const;
 
 /**

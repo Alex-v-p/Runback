@@ -2,10 +2,11 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  afterNextRender,
+  afterRenderEffect,
   inject,
   input,
   output,
+  untracked,
 } from '@angular/core';
 
 import { Icon } from '../../../shared/ui/icon';
@@ -60,10 +61,17 @@ export class BackupLine {
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    let looked = false;
 
-    // Opened by its address: the row is brought into view.
-    afterNextRender(() => {
-      if (this.open()) {
+    // Opened by its address: the row is brought into view once it is there.
+    afterRenderEffect(() => {
+      if (looked || !this.demo()) {
+        return;
+      }
+
+      looked = true;
+
+      if (untracked(this.open)) {
         host.scrollIntoView?.({ block: 'nearest' });
       }
     });
