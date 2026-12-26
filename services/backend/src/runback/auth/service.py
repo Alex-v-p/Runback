@@ -125,17 +125,19 @@ def why_signed_out(db: Session, token: str) -> EndedBecause | None:
     if session is None:
         return None
 
+    # The limit that was reached first is what ended it, however late the browser comes back.
+    idle_end = session.last_seen_at + timedelta(days=get_settings().session_idle_days)
+    age_end = session.created_at + timedelta(days=get_settings().session_max_days)
+    limit_reason: EndedBecause = "too_old" if age_end <= idle_end else "not_used"
+
     if session.revoked_at is not None:
-        return session.end_reason
+        # "Sign out all others" also marks sign-ins that had run out: those ended by themselves.
+        return limit_reason if min(idle_end, age_end) <= session.revoked_at else session.end_reason
 
     if db.scalar(select(AuthSession.id).where(AuthSession.id == session.id, *_still_active())) is not None:
         return None
 
-    # The limit that was reached first is what ended it, however late the browser comes back.
-    idle_end = session.last_seen_at + timedelta(days=get_settings().session_idle_days)
-    age_end = session.created_at + timedelta(days=get_settings().session_max_days)
-
-    return "too_old" if age_end <= idle_end else "not_used"
+    return limit_reason
 
 
 def list_sessions(db: Session) -> list[AuthSession]:

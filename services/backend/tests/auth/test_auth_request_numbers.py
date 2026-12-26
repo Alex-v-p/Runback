@@ -317,6 +317,23 @@ def test_a_change_that_a_stopped_server_never_saved_runs_after_the_restart(
     assert press(browser, number).json() == {"run": 2}
 
 
+def test_a_change_that_was_never_saved_runs_with_other_contents(
+    counter: Counter, owner: None, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+):
+    browser = sign_in()
+    number = uuid4().hex
+    counter.fail = True
+
+    # Broke off halfway: the row could not be removed either.
+    with monkeypatch.context() as away:
+        away.setattr(request_results, "forget", database_fault)
+        press(browser, number)
+
+    counter.fail = False
+
+    assert press(browser, number, name="two").json() == {"run": 2}
+
+
 def test_a_first_try_that_is_still_saving_is_waited_for(committed_database: Engine):
     number = uuid4()
     body_hash = request_results.fingerprint(session_id=None, route="POST /x", query=b"", body=b"")

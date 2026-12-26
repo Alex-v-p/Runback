@@ -9,8 +9,10 @@ env_file="$repository_root/.env"
 
 set -- up --build "$@"
 
+. "$script_directory/sources-setting.sh"
+
 # A folder with real recordings replaces the demo library.
-if grep -Eq '^[[:space:]]*RUNBACK_SOURCES_PATH=.' "$env_file"; then
+if [ -n "$sources_path" ]; then
   set -- -f "$repository_root/compose.real.yaml" "$@"
 fi
 
