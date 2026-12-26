@@ -91,4 +91,19 @@ describe('PasswordReset', () => {
 
     expect(navigate).toHaveBeenCalledWith(['/'], { replaceUrl: true });
   });
+
+  it('opens Sign in when the first try had worked with what was typed then', async () => {
+    const { fill, press } = await open();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    fill('abcdefghjklmnpqr', PASSWORD, PASSWORD);
+    await press();
+    server.expectOne('/api/health').flush({});
+    server
+      .expectOne('/api/auth/reset-password')
+      .flush({ code: 'request_number_used' }, { status: 409, statusText: 'x' });
+
+    expect(navigate).toHaveBeenCalledWith(['/', 'sign-in']);
+    expect(sessionStorage.getItem('runback.signInNotice')).toBe('firstTryWorked');
+  });
 });

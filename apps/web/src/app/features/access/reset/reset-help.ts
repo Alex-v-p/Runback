@@ -13,7 +13,7 @@ const TICK_FOR_MS = 2_000;
   selector: 'app-reset-help',
   imports: [Icon],
   template: `
-    <h2 class="m-0 text-heading">How do I get a code?</h2>
+    <h2 class="m-0 text-heading text-text">How do I get a code?</h2>
 
     <p class="m-0">
       You need to be at your server, or signed in to it. Your library and notes are safe.

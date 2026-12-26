@@ -141,7 +141,7 @@ export class SignInAgainDialog {
     this.api.get('/app-info').subscribe({
       next: () => {
         this.asking = false;
-        this.messages.worked(WELCOME);
+        this.messages.worked(WELCOME, { actions: [{ label: 'Close', run: () => undefined }] });
       },
       error: () => {
         this.asking = false;
