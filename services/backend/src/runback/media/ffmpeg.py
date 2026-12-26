@@ -85,6 +85,9 @@ class FFmpegTools:
         entries = ("-show_program_version", "-show_format", "-show_streams", "-show_chapters")
         run = self._ffprobe([*entries, "-of", "json", *_input(path)], timeout=PROBE_TIMEOUT)
 
+        if run.exit_code < 0 or "Cannot allocate memory" in run.messages:
+            raise MediaToolError("tool_stopped", "Reading this file took too much memory or failed.")
+
         if run.exit_code != 0:
             raise MediaToolError("not_a_video", "This file is not a video that the app can read.")
 

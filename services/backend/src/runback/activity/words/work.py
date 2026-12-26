@@ -36,6 +36,7 @@ WORK = {
     "media.full_check": ("the full check of {}", "the full check of a video"),
     "media.save_frame": ("a picture from {}", "a picture from a video"),
     "documents.read": ("reading {}", "reading a document"),
+    "documents.draw_pictures": ("the pictures of {}", "the pictures of a document"),
     "documents.recognise_text": ("reading the text in {}", "reading the text in a document"),
     "sources.scan": ("the check of {}", "the check of your sources"),
     "sources.compare": ("comparing {} with another file", "comparing two files"),

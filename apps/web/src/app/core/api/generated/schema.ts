@@ -872,6 +872,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/jobs/go-first': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Move Visible Files First
+     * @description Makes the pictures of the files on screen before those of other files.
+     */
+    post: operations['move_visible_files_first'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/jobs/retry-failed': {
     parameters: {
       query?: never;
@@ -4414,6 +4434,11 @@ export interface components {
     };
     /** JobSummary */
     JobSummary: {
+      /**
+       * Ahead
+       * @description Jobs of the same resource that run or start first, 1000 at most. Null: not in line.
+       */
+      ahead?: number | null;
       /** Attempts */
       attempts: number;
       /**
@@ -4487,6 +4512,11 @@ export interface components {
       target_id: string | null;
       /** Target Type */
       target_type: string | null;
+      /**
+       * Waiting Reason
+       * @description Why a queued job does not start, such as source_offline. Null: its turn.
+       */
+      waiting_reason: string | null;
     };
     /**
      * LeftBehind
@@ -5066,6 +5096,11 @@ export interface components {
        * Format: uuid
        */
       into_id: string;
+    };
+    /** MovedJobs */
+    MovedJobs: {
+      /** Jobs */
+      jobs: number;
     };
     /** NewLines */
     NewLines: {
@@ -6657,6 +6692,14 @@ export interface components {
        * @enum {string}
        */
       state: 'readable' | 'failed' | 'unverified';
+    };
+    /** VisibleFiles */
+    VisibleFiles: {
+      /**
+       * Target Ids
+       * @description Ids of the files on screen without a picture: content ids, and entry ids.
+       */
+      target_ids: string[];
     };
     /**
      * WorkOut
@@ -8428,6 +8471,10 @@ export interface operations {
         target_id?: string | null;
         /** @description Only failed jobs whose work was not started again since. */
         needs_attention?: boolean;
+        /** @description Only work the owner asked for. */
+        asked_by_owner?: boolean;
+        /** @description Only jobs that ended after this moment. */
+        ended_after?: string | null;
         /** @description `next_cursor` of the last page. */
         cursor?: string | null;
         /** @description Items per page. */
@@ -8446,6 +8493,39 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Page_JobSummary_'];
+        };
+      };
+      /** @description The request failed. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  move_visible_files_first: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['VisibleFiles'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MovedJobs'];
         };
       };
       /** @description The request failed. */

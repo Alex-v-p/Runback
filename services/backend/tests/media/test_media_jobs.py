@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from runback.activity.service import APP
+from runback.core.ids import new_id
 from runback.demo import edge_cases_video as edge_cases
 from runback.jobs.models import Job
 from runback.jobs.service import enqueue
@@ -297,6 +298,64 @@ def test_a_frame_is_the_one_on_screen(db: Session, add_video, run_jobs, stores: 
 
         assert frame.at_ms == shown_ms
         assert (frame.width, frame.height) == (480, 270)
+
+
+def test_a_saved_picture_is_never_removed_by_making_it_again(db: Session, add_video, run_jobs, stores: Path):
+    content_id = add_video(RUN_2)
+    run_jobs()
+    frame = service.request_frame(db, content_id, 9000, keep=True)
+    db.commit()
+    run_jobs()
+    # As after putting back a backup that was made while the picture was still waiting.
+    db.refresh(frame)
+    frame.state, frame.relative_path = "pending", None
+    db.commit()
+
+    service.request_frame(db, content_id, 9000, keep=True)
+    db.commit()
+    run_jobs()
+
+    assert len(list((stores / "saved" / "frames" / str(content_id)).iterdir())) == 2
+
+
+def test_only_older_versions_of_exactly_the_same_name_are_removed(tmp_path: Path):
+    current, older = f"sheet-{new_id()}.jpg", f"sheet-{new_id()}.jpg"
+    others = {f"sheet-old-{new_id()}.jpg", "sheet-notes.jpg", f"sheet-{new_id()}.png"}
+
+    folder = tmp_path / "frames"
+    folder.mkdir()
+
+    for name in (current, older, *others):
+        (folder / name).write_bytes(b"picture")
+
+    store.remove_older_versions(folder, current)
+
+    assert {item.name for item in folder.iterdir()} == {current, *others}
+
+
+@pytest.mark.parametrize(("old_width_change", "files_left"), [(0, 1), (100, 2)])
+def test_an_older_picture_goes_only_for_one_that_holds_as_much(
+    db: Session, add_video, run_jobs, stores: Path, old_width_change: int, files_left: int
+):
+    content_id = add_video(RUN_2)
+    run_jobs()
+    [thumbnail] = service.get_assets(db, content_id, "thumbnail")
+    assert thumbnail.width is not None
+    thumbnail.state = "pending"
+    thumbnail.width += old_width_change
+    db.commit()
+
+    enqueue(
+        db,
+        service.PICTURES_JOB,
+        service.ContentPayload(content_id=content_id),
+        dedupe_key="again",
+        requested_by=APP,
+    )
+    db.commit()
+    run_jobs()
+
+    assert len(list((stores / "derived" / "media" / str(content_id) / "thumbnail").iterdir())) == files_left
 
 
 def test_a_frame_before_the_first_picture_is_the_first_one(

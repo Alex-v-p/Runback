@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Text, and_, cast, delete, exists, or_, select
+from sqlalchemy import Text, and_, cast, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -80,6 +80,10 @@ LOOK_BACK_GROWTH = 4
 ROUNDING_MS = 1
 
 # The error of a check that took too long in every attempt.
+# How often stuck checks are tried, and the longest a file that keeps failing is left alone.
+STUCK_ROUND = timedelta(hours=6)
+LONGEST_STUCK_PAUSE = timedelta(days=7)
+
 SLOW_CHECK = "tool_timeout"
 
 WorkState = Literal["not_made", "waiting", "running", "ready", "failed", "cancelled"]
@@ -195,9 +199,31 @@ def retry_stuck_check(db: Session, content_id: UUID) -> bool:
     if probe.state != "pending" and not took_too_long(probe):
         return False
 
+    if _is_in_pause(db, content_id):
+        return False
+
     _check_again(db, probe, source_id)
 
     return True
+
+
+def _is_in_pause(db: Session, content_id: UUID) -> bool:
+    """A file that fails round after round is tried less and less often.
+
+    The first new try comes with the next round, the one after it a round later, then three, seven.
+    """
+    rounds, last_ended_at = db.execute(
+        select(func.count(), func.max(Job.finished_at)).where(
+            Job.kind == CHECK_JOB, Job.dedupe_key == str(content_id), Job.state == "failed"
+        )
+    ).one()
+
+    if last_ended_at is None:
+        return False
+
+    pause = min(STUCK_ROUND * (2 ** (min(rounds, 10) - 1) - 1), LONGEST_STUCK_PAUSE)
+
+    return bool(clock.now() - last_ended_at < pause)
 
 
 def get_facts(db: Session, content_ids: Collection[UUID]) -> dict[UUID, VideoFacts]:

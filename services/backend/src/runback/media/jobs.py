@@ -38,7 +38,7 @@ PERIODIC: list[PeriodicJob] = [
     PeriodicJob(
         kind=RETRY_JOB,
         # Rarely: a file that really keeps the tools busy takes a few minutes every time.
-        interval=lambda _db: timedelta(hours=6),
+        interval=lambda _db: service.STUCK_ROUND,
         payloads=lambda _db: {"checks": RetryPayload()},
     ),
 ]

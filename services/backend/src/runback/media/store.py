@@ -1,6 +1,7 @@
 """Moving finished files from a job's scratch space into a store, whole or not at all."""
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from runback.media.contracts import MediaToolError
 from runback.media.models import AssetStore
 
 PARTIAL_SUFFIX = ".partial"
+UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Left free, so that the database and the logs on the same disk keep working.
 RESERVED_BYTES = 512 * 1024**2
 
@@ -64,12 +66,17 @@ def promote(finished: Path, root: Path, folder: str, name: str) -> str:
 
 
 def remove_older_versions(root: Path, relative_path: str) -> None:
-    """Removes what earlier runs left for the same name. Call it after the new path is committed."""
+    """Removes what earlier runs left for the same name. Call it after the new path is committed.
+
+    Only for files that are made again at will, never for the saved store.
+    """
     current = resolve_inside(root, relative_path)
     name = current.stem[: -len(str(new_id()))]
+    # Exactly what `promote` writes for this name: another name can start the same way.
+    version = re.compile(re.escape(name) + UUID_PATTERN + re.escape(current.suffix))
 
-    for other in current.parent.glob(f"{name}*"):
-        if other != current:
+    for other in current.parent.iterdir():
+        if other != current and version.fullmatch(other.name):
             other.unlink(missing_ok=True)
 
 
