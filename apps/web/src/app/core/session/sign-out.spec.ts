@@ -35,7 +35,14 @@ describe('SignOut', () => {
 
   async function run() {
     TestBed.inject(SignOut).run();
+
+    return sent();
+  }
+
+  /** Lets the question pass and Runback say that it is there. */
+  async function sent() {
     await nextTask();
+    server().expectOne('/api/health').flush({});
 
     return server().expectOne('/api/auth/sign-out');
   }
@@ -75,25 +82,45 @@ describe('SignOut', () => {
     expect(message().actions.map((action) => action.label)).toEqual(['Try again', 'See details']);
   });
 
-  it.each([
-    { known: 'reachable' as const, expected: ERROR_TEXT.signOutNoAnswer },
-    { known: 'unreachable' as const, expected: ERROR_TEXT.signOutAway },
-  ])('offers Try again without an answer while Runback was $known', async ({ known, expected }) => {
-    reachability.set(known);
-
+  it('offers Try again without an answer', async () => {
     (await run()).error(noAnswer(), { status: 0 });
 
-    expect(message().text).toBe(expected);
+    expect(message().text).toBe(ERROR_TEXT.signOutNoAnswer);
     expect(message().actions.map((action) => action.label)).toEqual(['Try again']);
   });
 
-  it('goes by what was known when the request was sent', async () => {
-    const request = await run();
+  it('shows at once that it is at work, until there is an answer', async () => {
+    TestBed.inject(SignOut).run();
+    await nextTask();
 
-    reachability.set('unreachable');
-    request.error(noAnswer(), { status: 0 });
+    expect(message().text).toBe('Signing out…');
 
-    expect(message().text).toBe(ERROR_TEXT.signOutNoAnswer);
+    server().expectOne('/api/health').flush({});
+    server().expectOne('/api/auth/sign-out').flush({}, { status: 500, statusText: 'x' });
+
+    expect(
+      TestBed.inject(Messages)
+        .messages()
+        .map((each) => each.text),
+    ).toEqual([ERROR_TEXT.signOutFailed]);
+  });
+
+  it('sends nothing and says so when Runback is not there within 2 seconds', async () => {
+    vi.useFakeTimers();
+
+    TestBed.inject(SignOut).run();
+    await vi.advanceTimersByTimeAsync(0);
+    server().expectOne('/api/health');
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    server().expectNone('/api/auth/sign-out');
+    expect(
+      TestBed.inject(Messages)
+        .messages()
+        .map((each) => each.text),
+    ).toEqual([ERROR_TEXT.signOutAway]);
+
+    vi.useRealTimers();
   });
 
   it('counts a session that has ended already as signed out, and clears the messages', async () => {
@@ -111,10 +138,7 @@ describe('SignOut', () => {
     TestBed.inject(SignOut).run();
     TestBed.inject(SignOut).run();
     await nextTask();
-    TestBed.inject(SignOut).run();
-    await nextTask();
-
-    server().expectOne('/api/auth/sign-out');
+    await sent();
   });
 
   it('asks about unsaved text before the session ends', async () => {
@@ -131,8 +155,7 @@ describe('SignOut', () => {
 
     TestBed.inject(SignOut).run();
     unsaved.question()!.answer(true);
-    await nextTask();
-    server().expectOne('/api/auth/sign-out');
+    await sent();
   });
 
   it('loses no typed text when signing out fails, and drops it once it worked', async () => {
@@ -145,16 +168,14 @@ describe('SignOut', () => {
 
     TestBed.inject(SignOut).run();
     unsaved.question()!.answer(true);
-    await nextTask();
-    server().expectOne('/api/auth/sign-out').flush({}, { status: 500, statusText: 'x' });
+    (await sent()).flush({}, { status: 500, statusText: 'x' });
 
     expect(discard).not.toHaveBeenCalled();
 
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     TestBed.inject(SignOut).run();
     unsaved.question()!.answer(true);
-    await nextTask();
-    server().expectOne('/api/auth/sign-out').flush(null);
+    (await sent()).flush(null);
 
     expect(discard).toHaveBeenCalled();
   });

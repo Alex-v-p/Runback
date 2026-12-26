@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
+import { timeout } from 'rxjs';
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
 import { SignOutQuestion } from '../../shared/sign-in-again/sign-out-question';
@@ -16,6 +17,9 @@ import { ServerStatus } from '../server/server-status';
 import { SessionState } from './session-state';
 
 const SUBJECT = 'sign-out';
+
+// As for the forms: "Runback is there" is asked before anything is sent (board A1).
+const HEALTH_TIMEOUT_MS = 2_000;
 
 /** Signs out this device. It is tried also while Runback can't be reached. */
 @Injectable({ providedIn: 'root' })
@@ -63,22 +67,47 @@ export class SignOut {
       return;
     }
 
-    // Read before sending: Runback may be found gone after the request has reached it.
-    const wasAway = this.serverStatus.reachability() === 'unreachable';
+    // The menu has closed by now, so this is what shows that the press was heard.
+    const working = this.messages.working('Signing out…');
 
+    this.api
+      .get('/health')
+      .pipe(timeout(HEALTH_TIMEOUT_MS))
+      .subscribe({
+        next: () => this.send(change, working),
+        error: () => {
+          this.busy = false;
+          this.messages.close(working);
+          this.serverStatus.check();
+
+          // Nothing was sent, so the owner is certainly still signed in.
+          this.messages.failed(ERROR_TEXT.signOutAway, {
+            retry: () => void this.attempt(change),
+            subject: SUBJECT,
+          });
+        },
+      });
+  }
+
+  private send(change: Change<unknown>, working: number): void {
     change.run().subscribe({
       next: () => this.done(),
       error: (error: unknown) => {
         // Signing out needs a session, so 401 means that it has ended already.
         if (error instanceof ApiError && error.status === 401) {
           this.done();
-        } else if (error instanceof ApiError && error.code === UNKNOWN_CODE) {
+
+          return;
+        }
+
+        this.busy = false;
+        this.messages.close(working);
+
+        if (error instanceof ApiError && error.code === UNKNOWN_CODE) {
           // Signing out twice changes nothing, so it is simply sent again, under a new number.
-          this.busy = false;
           void this.attempt(change);
         } else {
-          this.busy = false;
-          this.failed(error, wasAway, () => void this.attempt(change));
+          this.failed(error, () => void this.attempt(change));
         }
       },
     });
@@ -97,13 +126,12 @@ export class SignOut {
     void this.router.navigate(addresses.signIn().commands);
   }
 
-  private failed(error: unknown, wasAway: boolean, retry: () => void): void {
+  private failed(error: unknown, retry: () => void): void {
     const failure = failureOf(error, 'Signing out');
     const when = new Date();
 
     if (failure.kind === 'noAnswer') {
-      // Runback was known to be away, so nothing reached it and the owner is certainly signed in.
-      this.messages.failed(wasAway ? ERROR_TEXT.signOutAway : ERROR_TEXT.signOutNoAnswer, {
+      this.messages.failed(ERROR_TEXT.signOutNoAnswer, {
         retry,
         subject: SUBJECT,
       });
