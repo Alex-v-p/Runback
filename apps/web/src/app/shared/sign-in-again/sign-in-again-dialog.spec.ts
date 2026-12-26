@@ -29,8 +29,6 @@ describe('SignInAgainDialog', () => {
     session.markSignedOut();
   });
 
-  afterEach(() => vi.useRealTimers());
-
   async function open() {
     const fixture = TestBed.createComponent(SignInAgainDialog);
 
@@ -48,29 +46,20 @@ describe('SignInAgainDialog', () => {
     field.dispatchEvent(new Event('input'));
   }
 
-  it('drops the typed password when closed, sends nothing and comes back at the next press', async () => {
+  it('drops the typed password when closed and comes back at a refused change', async () => {
     const { fixture, element, field } = await open();
-
-    vi.useFakeTimers();
 
     await type(field()!, 'half typed');
     element.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
-    fixture.detectChanges();
+    await fixture.whenStable();
 
     expect(field()).toBeNull();
     server.expectNone('/api/auth/sign-in');
 
-    const save = document.createElement('button');
-
-    save.setAttribute('appButton', '');
-    document.body.append(save);
-    save.click();
-    vi.runAllTimers();
-    fixture.detectChanges();
+    session.noteRefusal();
+    await fixture.whenStable();
 
     expect(field()!.value).toBe('');
-
-    save.remove();
   });
 
   it('says welcome back when another tab has signed in', async () => {

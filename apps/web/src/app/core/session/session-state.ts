@@ -1,7 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 
 import type { components } from '../api/generated/schema';
-import { ERROR_TEXT, SignOutCause } from '../format/errors';
 
 type AuthStatus = components['schemas']['AuthStatus'];
 
@@ -36,8 +35,15 @@ export class SessionState {
   /** Why the sign-in ended; null while it holds, or when the server couldn't be asked. */
   readonly sessionEnd = this.endState.asReadonly();
 
-  /** The first words of Sign in again (S-2). */
-  readonly signedOutText = computed(() => signedOutText(this.endState()));
+  private readonly refusalState = signal(0);
+
+  private readonly holdState = signal(0);
+
+  /** Counts the changes that were refused for lack of a session. */
+  readonly refusals = this.refusalState.asReadonly();
+
+  /** While true, "Sign in again" stays away. */
+  readonly signInAgainHeld = computed(() => this.holdState() > 0);
 
   get signInCount(): number {
     return this.signIns;
@@ -46,6 +52,27 @@ export class SessionState {
   markSignedOut(end: SessionEnd | null = null): void {
     this.endState.set(end);
     this.signedOutState.set(true);
+  }
+
+  noteRefusal(): void {
+    this.refusalState.update((count) => count + 1);
+  }
+
+  /**
+   * For a page that can't say yet what happened, such as a password change without an answer (A5).
+   * Returns how to stop holding.
+   */
+  holdSignInAgain(): () => void {
+    let held = true;
+
+    this.holdState.update((count) => count + 1);
+
+    return () => {
+      if (held) {
+        held = false;
+        this.holdState.update((count) => count - 1);
+      }
+    };
   }
 
   markSignedIn(): void {
@@ -68,21 +95,4 @@ export class SessionState {
     this.hadSessionState.set(false);
     this.endedByOwnerState.set(true);
   }
-}
-
-function signedOutText(end: SessionEnd | null): string {
-  let cause: SignOutCause = 'unknown';
-  let days = 0;
-
-  if (end?.signed_out_because === 'not_used') {
-    cause = 'thirty-days';
-    days = end.session_idle_days;
-  } else if (end?.signed_out_because === 'too_old') {
-    cause = 'ninety-days';
-    days = end.session_max_days;
-  } else if (end?.signed_out_because === 'other_device') {
-    cause = 'other-device';
-  }
-
-  return ERROR_TEXT.signedOut(cause, days || undefined);
 }

@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, Type } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Type, inject } from '@angular/core';
+
+import { SessionState } from '../../core/session/session-state';
 
 import { SignInAgainDialog } from './sign-in-again-dialog';
 import { SignInAgainUnloaded } from './sign-in-again-unloaded';
@@ -17,15 +19,19 @@ setTimeout(() => void import('./sign-in-again-dialog').catch(() => undefined));
   selector: 'app-sign-in-again',
   imports: [SignInAgainDialog, SignInAgainUnloaded],
   template: `
-    @defer (on immediate) {
-      <app-sign-in-again-dialog />
-    } @error {
-      <app-sign-in-again-unloaded />
+    @if (!session.signInAgainHeld()) {
+      @defer (on immediate) {
+        <app-sign-in-again-dialog />
+      } @error {
+        <app-sign-in-again-unloaded />
+      }
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SignInAgain {}
+export class SignInAgain {
+  protected readonly session = inject(SessionState);
+}
 
 /** What the frame shows as `SIGN_IN_AGAIN`. */
 export const signInAgainDialog: Type<unknown> | null = SignInAgain;

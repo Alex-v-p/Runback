@@ -4,20 +4,21 @@ import {
   Component,
   DestroyRef,
   computed,
+  effect,
   inject,
-  signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router } from '@angular/router';
-import { Subscription, filter, timeout } from 'rxjs';
+import { Subscription, timeout } from 'rxjs';
 
 import { ApiClient } from '../../core/api/api-client';
 import type { components } from '../../core/api/generated/schema';
 import { ERROR_TEXT } from '../../core/format/errors';
+import { Announcer } from '../../core/messages/announcer';
 import { Messages } from '../../core/messages/messages';
 import { SessionState } from '../../core/session/session-state';
 import { Dialog } from '../layers/dialog';
 import { SignInFields } from './sign-in-fields';
+import { createReturningDialog } from './returning-dialog';
 import { createSignInForm } from './sign-in-form';
 import { signedOutWords } from './signed-out-cause';
 
@@ -26,9 +27,6 @@ type AuthStatus = components['schemas']['AuthStatus'];
 const CHECK_TIMEOUT_MS = 10_000;
 
 const WELCOME = 'Welcome back. Your text is still here.';
-
-/** What counts as "the next action" after the dialog was closed. */
-const ACTION_BUTTONS = 'button[appButton], button[type="submit"]';
 
 /**
  * "Sign in again" over the page (S-2). It lives as long as the sign-in is gone, also while it is
@@ -62,7 +60,7 @@ export class SignInAgainDialog {
 
   private readonly document = inject(DOCUMENT);
 
-  protected readonly shown = signal(true);
+  protected readonly shown = createReturningDialog();
 
   protected readonly words = computed(() => signedOutWords(this.session.sessionEnd()).again);
 
@@ -72,6 +70,15 @@ export class SignInAgainDialog {
   private check: Subscription | null = null;
 
   constructor() {
+    const announcer = inject(Announcer);
+
+    // The cursor goes to the field, so the cause is said besides.
+    effect(() => {
+      if (this.shown()) {
+        announcer.say(this.words());
+      }
+    });
+
     const destroyRef = inject(DestroyRef);
     const view = this.document.defaultView;
 
@@ -82,36 +89,13 @@ export class SignInAgainDialog {
       }
     };
 
-    // ASSUMPTION(D4-23): the session doesn't tell that a later action was refused, so the next
-    // press of a button, sent form or other page brings the closed dialog back.
-    const acted = (event: Event) => {
-      const isAction =
-        event.type === 'submit' || (event.target as Element).closest?.(ACTION_BUTTONS);
-
-      if (!this.shown() && isAction) {
-        // After the action has run.
-        setTimeout(() => this.shown.set(true));
-      }
-    };
-
     view?.addEventListener('focus', cameBack);
     this.document.addEventListener('visibilitychange', cameBack);
-    this.document.addEventListener('click', acted, { capture: true });
-    this.document.addEventListener('submit', acted, { capture: true });
 
     destroyRef.onDestroy(() => {
       view?.removeEventListener('focus', cameBack);
       this.document.removeEventListener('visibilitychange', cameBack);
-      this.document.removeEventListener('click', acted, { capture: true });
-      this.document.removeEventListener('submit', acted, { capture: true });
     });
-
-    inject(Router)
-      .events.pipe(
-        filter((event) => event instanceof NavigationEnd),
-        takeUntilDestroyed(),
-      )
-      .subscribe(() => this.shown.set(true));
 
     this.api
       .get<AuthStatus>('/auth/status')

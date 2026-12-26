@@ -28,4 +28,21 @@ describe('SignInAgain', () => {
     expect(element.textContent).toContain('You were signed out.');
     expect(element.querySelector('button[appButton="primary"]')).not.toBeNull();
   });
+
+  it('stays away while a page holds it back', async () => {
+    const session = TestBed.inject(SessionState);
+    const release = session.holdSignInAgain();
+
+    session.markSignedIn();
+    session.markSignedOut();
+
+    const fixture = TestBed.createComponent(SignInAgain);
+
+    expect(await fixture.getDeferBlocks()).toEqual([]);
+
+    release();
+    await fixture.whenStable();
+
+    expect(await fixture.getDeferBlocks()).toHaveLength(1);
+  });
 });

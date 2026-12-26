@@ -1,8 +1,6 @@
 import { DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router } from '@angular/router';
-import { filter } from 'rxjs';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { Router } from '@angular/router';
 
 import { addresses } from '../../core/addresses/addresses';
 import { ERROR_TEXT } from '../../core/format/errors';
@@ -10,6 +8,7 @@ import { keepAskedPage } from '../../core/session/require-session';
 import { SessionState } from '../../core/session/session-state';
 import { Dialog } from '../layers/dialog';
 import { Button } from '../ui/button';
+import { createReturningDialog } from './returning-dialog';
 import { signedOutWords } from './signed-out-cause';
 
 // The commands start with "/".
@@ -45,20 +44,11 @@ export class SignInAgainUnloaded {
 
   private readonly document = inject(DOCUMENT);
 
-  protected readonly shown = signal(true);
+  protected readonly shown = createReturningDialog();
 
   protected readonly words = computed(() => signedOutWords(this.session.sessionEnd()).again);
 
   protected readonly notLoaded = ERROR_TEXT.partFailed('This dialog');
-
-  constructor() {
-    this.router.events
-      .pipe(
-        filter((event) => event instanceof NavigationEnd),
-        takeUntilDestroyed(),
-      )
-      .subscribe(() => this.shown.set(true));
-  }
 
   /** Loads Runback anew, which also brings the files of a new version. */
   protected signIn(): void {
