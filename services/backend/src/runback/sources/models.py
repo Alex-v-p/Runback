@@ -46,6 +46,11 @@ Access = Literal["ok", "denied", "excluded", "unreadable"]
 Stability = Literal["stable", "growing"]
 FingerprintKind = Literal["full", "sampled"]
 LocationReason = Literal["first_seen", "replaced", "moved"]
+# What a check last found at the path of a file, about the bytes that it held. "other_file": another file has
+# its name. Damage is apart, because a damaged file is there: see `DamageCheck`.
+FoundState = Literal["there", "gone", "other_file", "away", "not_allowed"]
+# "ends": the start and the end, as for a new video. "whole": everything, also for a picture or a PDF.
+DamageCheckKind = Literal["ends", "whole"]
 MatchReason = Literal["possible_duplicate", "possible_move"]
 # What the first bytes of a file say it is, whatever its name.
 FoundKind = Literal["video", "image", "pdf", "svg", "html", "other"]
@@ -96,6 +101,9 @@ class Dataset(Base):
     health_detail: Mapped[str | None] = mapped_column(Text)
     health_checked_at: Mapped[datetime | None]
     last_seen_healthy_at: Mapped[datetime | None]
+    # When the last complete check of it began and ended. A backup that was put back in between makes it
+    # count as not checked, so the beginning decides. NULL: not known, which is never certain.
+    last_complete_scan_started_at: Mapped[datetime | None]
     last_complete_scan_at: Mapped[datetime | None]
     generation: Mapped[int] = mapped_column(default=0)
     # The owner confirmed that it is empty. Cleared when a file is found, and by undo.
@@ -335,6 +343,13 @@ class Entry(Base):
             postgresql_where=text("presence = 'present'"),
         ),
         Index(None, "source_id", "relative_path"),
+        # Folders whose condition also holds for everything below them. Few are, and every file asks.
+        Index(
+            "ix_entry_marked_folder",
+            "source_id",
+            "relative_path",
+            postgresql_where=text("kind = 'directory' AND (left_out_at IS NOT NULL OR access <> 'ok')"),
+        ),
         Index(None, "dataset_id", "last_seen_generation"),
         Index(None, "parent_id", "sort_key"),
         Index(
@@ -357,8 +372,38 @@ class EntryContent(Base):
     valid_from: Mapped[datetime] = mapped_column(default=clock.now)
     valid_to: Mapped[datetime | None]
     reason: Mapped[LocationReason] = mapped_column(Text)
+    # Stays as it was when the source is no longer used or the year is left out. "gone" and "other_file" only
+    # change when a check sees these bytes there again, so a place that goes away does not hide them. A whole
+    # year or source that is away is not written here, only in its health. NULL: not known.
+    last_found: Mapped[FoundState | None] = mapped_column(Text)
 
-    __table_args__ = (one_of("reason", LocationReason), Index(None, "entry_id", "valid_from"))
+    __table_args__ = (
+        one_of("reason", LocationReason),
+        one_of("last_found", FoundState),
+        Index(None, "entry_id", "valid_from"),
+    )
+
+
+class DamageCheck(Base):
+    """The last check for damage of one file, of each kind. Without a row: none that is known.
+
+    Per file and not per content, because the same bytes in another folder are only certain once that file
+    was read itself. Written when a check ends, so one that stopped halfway leaves the earlier one.
+    """
+
+    __tablename__ = "damage_check"
+
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("entry.id"), primary_key=True)
+    # The bytes it held then.
+    content_id: Mapped[UUID] = mapped_column(ForeignKey("content.id"), primary_key=True, index=True)
+    kind: Mapped[DamageCheckKind] = mapped_column(Text, primary_key=True)
+    # When its first part was read, also when it went on after a stop.
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime]
+    # Where the damage is: `media.models.ReadableRange`.
+    found_damage: Mapped[bool]
+
+    __table_args__ = (one_of("kind", DamageCheckKind),)
 
 
 class NewFile(Base):

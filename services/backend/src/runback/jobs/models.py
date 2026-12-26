@@ -69,6 +69,9 @@ class Job(Base):
     parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("job.id"), index=True)
     # What the job is about, so that work can be counted and retried per source and per file.
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("source.id"))
+    # The year of that file, which can be a share of its own: when it hangs, only its work waits. NULL: not
+    # known, or work on a whole source.
+    dataset_id: Mapped[UUID | None] = mapped_column(ForeignKey("dataset.id"))
     target_type: Mapped[str | None] = mapped_column(Text)
     target_id: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
@@ -94,6 +97,7 @@ class Job(Base):
         Index(None, "kind", "dedupe_key"),
         Index(None, "state", "resource", "priority", "created_at"),
         Index(None, "source_id", "state"),
+        Index(None, "dataset_id", "state"),
         Index(None, "target_type", "target_id"),
         # Open pages ask often what work of the owner ended.
         Index(None, "requested_by", "finished_at"),
