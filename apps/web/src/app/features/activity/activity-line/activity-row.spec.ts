@@ -121,4 +121,22 @@ describe('ActivityRow', () => {
     expect(names).toEqual(['one.png', 'two.png', 'gone.mp4']);
     expect(element.textContent).toContain('Show all 7 files');
   });
+
+  it('offers no files under a line that names its one file', async () => {
+    const { element } = await shown({
+      action: 'game.corrected',
+      kind: 'games',
+      title: 'Marked Session 10.mp4 as Not a game',
+      context: { file: { id: 'f1', name: 'Session 10.mp4' } },
+      part_count: 2,
+    });
+
+    expect(element.textContent).not.toContain('Show the');
+  });
+
+  it('counts the bookmarks of a line about bookmarks', async () => {
+    const { button } = await shown({ title: 'Added 3 bookmarks', part_count: 3 });
+
+    expect(button('Show the 3 bookmarks')).toBeDefined();
+  });
 });

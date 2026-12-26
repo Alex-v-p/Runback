@@ -23,9 +23,22 @@ import { Icon } from '../../../shared/ui/icon';
 import { FROM_THE_LIST } from '../activity-page/activity-query';
 import { ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { ActivityLineFiles, FIRST_FILES } from './line-files';
-import { lineSubject, pictureFileId } from './line-subject';
+import { lineSubject, namedIn, pictureFileId } from './line-subject';
 
 type ListItem = components['schemas']['ActivityListItem'];
+
+function namesItsFile(line: ListItem): boolean {
+  // "Added 3 bookmarks in Session 10.mp4" names the file, and is about the 3.
+  if (line.action.startsWith('bookmarks.')) {
+    return false;
+  }
+
+  return ['file', 'recording'].some((subject) => {
+    const name = namedIn(line, subject)?.name;
+
+    return !!name && line.title.includes(name);
+  });
+}
 
 @Component({
   selector: 'app-activity-row',
@@ -172,13 +185,22 @@ export class ActivityRow {
     const added = line.action === 'scan.finished' ? Number(line.changes?.['added'] ?? 0) : 0;
 
     // The parts of a sign-in line are tries, not things to show.
-    return line.kind === 'access' ? 0 : line.part_count + added;
+    if (line.kind === 'access') {
+      return 0;
+    }
+
+    // A line that names its one file is about that one, whatever else it saved with it.
+    return namesItsFile(line) ? 1 : line.part_count + added;
   });
 
   // ASSUMPTION(parts): the parts of any other line are files; the server doesn't say what they are.
   // Those of saved changes and of answers in Check-up can be questions, so they are "changes".
   protected readonly unit = computed(() => {
     const { action } = this.line();
+
+    if (action.startsWith('bookmarks.')) {
+      return 'bookmarks';
+    }
     const isChanges = action === 'playthroughs.organised' || action.startsWith('check_up.');
 
     return isChanges ? 'changes' : 'files';

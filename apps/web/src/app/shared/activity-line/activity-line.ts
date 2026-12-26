@@ -9,6 +9,8 @@ import { RouterLink } from '@angular/router';
 
 import type { Address } from '../../core/addresses/addresses';
 import { formatClock } from '../../core/format/dates';
+import { shortenName } from '../../core/format/names';
+import { Logo } from '../../shell/logo';
 import { Icon } from '../ui/icon';
 import type { IconName } from '../ui/icon-paths';
 import { TONE_GROUND, TONE_TEXT } from '../ui/state-look';
@@ -32,23 +34,46 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
   access: 'key',
 };
 
+// Longer names take a second line on the narrowest computer.
+const NAME_AT_MOST = 44;
+
+function shortenNamesIn(title: string, line: ActivityLineData): string {
+  const context = line.context as Record<string, { name?: string } | undefined> | null;
+  const names = [context?.['file']?.name, context?.['recording']?.name];
+
+  return names.reduce<string>(
+    (text, name) => (name ? text.replace(name, shortenName(name, NAME_AT_MOST)) : text),
+    title,
+  );
+}
+
 @Component({
   selector: 'app-activity-line',
-  imports: [Icon, RouterLink],
+  imports: [Icon, Logo, RouterLink],
   template: `
     @if (look() === 'activity') {
-      <time class="hidden w-12 shrink-0 text-control text-muted wide:block" [attr.datetime]="at()">
+      <time
+        class="hidden h-13.5 w-12 shrink-0 items-center text-control text-muted wide:flex"
+        [attr.datetime]="at()"
+      >
         {{ clock() }}
       </time>
 
-      <span class="hidden w-24 shrink-0 items-center gap-2 text-control wide:flex">
-        <app-icon class="text-muted" [name]="whoSign()" [size]="16" />
+      <span
+        class="hidden h-13.5 w-24 shrink-0 items-center gap-2 text-control wide:flex"
+        [class.text-muted]="byRunback()"
+      >
+        @if (byRunback()) {
+          <app-logo class="text-text" [size]="16" />
+        } @else {
+          <app-icon class="text-muted" [name]="whoSign()" [size]="16" />
+        }
 
         {{ who() }}
       </span>
 
       <span
-        class="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden
+        class="flex aspect-video w-24 shrink-0 desktop:w-28 wide:w-24 items-center justify-center overflow-hidden
           rounded-control border border-line bg-surface text-muted"
         aria-hidden="true"
       >
@@ -66,7 +91,10 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
       </span>
     }
 
-    <div class="flex min-w-0 flex-1 basis-40 flex-col items-start gap-0.5">
+    <div
+      class="flex min-w-0 flex-1 basis-40 flex-col items-start gap-0.5"
+      [class.wide:pt-1.5]="look() === 'activity'"
+    >
       @if (link(); as link) {
         <!-- Its area is the whole line; the other controls of the line lie above it. -->
         <a
@@ -76,6 +104,7 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
           [routerLink]="link.commands"
           [queryParams]="link.queryParams"
           [state]="linkState()"
+          [attr.title]="shownTitle() === title() ? null : title()"
         >
           @for (piece of titlePieces(); track $index) {
             <span [class.text-accent]="piece.found">{{ piece.text }}</span>
@@ -122,7 +151,7 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
     </div>
 
     @if (look() === 'activity') {
-      <div class="hidden w-40 shrink-0 wide:block">
+      <div class="hidden h-13.5 w-40 shrink-0 items-center wide:flex">
         @if (label(); as label) {
           <span
             class="inline-flex items-center gap-1.5 rounded-tick py-0.5 text-small font-state"
@@ -138,7 +167,7 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
 
     <ng-content select="[actions]" />
   `,
-  host: { class: 'relative flex flex-wrap items-start gap-x-4 gap-y-2 py-2' },
+  host: { class: 'relative flex flex-wrap items-start gap-x-4 gap-y-2 py-2.5' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ActivityLine {
@@ -178,8 +207,15 @@ export class ActivityLine {
     this.line().actor_type === 'owner' ? 'person' : 'runback',
   );
 
+  protected readonly byRunback = computed(() => this.line().actor_type === 'app');
+
   protected readonly kindIcon = computed(() => {
-    const { kind } = this.line();
+    const { kind, action, outcome } = this.line();
+
+    // A check that ran to its end is a report, not a folder (Y14).
+    if (action === 'scan.finished' && outcome === 'succeeded') {
+      return 'file';
+    }
 
     return kind ? KIND_ICONS[kind] : 'info';
   });
@@ -188,7 +224,12 @@ export class ActivityLine {
     this.look() === 'history' ? this.line().history_title : this.line().title,
   );
 
-  protected readonly titlePieces = computed(() => highlight(this.title(), this.words()));
+  /** With the middle of a long file name as "…" (Y10); whole while words are searched for. */
+  protected readonly shownTitle = computed(() =>
+    this.words().length > 0 ? this.title() : shortenNamesIn(this.title(), this.line()),
+  );
+
+  protected readonly titlePieces = computed(() => highlight(this.shownTitle(), this.words()));
 
   // With search words the server says where they stand, when the two lines don't show them.
   protected readonly secondPieces = computed(() => {

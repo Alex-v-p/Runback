@@ -1,19 +1,29 @@
 <div class="flex flex-wrap items-center gap-2" (keydown)="moveBetweenChips($event)">
   <!-- Below 1200 px it has a row of its own, above the chips (Y23). -->
-  <div class="relative w-full wide:w-60">
+  <div class="relative grid w-full wide:w-75">
     <app-icon
-      class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+      class="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-muted"
       name="search"
       [size]="18"
     />
 
+    <!-- The words are drawn here and not as a placeholder, so that large text can wrap. -->
+    @if (!typed()) {
+      <span
+        class="pointer-events-none z-10 col-start-1 row-start-1 self-center py-1 pl-10 pr-3 text-control text-subtle"
+        aria-hidden="true"
+      >
+        Search in Activity
+      </span>
+    }
+
     <input
       #field
       type="text"
-      class="min-h-9 w-full rounded-control border border-edge bg-surface pl-10 pr-10 text-control text-text placeholder:text-subtle phone:min-h-11"
+      class="col-start-1 row-start-1 min-h-9 w-full rounded-control border border-edge bg-surface pl-10 pr-10 text-control text-text phone:min-h-11"
       aria-label="Search in Activity"
       maxlength="200"
-      placeholder="Search in Activity"
+      aria-placeholder="Search in Activity"
       [value]="typed()"
       (input)="type(field.value)"
       (keydown.escape)="emptyWords(field)"

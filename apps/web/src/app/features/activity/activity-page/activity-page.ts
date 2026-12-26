@@ -15,8 +15,10 @@ import { RouterLink } from '@angular/router';
 
 import { addresses } from '../../../core/addresses/addresses';
 import { formatCounted } from '../../../core/format/numbers';
+import { focusPageTitle } from '../../../core/keyboard/focus';
 import { RovingList } from '../../../core/keyboard/roving-list';
 import { ProblemReport } from '../../../core/messages/report';
+import { formatReference } from '../../../core/messages/save-failure';
 import { LongListEnd } from '../../../shared/long-list/long-list-end';
 import { Button } from '../../../shared/ui/button';
 import { Icon } from '../../../shared/ui/icon';
@@ -28,6 +30,7 @@ import { PartFailedLine } from '../../../shared/ui/part-failed-line';
 import { StatePanel } from '../../../shared/ui/state-panel';
 import { ActivityRow } from '../activity-line/activity-row';
 import { ActivityStore } from '../activity.store';
+import { searchedWords } from './activity-query';
 import { ActivityEntryPanel, ENTRY_PANEL_IS_BUILT } from '../entry/entry-panel';
 import { aboutName } from './filters/about-name';
 import { ActivityFilters } from './filters/activity-filters';
@@ -104,11 +107,19 @@ export class ActivityPage {
 
     const counted = formatCounted(all, 'entry', 'entries');
 
+    if (narrowed && all === 1) {
+      return 'That’s all, 1 entry that fits.';
+    }
+
     return narrowed ? `That’s all ${counted} that fit.` : `That’s all ${counted}.`;
   });
 
+  /** Whether words narrow the list. */
+  protected readonly searched = computed(() => searchedWords(this.store.query()) !== '');
+
   protected readonly noFit = computed(() => {
-    const words = this.store.words().length > 0;
+    // Not the words to highlight: a search for signs alone has none, and still narrows the list.
+    const words = this.searched();
     const filters = this.store.filters() > 0;
     const q = this.store.query().q;
 
@@ -120,6 +131,17 @@ export class ActivityPage {
       ? `No line has “${q}”. Try another word.`
       : 'No line fits these filters. Try fewer filters.';
   });
+
+  /** The pressed button leaves with the empty panel, so the focus goes to the title. */
+  protected clearWords(): void {
+    this.store.change({ q: undefined });
+    focusPageTitle(this.host.ownerDocument);
+  }
+
+  protected clearFilters(): void {
+    this.store.clearFilters();
+    focusPageTitle(this.host.ownerDocument);
+  }
 
   protected showNew(): void {
     this.list.showNew();
@@ -163,10 +185,12 @@ export class ActivityPage {
   }
 
   protected showDetails(): void {
+    const reference = this.list.first.error()?.correlationId;
+
     this.problems.show({
       sentence: 'Activity couldn’t be loaded.',
       when: new Date(),
-      reference: this.list.first.error()?.correlationId ?? null,
+      reference: reference ? formatReference(reference) : null,
     });
   }
 }
