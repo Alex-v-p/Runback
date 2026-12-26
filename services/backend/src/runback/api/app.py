@@ -10,6 +10,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import compile_path
 
 from runback.api import health
+from runback.api.caching import NoStoreMiddleware
 from runback.api.problems import (
     PROBLEM_MEDIA_TYPE,
     CorrelationMiddleware,
@@ -81,6 +82,8 @@ def create_app() -> FastAPI:
     # Added first, so innermost: a kept answer is only looked up after the session check.
     app.add_middleware(RequestNumberMiddleware, sign_in_paths=SIGN_IN_PATHS, max_body_bytes=MAX_BODY_BYTES)
     app.add_middleware(SessionBeforeBodyMiddleware, public_routes=public_routes)
+    # Around the two above, so that their refusals and replayed answers are covered too.
+    app.add_middleware(NoStoreMiddleware)
     # Last, so outermost: a refusal by the middleware above also gets an id and a log line.
     app.add_middleware(CorrelationMiddleware)
 

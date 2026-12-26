@@ -18,6 +18,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from runback.api.caching import NO_STORE
 from runback.core.correlation import correlation
 from runback.core.errors import AppError, Unavailable
 from runback.core.ids import new_id
@@ -191,6 +192,8 @@ def _handle_unexpected_error(request: Request, error: Exception) -> ProblemRespo
         code="internal_error",
         title="Something went wrong",
         detail="The app ran into an unexpected problem. The log has the details.",
+        # Sent from outside all middleware, so `NoStoreMiddleware` does not see it.
+        headers=NO_STORE,
     )
 
 
