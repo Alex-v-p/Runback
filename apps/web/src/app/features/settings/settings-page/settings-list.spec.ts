@@ -82,6 +82,7 @@ describe('SettingsList', () => {
 
     expect(host.textContent).toContain('These details couldn’t be loaded.');
     expect(host.textContent).toContain('State couldn’t be loaded');
+    expect(host.textContent).toContain('See details');
     expect(host.querySelectorAll('li a')).toHaveLength(2);
   });
 });

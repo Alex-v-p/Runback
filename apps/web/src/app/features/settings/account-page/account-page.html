@@ -32,7 +32,11 @@
     [about]="windowSize.phone() ? '' : 'For days, years and history. Set when installing Runback.'"
   >
     @if (info.phase() === 'failed') {
-      <app-part-failed-line text="Date and time couldn’t be loaded." (tryAgain)="info.reload()" />
+      <app-part-failed-line
+        text="Date and time couldn’t be loaded."
+        [problem]="infoProblem()"
+        (tryAgain)="info.reload()"
+      />
     } @else {
       <div class="flex min-h-9 items-center gap-3 text-body">
         <app-icon class="text-muted" name="clock" [size]="18" />

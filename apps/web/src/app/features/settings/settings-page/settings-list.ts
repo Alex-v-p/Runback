@@ -16,7 +16,7 @@ import type { components } from '../../../core/api/generated/schema';
 import { createLoad } from '../../../core/api/load';
 import { Icon } from '../../../shared/ui/icon';
 import { PageTitle } from '../../../shared/ui/page-title';
-import { PartFailedLine } from '../../../shared/ui/part-failed-line';
+import { PartFailedLine, problemOf } from '../../../shared/ui/part-failed-line';
 import { BackupLine } from '../backup-line/backup-line';
 import { Source, sourcesSummary } from './sources-summary';
 import { timeZoneWords } from './time-zone';
@@ -73,6 +73,10 @@ export class SettingsList {
       { name: 'Days and times', value: info && timeZoneWords(info.time_zone) },
     ];
   });
+
+  protected readonly aboutProblem = computed(() =>
+    problemOf('These details couldn’t be loaded.', this.info.error()),
+  );
 
   protected readonly open = linkedSignal(() => this.backupOpen());
 

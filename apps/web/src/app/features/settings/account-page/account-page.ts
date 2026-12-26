@@ -6,7 +6,7 @@ import { createLoad } from '../../../core/api/load';
 import { WindowSize } from '../../../core/navigation/window-size';
 import { Icon } from '../../../shared/ui/icon';
 import { PageTitle } from '../../../shared/ui/page-title';
-import { PartFailedLine } from '../../../shared/ui/part-failed-line';
+import { PartFailedLine, problemOf } from '../../../shared/ui/part-failed-line';
 import { SettingsSide } from '../settings-page/settings-side';
 import { timeZoneWords } from '../settings-page/time-zone';
 import { AccountSection } from './account-section';
@@ -43,6 +43,10 @@ export class AccountPage {
   protected readonly windowSize = inject(WindowSize);
 
   protected readonly info = createLoad(() => this.api.get<AppInfo>('/app-info'));
+
+  protected readonly infoProblem = computed(() =>
+    problemOf('Date and time couldn’t be loaded.', this.info.error()),
+  );
 
   protected readonly timeZone = computed(() => {
     const info = this.info.value();

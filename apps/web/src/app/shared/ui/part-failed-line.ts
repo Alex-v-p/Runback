@@ -7,7 +7,10 @@ import {
   output,
 } from '@angular/core';
 
+import { ApiError, NO_ANSWER, isNoAnswerStatus } from '../../core/api/api-error';
 import { keepFocusIn } from '../../core/keyboard/focus';
+import { ProblemReport, Report } from '../../core/messages/report';
+import { formatReference } from '../../core/messages/save-failure';
 import { Button } from './button';
 import { Icon } from './icon';
 
@@ -29,6 +32,12 @@ import { Icon } from './icon';
       <app-icon name="refresh" [size]="18" />
       Try again
     </button>
+
+    @if (problem(); as report) {
+      <button appButton="quiet" type="button" size="small" (click)="problems.show(report)">
+        See details
+      </button>
+    }
   `,
   host: { class: 'flex flex-wrap items-center gap-x-3 gap-y-2 text-control font-normal' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,7 +45,12 @@ import { Icon } from './icon';
 export class PartFailedLine {
   readonly text = input.required<string>();
 
+  /** Set when Runback answered with a failure: then there is something for "See details". */
+  readonly problem = input<Report | null>(null);
+
   readonly tryAgain = output<void>();
+
+  protected readonly problems = inject(ProblemReport);
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
@@ -45,4 +59,19 @@ export class PartFailedLine {
     keepFocusIn(this.host.parentElement);
     this.tryAgain.emit();
   }
+}
+
+/** Null when Runback was away or didn't answer: there is nothing to show then. */
+export function problemOf(sentence: string, error: ApiError | null): Report | null {
+  if (!error || error.code === NO_ANSWER || error.code === 'too_slow') {
+    return null;
+  }
+
+  if (isNoAnswerStatus(error.status)) {
+    return null;
+  }
+
+  const reference = error.correlationId ? formatReference(error.correlationId) : null;
+
+  return { sentence, when: new Date(), reference };
 }

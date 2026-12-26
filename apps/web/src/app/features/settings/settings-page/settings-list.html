@@ -63,7 +63,11 @@
   <h2 class="m-0 mb-2 text-section" id="about-heading">About</h2>
 
   @if (info.phase() === 'failed') {
-    <app-part-failed-line text="These details couldn’t be loaded." (tryAgain)="retryAbout()" />
+    <app-part-failed-line
+      text="These details couldn’t be loaded."
+      [problem]="aboutProblem()"
+      (tryAgain)="retryAbout()"
+    />
   } @else {
     <dl class="m-0">
       @for (row of about(); track row.name) {
