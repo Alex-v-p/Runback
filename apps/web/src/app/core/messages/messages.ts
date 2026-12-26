@@ -29,6 +29,8 @@ export interface Message {
   about?: () => HTMLElement | null;
   /** What failed, such as `sign-out`: a new message about it replaces the earlier one. */
   subject?: string;
+  /** Added while messages were to be kept: it stays until it is closed. */
+  kept?: boolean;
 }
 
 export interface WorkedOptions {
@@ -154,9 +156,14 @@ export class Messages {
     return this.add({ kind: 'note', text, actions: [] });
   }
 
+  /** Keeping counts from the next message on; turning it off also lets those on screen go. */
   setKeepUntilClosed(keep: boolean): void {
     this.keep.set(keep);
-    this.shown().forEach((message) => this.startTime(message));
+
+    if (!keep) {
+      this.shown.update((all) => all.map((message) => ({ ...message, kept: false })));
+      this.shown().forEach((message) => this.startTime(message));
+    }
   }
 
   press(id: number, label: string): void {
@@ -240,7 +247,7 @@ export class Messages {
   private add(content: Omit<Message, 'id'>): number {
     this.lastId += 1;
 
-    const message = { ...content, id: this.lastId };
+    const message = { ...content, id: this.lastId, kept: this.keep() };
 
     // One situation never shows two messages.
     if (message.subject) {
@@ -263,7 +270,7 @@ export class Messages {
   private startTime(message: Message): void {
     this.stopTime(message.id);
 
-    if (message.kind === 'failed' || this.keep() || this.holds.get(message.id)?.size) {
+    if (message.kind === 'failed' || message.kept || this.holds.get(message.id)?.size) {
       return;
     }
 
