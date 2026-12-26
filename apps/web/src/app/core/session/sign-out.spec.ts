@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
+import { FORM_LINES } from '../../shared/password-form/form-request';
 import { apiInterceptors } from '../api/interceptors';
 import { ERROR_TEXT } from '../format/errors';
 import { Messages } from '../messages/messages';
@@ -121,6 +122,16 @@ describe('SignOut', () => {
     ).toEqual([ERROR_TEXT.signOutAway]);
 
     vi.useRealTimers();
+  });
+
+  it('claims nothing about being signed in after a try that got no answer', async () => {
+    (await run()).error(noAnswer(), { status: 0 });
+    TestBed.inject(Messages).press(message().id, 'Try again');
+    await nextTask();
+    server().expectOne('/api/health').error(noAnswer(), { status: 0 });
+
+    expect(message().text).toBe(FORM_LINES.awayAfterNoAnswer);
+    expect(message().actions.map((action) => action.label)).toEqual(['Try again']);
   });
 
   it('counts a session that has ended already as signed out, and clears the messages', async () => {

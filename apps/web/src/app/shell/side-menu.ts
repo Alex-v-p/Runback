@@ -48,6 +48,11 @@ export class SideMenu {
 
   /** With its ring: an entry flush with the edge counts as in view, and keeps a cut ring. */
   protected showWhole(entry: EventTarget | null): void {
-    (entry as HTMLElement).scrollIntoView?.({ block: 'nearest' });
+    const element = entry as HTMLElement;
+
+    // Keys only: a menu that moves between press and release loses the click.
+    if (element.matches(':focus-visible')) {
+      element.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 }

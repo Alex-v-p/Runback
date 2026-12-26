@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { timeout } from 'rxjs';
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
+import { FORM_LINES } from '../../shared/password-form/form-request';
 import { SignOutQuestion } from '../../shared/sign-in-again/sign-out-question';
 import { addresses } from '../addresses/addresses';
 import { ApiClient } from '../api/api-client';
@@ -43,6 +44,9 @@ export class SignOut {
   /** From the first question to the answer: a second Sign out is the same one. */
   private busy = false;
 
+  /** A try got no answer, so this device may be signed out already: nothing is claimed then. */
+  private mayBeSignedOut = false;
+
   run(): void {
     // Quiet: a new look at the library would be asked for without a session.
     const change = createChange<unknown>(
@@ -80,8 +84,10 @@ export class SignOut {
           this.messages.close(working);
           this.serverStatus.check();
 
-          // Nothing was sent, so the owner is certainly still signed in.
-          this.messages.failed(ERROR_TEXT.signOutAway, {
+          // Nothing was sent now, but an earlier try may have signed this device out.
+          const away = this.mayBeSignedOut ? FORM_LINES.awayAfterNoAnswer : ERROR_TEXT.signOutAway;
+
+          this.messages.failed(away, {
             retry: () => void this.attempt(change),
             subject: SUBJECT,
           });
@@ -115,6 +121,7 @@ export class SignOut {
 
   private done(): void {
     this.busy = false;
+    this.mayBeSignedOut = false;
 
     // Only now is typed text given up, and before the page is left, so that no page asks about it.
     this.unsaved.discardAll();
@@ -131,6 +138,8 @@ export class SignOut {
     const when = new Date();
 
     if (failure.kind === 'noAnswer') {
+      this.mayBeSignedOut = true;
+
       this.messages.failed(ERROR_TEXT.signOutNoAnswer, {
         retry,
         subject: SUBJECT,
@@ -138,6 +147,9 @@ export class SignOut {
 
       return;
     }
+
+    // Runback answered about the session, so what is said of it holds again.
+    this.mayBeSignedOut = false;
 
     this.messages.failed(ERROR_TEXT.signOutFailed, {
       retry,

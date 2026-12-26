@@ -42,7 +42,8 @@ function shortenNamesIn(title: string, line: ActivityLineData): string {
   const names = [context?.['file']?.name, context?.['recording']?.name];
 
   return names.reduce<string>(
-    (text, name) => (name ? text.replace(name, shortenName(name, NAME_AT_MOST)) : text),
+    // A function, so that "$$" in a name isn't read as a pattern.
+    (text, name) => (name ? text.replace(name, () => shortenName(name, NAME_AT_MOST)) : text),
     title,
   );
 }
@@ -105,6 +106,7 @@ function shortenNamesIn(title: string, line: ActivityLineData): string {
           [queryParams]="link.queryParams"
           [state]="linkState()"
           [attr.title]="shownTitle() === title() ? null : title()"
+          [attr.aria-label]="shownTitle() === title() ? null : title()"
         >
           @for (piece of titlePieces(); track $index) {
             <span [class.text-accent]="piece.found">{{ piece.text }}</span>
@@ -224,10 +226,15 @@ export class ActivityLine {
     this.look() === 'history' ? this.line().history_title : this.line().title,
   );
 
-  /** With the middle of a long file name as "…" (Y10); whole while words are searched for. */
-  protected readonly shownTitle = computed(() =>
-    this.words().length > 0 ? this.title() : shortenNamesIn(this.title(), this.line()),
-  );
+  /**
+   * With the middle of a long file name as "…" (Y10). Only on a line that opens its entry, where a
+   * key or a finger reaches the whole name; and never while words are searched for.
+   */
+  protected readonly shownTitle = computed(() => {
+    const mayShorten = this.link() !== null && this.words().length === 0;
+
+    return mayShorten ? shortenNamesIn(this.title(), this.line()) : this.title();
+  });
 
   protected readonly titlePieces = computed(() => highlight(this.shownTitle(), this.words()));
 

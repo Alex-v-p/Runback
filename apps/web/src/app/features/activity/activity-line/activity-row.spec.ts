@@ -132,6 +132,12 @@ describe('ActivityRow', () => {
     });
 
     expect(element.textContent).not.toContain('Show the');
+
+    const open = vi.spyOn(TestBed.inject(Menus), 'open').mockResolvedValue(null);
+
+    element.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click();
+
+    expect(JSON.stringify(open.mock.calls[0][0].items)).toContain('Show Session 10.mp4');
   });
 
   it('counts the bookmarks of a line about bookmarks', async () => {

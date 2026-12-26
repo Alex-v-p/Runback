@@ -47,10 +47,26 @@ export function fileAddress(line: ActivityLineData): { name: string; address: Ad
   return file ? { name: file.name, address: addresses.view(file.id) } : null;
 }
 
+/** Whether the sentence names the one file of the line, whatever else was saved with it. */
+export function namesItsFile(line: ActivityLineData & { title: string }): boolean {
+  // "Added 3 bookmarks in Session 10.mp4" names the file, and is about the 3.
+  if (line.action.startsWith('bookmarks.')) {
+    return false;
+  }
+
+  return ['file', 'recording'].some((subject) => {
+    const name = namedIn(line, subject)?.name;
+
+    return !!name && line.title.includes(name);
+  });
+}
+
 export function lineSubject(line: ActivityLineData): LineSubject | null {
   const isTakenBack = !!line.undone_by && MADE_ACTION.test(line.action);
 
-  if (line.part_count > 1 || GONE_ACTION.test(line.action) || isTakenBack) {
+  const isAboutMany = line.part_count > 1 && !namesItsFile(line);
+
+  if (isAboutMany || GONE_ACTION.test(line.action) || isTakenBack) {
     return null;
   }
 
