@@ -74,6 +74,7 @@ def upgrade() -> None:
         sa.Column("id", sa.SmallInteger(), autoincrement=False, nullable=False),
         sa.Column("number", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("restores", sa.Integer(), nullable=False),
         sa.Column("restored_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("restored_backup_id", sa.Uuid(), nullable=True),
         sa.Column("restored_backup_made_at", sa.DateTime(timezone=True), nullable=True),
@@ -87,6 +88,7 @@ def upgrade() -> None:
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("restores", sa.Integer(), nullable=False),
         sa.Column("found_damage", sa.Boolean(), nullable=False),
         sa.CheckConstraint("kind IN ('ends', 'whole')", name=op.f("ck_damage_check_kind")),
         sa.ForeignKeyConstraint(
@@ -99,6 +101,9 @@ def upgrade() -> None:
 
     op.add_column(
         "dataset", sa.Column("last_complete_scan_started_at", sa.DateTime(timezone=True), nullable=True)
+    )
+    op.add_column(
+        "dataset", sa.Column("last_complete_scan_restores", sa.Integer(), nullable=False, server_default="0")
     )
     op.add_column("entry_content", sa.Column("last_found", sa.Text(), nullable=True))
     op.create_check_constraint(
@@ -150,6 +155,7 @@ def upgrade() -> None:
     for statement in FILL:
         op.execute(statement)
 
+    op.alter_column("dataset", "last_complete_scan_restores", server_default=None)
     op.alter_column("saved_frame", "holds_picture", server_default=None)
 
 

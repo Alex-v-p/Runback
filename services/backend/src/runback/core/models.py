@@ -38,7 +38,10 @@ class Installation(Base):
     # Never changes. After a restore, the one from the backup holds.
     number: Mapped[UUID]
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
-    # NULL: never. What a check found counts as certain only when that check began after this.
+    # How often a backup was put back. What a check found counts as certain only when this number held when it
+    # began. Times can't tell that: the clock may have been ahead once.
+    restores: Mapped[int] = mapped_column(default=0)
+    # The last time, for the texts. NULL: never.
     restored_at: Mapped[datetime | None]
     # That backup: its `backup_run`, and when it was made. Not a foreign key: a backup need not hold the
     # record of itself.

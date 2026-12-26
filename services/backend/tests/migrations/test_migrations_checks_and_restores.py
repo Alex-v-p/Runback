@@ -84,6 +84,7 @@ def test_the_beginning_of_a_check_is_only_known_from_its_own_run(open_at: Open, 
     years = [old.row("dataset", item) for item in (known, forgotten, never)]
     assert [year.last_complete_scan_started_at for year in years] == [NOW - HOUR, None, None]
     assert [year.last_complete_scan_at for year in years] == [NOW, NOW - 5 * HOUR, None]
+    assert [year.last_complete_scan_restores for year in years] == [0, 0, 0]
 
 
 @pytest.mark.parametrize("revision", [WITH_JOINS, SIXTH])
@@ -194,8 +195,8 @@ def test_nothing_is_made_up_about_old_files(open_at: Open, revision: str):
     assert old.row("derived_asset", asset_id).made_from is None
 
     check = text(
-        "INSERT INTO damage_check (entry_id, content_id, kind, started_at, finished_at, found_damage)"
-        " VALUES (:entry_id, :content_id, :kind, now(), now(), false)"
+        "INSERT INTO damage_check (entry_id, content_id, kind, started_at, finished_at, restores,"
+        " found_damage) VALUES (:entry_id, :content_id, :kind, now(), now(), 0, false)"
     )
 
     for kind in ("ends", "whole"):
@@ -205,7 +206,9 @@ def test_nothing_is_made_up_about_old_files(open_at: Open, revision: str):
 def test_there_is_one_installation(open_at: Open):
     old = open_at(SIXTH)
     old.upgrade()
-    insert = text("INSERT INTO installation (id, number, created_at) VALUES (:id, :number, now())")
+    insert = text(
+        "INSERT INTO installation (id, number, restores, created_at) VALUES (:id, :number, 0, now())"
+    )
     old.connection.execute(insert, {"id": 1, "number": uuid4()})
 
     for row_id in (1, 2):
