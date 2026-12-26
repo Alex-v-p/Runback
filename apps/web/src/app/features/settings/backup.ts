@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-import { UnbuiltPage } from '../../shared/ui/unbuilt-page';
+import { SettingsList } from './settings-page/settings-list';
 
+/** `/settings/backup`: the list of settings with Backup open. */
 @Component({
   selector: 'app-backup-page',
-  imports: [UnbuiltPage],
-  template: '<app-unbuilt-page heading="Backup" />',
+  imports: [SettingsList],
+  template: '<app-settings-list backupOpen />',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Backup {}

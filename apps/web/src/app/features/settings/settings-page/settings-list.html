@@ -1,0 +1,100 @@
+<app-page-title text="Settings" />
+
+<ul class="m-0 mt-6 list-none p-0 phone:mt-0">
+  <li class="border-b border-line">
+    <a
+      class="flex min-h-17 items-center gap-4 rounded-control py-3 text-text no-underline"
+      [routerLink]="sourcesAddress.commands"
+    >
+      <app-icon class="text-muted" name="folder" />
+
+      <span class="min-w-0 flex-1">
+        <span class="block text-body font-semibold">Sources</span>
+
+        @if (summary(); as line) {
+          <span
+            class="flex items-start gap-1.5 text-control wrap-anywhere"
+            [class]="line.tone === 'warn' ? 'text-warn' : 'text-muted'"
+          >
+            @if (line.sign) {
+              <app-icon class="pt-0.5" [name]="line.sign" [size]="15" />
+            }
+
+            <span>{{ line.text }}</span>
+          </span>
+        } @else if (summaryFailed()) {
+          <span class="flex items-start gap-1.5 text-control text-muted">
+            <app-icon class="pt-0.5" name="alert" [size]="15" />
+
+            <span>State couldn’t be loaded</span>
+          </span>
+        } @else {
+          <span class="flex h-5 items-center" aria-hidden="true">
+            <span class="h-3 w-36 rounded-length bg-shape"></span>
+          </span>
+        }
+      </span>
+
+      <app-icon class="text-muted" name="right" />
+    </a>
+  </li>
+
+  <li class="border-b border-line">
+    <a
+      class="flex min-h-17 items-center gap-4 rounded-control py-3 text-text no-underline"
+      [routerLink]="accountAddress.commands"
+    >
+      <!-- The shared set has no key yet. -->
+      <svg
+        class="shrink-0 text-muted"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M8 12a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 13l8.5-8.5M16 8l3 3" />
+      </svg>
+
+      <span class="min-w-0 flex-1">
+        <span class="block text-body font-semibold">Account</span>
+
+        <span class="block text-control text-muted">Password, devices, colours</span>
+      </span>
+
+      <app-icon class="text-muted" name="right" />
+    </a>
+  </li>
+</ul>
+
+<app-backup-line [demo]="demo()" [open]="open()" (toggled)="setBackupOpen($event)" />
+
+<section class="mt-8" aria-labelledby="about-heading">
+  <h2 class="m-0 mb-2 text-section" id="about-heading">About</h2>
+
+  @if (info.phase() === 'failed') {
+    <app-part-failed-line text="These details couldn’t be loaded." (tryAgain)="retryAbout()" />
+  } @else {
+    <dl class="m-0">
+      @for (row of about(); track row.name) {
+        <div
+          class="flex min-h-11 flex-wrap items-center justify-between gap-x-4 border-b border-line py-2 text-control"
+        >
+          <dt class="text-muted">{{ row.name }}</dt>
+
+          <dd class="m-0 ml-auto text-right wrap-anywhere">
+            @if (row.value) {
+              {{ row.value }}
+            } @else {
+              <span class="block h-3 w-24 rounded-length bg-shape" aria-hidden="true"></span>
+            }
+          </dd>
+        </div>
+      }
+    </dl>
+  }
+</section>

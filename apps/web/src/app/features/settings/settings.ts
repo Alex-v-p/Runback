@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-import { UnbuiltPage } from '../../shared/ui/unbuilt-page';
+import { SettingsList } from './settings-page/settings-list';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [UnbuiltPage],
-  template: '<app-unbuilt-page heading="Settings" />',
+  imports: [SettingsList],
+  template: '<app-settings-list />',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Settings {}
