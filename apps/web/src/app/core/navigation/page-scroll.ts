@@ -81,6 +81,11 @@ export class PageScroll {
       return;
     }
 
+    // Another address of the page on screen, such as an entry beside its list.
+    if (this.wayBack.arrival().inPlace) {
+      return;
+    }
+
     if ([...this.owners].some((owns) => owns())) {
       return;
     }
