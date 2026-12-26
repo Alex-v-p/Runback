@@ -4,22 +4,16 @@ import { Injectable, effect, inject, untracked } from '@angular/core';
 import { Drafts } from '../../core/drafts/drafts';
 import { takeAskedPage } from '../../core/session/require-session';
 import { SessionState } from '../../core/session/session-state';
-import { SharedDialog } from '../layers/shared-dialog';
+import { SharedDialogStack } from '../layers/shared-dialog';
+import { SignOutDialog } from './sign-out-dialog';
 import { tellOtherTabs } from './sign-out-elsewhere';
-
-/** The dialog itself, loaded only when there is something to ask about. */
-@Injectable({ providedIn: 'root' })
-export class SignOutDialogs extends SharedDialog<string, true> {
-  protected override readonly load = () =>
-    import('./sign-out-dialog').then((file) => file.SignOutDialog);
-}
 
 /** "Sign out without saving?", asked before this device signs out, and what follows signing out. */
 @Injectable({ providedIn: 'root' })
 export class SignOutQuestion {
   private readonly drafts = inject(Drafts);
 
-  private readonly dialogs = inject(SignOutDialogs);
+  private readonly dialogs = inject(SharedDialogStack);
 
   private readonly document = inject(DOCUMENT);
 
@@ -40,7 +34,10 @@ export class SignOutQuestion {
     });
   }
 
-  /** True: sign out. */
+  /**
+   * True: sign out. The dialog is in the first bundle: were it fetched here and missing, "Sign out"
+   * could be pressed without anything being sent.
+   */
   async ask(): Promise<boolean> {
     // The one typed last, from any tab.
     const [draft] = this.drafts.list();
@@ -49,7 +46,9 @@ export class SignOutQuestion {
       return true;
     }
 
-    return (await this.dialogs.open(unsavedLine(draft.subject))) === true;
+    const answer = await this.dialogs.show(SignOutDialog, unsavedLine(draft.subject));
+
+    return answer === true;
   }
 }
 
