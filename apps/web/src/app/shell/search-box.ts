@@ -23,6 +23,7 @@ export const SEARCH_NAMES = new InjectionToken<Type<unknown> | null>('search nam
       <form
         class="@container flex min-h-11 items-center gap-3 rounded-field border border-edge bg-surface px-4"
         data-search-form
+        (click)="box.focus()"
         (submit)="submit($event)"
       >
         <app-icon class="text-muted" name="search" [size]="18" />

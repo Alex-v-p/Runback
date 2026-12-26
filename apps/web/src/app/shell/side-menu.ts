@@ -19,6 +19,9 @@ import { SOURCE_MENU } from './source-menu';
   host: {
     class: 'sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto scroll-py-2 bg-side',
     '[class]': 'narrow() ? "w-rail" : "w-menu"',
+    // Some browsers make whatever scrolls a stop for Tab, with a ring outside the window.
+    tabindex: '-1',
+    '(focusin)': 'showWhole($event.target)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -42,4 +45,9 @@ export class SideMenu {
   protected readonly toneText = TONE_TEXT;
 
   protected readonly mark = { mainMenu: true };
+
+  /** With its ring: an entry flush with the edge counts as in view, and keeps a cut ring. */
+  protected showWhole(entry: EventTarget | null): void {
+    (entry as HTMLElement).scrollIntoView?.({ block: 'nearest' });
+  }
 }
