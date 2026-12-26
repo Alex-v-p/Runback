@@ -1,0 +1,27 @@
+# Real recordings instead of the demo library, on top of compose.yaml.
+# The scripts add this file when RUNBACK_SOURCES_PATH is set in .env.
+
+x-recordings: &recordings
+  type: bind
+  source: ${RUNBACK_SOURCES_PATH:?set it in .env to the folder that holds the shares}
+  target: /sources
+  read_only: true
+  bind:
+    # A missing folder stops the start. By default Docker would create it, possibly on the NAS, and
+    # the library would look empty.
+    create_host_path: false
+    # Also every mount below that folder, such as a year that is a share of its own. An engine that
+    # cannot do this refuses to start, instead of leaving those writable.
+    recursive: readonly
+    propagation: rprivate
+
+services:
+  api:
+    environment:
+      RUNBACK_HOST_SOURCES: 'true'
+    volumes: [*recordings]
+
+  worker:
+    environment:
+      RUNBACK_HOST_SOURCES: 'true'
+    volumes: [*recordings]

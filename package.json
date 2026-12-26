@@ -8,6 +8,7 @@
     "wt:list": "node scripts/wt.mjs list",
     "wt:up": "node scripts/wt.mjs up",
     "wt:down": "node scripts/wt.mjs down",
+    "api:generate": "scripts/generate-api",
     "check:changed": "node scripts/check-changed.mjs"
   }
 }

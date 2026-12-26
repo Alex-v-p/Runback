@@ -1,0 +1,11 @@
+# The build context is the repository root: send only what the image needs.
+*
+!apps/web
+!services/backend/openapi
+apps/web/node_modules
+apps/web/dist
+apps/web/.angular
+apps/web/coverage
+apps/web/out-tsc
+**/.env
+**/.env.*

@@ -1,0 +1,230 @@
+<ng-template #tools>
+  @if (exists() && phone()) {
+    <button
+      appButton="quiet"
+      type="button"
+      size="small"
+      class="min-w-11 shrink-0"
+      aria-label="Remove bookmark"
+      [blocked]="unreachable()"
+      [off]="save.busy() || removing()"
+      (click)="remove()"
+    >
+      <app-icon name="trash" />
+    </button>
+  }
+
+  @if (exists() && !phone() && menu().length > 0) {
+    <span
+      [appMenuFor]="menu()"
+      [menuTitle]="heading()"
+      (menuChosen)="menuChosen.emit($event)"
+      #dots="appMenuFor"
+    >
+      <button
+        type="button"
+        class="inline-flex size-8 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+        aria-label="More for this bookmark"
+        aria-haspopup="menu"
+        (click)="dots.open($any($event.currentTarget))"
+      >
+        <app-icon name="more" />
+      </button>
+    </span>
+  }
+</ng-template>
+
+<ng-template #picture>
+  @if (subject().target === 'moment' && subject().stillSrc) {
+    <div class="relative">
+      <img
+        class="aspect-video w-full rounded-control object-cover"
+        alt=""
+        [src]="subject().stillSrc"
+      />
+
+      <span
+        class="absolute bottom-2 right-2 rounded-length bg-plate px-1.5 text-badge text-on-picture"
+      >
+        {{ time() }}
+      </span>
+    </div>
+  }
+</ng-template>
+
+<ng-template #fields>
+  <!-- Enter in the name saves, as the main button does. -->
+  <form
+    class="flex flex-col gap-4"
+    (submit)="$event.preventDefault(); press()"
+    (keydown.control.enter)="$event.preventDefault(); press()"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-2 text-small">
+      <span class="min-w-0 text-muted wrap-anywhere">{{ fileLine() }}</span>
+
+      @if (link(); as link) {
+        <a
+          class="inline-flex min-h-8 items-center font-semibold text-accent no-underline phone:min-h-11"
+          [href]="
+            router.serializeUrl(
+              router.createUrlTree(link.commands, { queryParams: link.queryParams })
+            )
+          "
+          (click)="follow($event, link)"
+        >
+          {{ subject().target === 'moment' ? 'Play from here' : 'Open' }}
+        </a>
+      }
+    </div>
+
+    <app-field
+      #nameField
+      label="Name"
+      limit="name"
+      [value]="title()"
+      (valueChange)="typed('title', $event)"
+    />
+
+    <!-- ASSUMPTION(BE10b): the API keeps no Funny mark, so the form has none. -->
+    @if (subject().target === 'moment') {
+      <!-- ASSUMPTION(BE11a): the API can't move a bookmark, so the time is shown, not changed. -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-body font-semibold">Time</span>
+        <span class="text-body">{{ time() }}</span>
+      </div>
+    }
+
+    <app-field
+      #noteField
+      label="Note"
+      limit="note"
+      placeholder="Anything you want to remember"
+      [lines]="3"
+      [value]="note()"
+      (valueChange)="typed('note', $event)"
+    />
+
+    <!-- The form has more than one field, so Enter needs a button to press. -->
+    <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"></button>
+
+    @if (keptLine()) {
+      <p class="text-small text-muted">{{ keptLine() }}</p>
+    }
+
+    @if (line()) {
+      <app-save-failed-line
+        [text]="line()"
+        [withDetails]="withDetails()"
+        (detailsAsked)="save.seeDetails()"
+      />
+    }
+  </form>
+</ng-template>
+
+<ng-template #buttons>
+  @if (hasNext()) {
+    <button
+      appButton="quiet"
+      type="button"
+      size="dialog"
+      class="desktop:basis-full desktop:justify-end phone:order-last"
+      [off]="tooLong() || save.busy()"
+      [blocked]="save.blocked()"
+      (click)="press(true)"
+    >
+      Save and name the next
+    </button>
+  }
+
+  @if (exists() && !phone()) {
+    <button
+      appButton="quiet"
+      type="button"
+      size="small"
+      class="mr-auto"
+      aria-label="Remove bookmark"
+      [blocked]="unreachable()"
+      [off]="save.busy() || removing()"
+      (click)="remove()"
+    >
+      <app-icon name="trash" />
+    </button>
+  }
+
+  <button
+    appButton
+    type="button"
+    size="dialog"
+    class="phone:hidden"
+    data-safe
+    [off]="save.busy()"
+    (click)="cancel()"
+  >
+    Cancel
+  </button>
+
+  <button
+    appButton="primary"
+    type="button"
+    size="dialog"
+    [off]="saveOff()"
+    [blocked]="save.blocked()"
+    [busy]="save.busy() ? 'Saving…' : ''"
+    (click)="press()"
+  >
+    {{ mainLabel() }}
+  </button>
+</ng-template>
+
+@if (inline()) {
+  <div class="flex flex-col gap-4">
+    <div class="flex items-center gap-2">
+      <h2 class="mr-auto text-heading">{{ heading() }}</h2>
+
+      <ng-container [ngTemplateOutlet]="tools" />
+
+      <button
+        type="button"
+        class="inline-flex size-8 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
+        aria-label="Close"
+        (click)="cancel()"
+      >
+        <app-icon name="x" />
+      </button>
+    </div>
+
+    <ng-container [ngTemplateOutlet]="picture" />
+
+    <ng-container [ngTemplateOutlet]="fields" />
+
+    <div class="flex flex-wrap items-center justify-end gap-3">
+      <ng-container [ngTemplateOutlet]="buttons" />
+    </div>
+  </div>
+} @else {
+  <app-dialog
+    [heading]="heading()"
+    [fill]="true"
+    [busy]="save.busy()"
+    [dirty]="dirty()"
+    [unsaved]="unsavedLine"
+    (closed)="close()"
+  >
+    <span class="contents" head>
+      <ng-container [ngTemplateOutlet]="tools" />
+    </span>
+
+    <!-- Stays in place on the phone, while the fields scroll. -->
+    @if (subject().target === 'moment' && subject().stillSrc) {
+      <div pinned>
+        <ng-container [ngTemplateOutlet]="picture" />
+      </div>
+    }
+
+    <ng-container [ngTemplateOutlet]="fields" />
+
+    <div class="contents" buttons>
+      <ng-container [ngTemplateOutlet]="buttons" />
+    </div>
+  </app-dialog>
+}

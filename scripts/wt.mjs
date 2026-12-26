@@ -43,6 +43,7 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,30}$/
 
 // The same file order as scripts/up-dev, plus the per-worktree port override.
 const COMPOSE_FILES = ['compose.yaml', 'compose.dev.yaml', OVERRIDE_FILE]
+const REAL_LIBRARY_FILE = 'compose.real.yaml'
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', ...options })
@@ -124,15 +125,23 @@ function isDockerAvailable() {
   return run('docker', ['info', '--format', '{{.ServerVersion}}']).ok
 }
 
+/** Whether .env (from --copy-env) names a folder with real recordings, like in scripts/up. */
+function usesRealRecordings(worktreePath) {
+  const envFile = join(worktreePath, ENV_FILE)
+
+  return existsSync(envFile) && /^\s*RUNBACK_SOURCES_PATH=./m.test(readFileSync(envFile, 'utf8'))
+}
+
 /** `docker compose` arguments for one worktree's stack; always run with the worktree as cwd. */
-function composeArguments(project, extra) {
-  const fileFlags = COMPOSE_FILES.flatMap((file) => ['-f', file])
+function composeArguments(worktreePath, project, extra) {
+  const files = usesRealRecordings(worktreePath) ? [...COMPOSE_FILES, REAL_LIBRARY_FILE] : COMPOSE_FILES
+  const fileFlags = files.flatMap((file) => ['-f', file])
 
   return ['compose', '-p', project, '--env-file', ENV_FILE, ...fileFlags, ...extra]
 }
 
 function runCompose(worktreePath, project, extra) {
-  return spawnSync('docker', composeArguments(project, extra), {
+  return spawnSync('docker', composeArguments(worktreePath, project, extra), {
     cwd: worktreePath,
     stdio: 'inherit',
   })
@@ -266,6 +275,14 @@ async function claimSlot(mainRoot, name) {
   return fail(`no free port slot (1-${SLOT_COUNT}); remove a worktree with wt:rm first.`)
 }
 
+/**
+ * A host name per stack, because browsers share cookies between the ports of one host: signing in
+ * on one stack would sign you out of another. Browsers resolve *.localhost to this computer.
+ */
+function webUrl(state) {
+  return `http://${state.name}.localhost:${state.ports.web}`
+}
+
 /** `!override` replaces the published ports of the base files instead of adding to them. */
 function renderComposeOverride(ports) {
   return `# Written by scripts/wt.mjs: this worktree's own published ports (gitignored).
@@ -316,7 +333,7 @@ Worktree ready
   branch:   ${state.branch} (from ${state.base}, ${state.baseSha})
   env:      ${ENV_FILE} ${envSource}
   compose:  ${state.project} (own database and volumes)
-  web:      http://localhost:${state.ports.web}${hint}
+  web:      ${webUrl(state)}${hint}
   api:      http://127.0.0.1:${state.ports.api}
   remove:   npm run wt:rm -- ${state.name} [--delete-branch]`)
 }
@@ -422,7 +439,7 @@ function startCommand(options) {
 
   requireStackState(name, state)
   startStack(worktreePath, state)
-  console.log(`wt: ${state.project} is up: http://localhost:${state.ports.web}`)
+  console.log(`wt: ${state.project} is up: ${webUrl(state)}`)
 }
 
 function stopCommand(options) {
@@ -468,7 +485,7 @@ function removeStack(worktreePath, project) {
   }
 
   const downArguments = ['down', '--volumes', '--remove-orphans', '--rmi', 'local']
-  const withFiles = run('docker', composeArguments(project, downArguments), { cwd: worktreePath })
+  const withFiles = run('docker', composeArguments(worktreePath, project, downArguments), { cwd: worktreePath })
 
   if (withFiles.ok) {
     console.log(`wt: removed stack, volumes and built images of ${project}`)
@@ -522,7 +539,7 @@ function listCommand() {
     const status = running.has(state.project) ? 'running' : 'stopped'
 
     console.log(
-      `${location}  [${worktree.branch}]  slot ${state.slot}  web ${state.ports.web}  api ${state.ports.api}  ${state.project} ${status}`,
+      `${location}  [${worktree.branch}]  slot ${state.slot}  ${webUrl(state)}  api ${state.ports.api}  ${state.project} ${status}`,
     )
   }
 }

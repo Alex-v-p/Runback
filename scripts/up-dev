@@ -5,8 +5,19 @@ set -eu
 script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repository_root=$(dirname -- "$script_directory")
 
+env_file="$repository_root/.env"
+
+set -- up --build "$@"
+
+. "$script_directory/sources-setting.sh"
+
+# A folder with real recordings replaces the demo library.
+if [ -n "$sources_path" ]; then
+  set -- -f "$repository_root/compose.real.yaml" "$@"
+fi
+
 exec docker compose \
-  --env-file "$repository_root/.env" \
+  --env-file "$env_file" \
   -f "$repository_root/compose.yaml" \
   -f "$repository_root/compose.dev.yaml" \
-  up --build "$@"
+  "$@"

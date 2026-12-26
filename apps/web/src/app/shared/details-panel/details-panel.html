@@ -1,0 +1,125 @@
+<ng-template #body>
+  <div class="flex flex-col gap-4">
+    <app-still
+      [src]="subject().stillSrc"
+      [kind]="subject().kind"
+      [state]="subject().states.at(0) ?? null"
+      [plate]="length()"
+    />
+
+    <!-- Details lists all that apply, the picture only the first. -->
+    @if (subject().states.length > 1) {
+      <ul class="flex flex-wrap gap-2" aria-label="States">
+        @for (state of subject().states; track state) {
+          <li><app-state-label [state]="state" /></li>
+        }
+      </ul>
+    }
+
+    <p class="text-small text-muted">{{ facts() }}</p>
+
+    <a
+      appButton="primary"
+      [blocked]="blocked()"
+      [routerLink]="page().commands"
+      [queryParams]="page().queryParams"
+    >
+      {{ subject().kind === 'video' ? label() : 'Open' }}
+    </a>
+
+    @if (subject().contentId; as contentId) {
+      @if (subject().lengthMs; as lengthMs) {
+        <app-skim-pictures
+          [recordingId]="subject().id"
+          [contentId]="contentId"
+          [lengthMs]="lengthMs"
+        />
+      }
+    }
+
+    <dl class="grid grid-cols-[minmax(0,7rem)_1fr] gap-x-3 gap-y-2 text-control">
+      @if (subject().kind === 'video') {
+        <dt class="text-muted">Recorded</dt>
+        <dd>
+          {{ recorded() }}
+          <!-- Where the date actions of a page stand. -->
+          <ng-content select="[recorded]" />
+        </dd>
+      }
+
+      @if (subject().playthrough) {
+        <dt class="text-muted">Playthrough</dt>
+        <dd class="wrap-anywhere">{{ subject().playthrough }}</dd>
+      }
+
+      @if (game()) {
+        <dt class="text-muted">Game</dt>
+        <dd class="wrap-anywhere">{{ game() }}</dd>
+      }
+
+      <dt class="text-muted">Folder</dt>
+      <dd class="wrap-anywhere">
+        <a
+          class="text-text underline decoration-edge underline-offset-3"
+          [routerLink]="subject().folder.link.commands"
+          [queryParams]="subject().folder.link.queryParams"
+        >
+          {{ folderLine() }}
+        </a>
+      </dd>
+    </dl>
+
+    <div
+      class="flex items-center gap-2"
+      [appMenuFor]="subject().menu"
+      [menuTitle]="subject().name"
+      (menuChosen)="menuChosen.emit($event)"
+      #dots="appMenuFor"
+    >
+      <button appButton type="button" size="small" (click)="bookmarkAsked.emit()">
+        <app-icon name="bookmark" [size]="16" />
+
+        {{ subject().bookmarked ? 'Remove from bookmarks' : 'Save to bookmarks' }}
+      </button>
+
+      @if (subject().menu.length > 0) {
+        <button
+          type="button"
+          class="ml-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
+          [attr.aria-label]="'More for ' + subject().name"
+          aria-haspopup="menu"
+          (click)="dots.open($any($event.currentTarget))"
+        >
+          <app-icon name="more" />
+        </button>
+      }
+    </div>
+  </div>
+</ng-template>
+
+@if (phone()) {
+  <app-dialog [heading]="subject().name" (closed)="closed.emit()">
+    <ng-container [ngTemplateOutlet]="body" />
+  </app-dialog>
+} @else {
+  <aside
+    class="fixed inset-y-0 right-0 z-30 flex w-details max-w-full flex-col gap-4 overflow-y-auto border-l border-line bg-raised p-5 text-text shadow-overlay motion-safe:transition-transform"
+    aria-label="Details"
+  >
+    <div class="flex items-start gap-3">
+      <h2 class="min-w-0 flex-1 text-section wrap-anywhere">{{ subject().name }}</h2>
+
+      <button
+        #closeButton
+        type="button"
+        class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text"
+        aria-label="Close the details"
+        (click)="closed.emit()"
+      >
+        <app-icon name="x" />
+      </button>
+    </div>
+
+    <ng-container [ngTemplateOutlet]="body" />
+  </aside>
+}

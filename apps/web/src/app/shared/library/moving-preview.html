@@ -1,0 +1,28 @@
+@if (frame()?.kind === 'damaged') {
+  <div
+    class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-control bg-surface text-small text-muted"
+  >
+    <app-icon name="alert" [size]="26" />
+    No picture here
+  </div>
+} @else if (picture(); as shown) {
+  <div
+    class="absolute inset-0 rounded-control bg-no-repeat"
+    [style.background-image]="shown.image"
+    [style.background-size]="shown.size"
+    [style.background-position]="shown.position"
+  ></div>
+
+  <span class="absolute inset-x-2 bottom-2 h-1 rounded-full bg-plate">
+    <span class="block h-full rounded-full bg-on-picture" [style.width.%]="linePercent()"></span>
+  </span>
+
+  <span
+    class="absolute rounded-length bg-plate px-1.5 text-badge text-on-picture"
+    [class]="
+      narrow() ? 'bottom-full left-0 mb-1' : underFinger() ? 'right-2 top-2' : 'bottom-4 left-2'
+    "
+  >
+    {{ time() }}
+  </span>
+}

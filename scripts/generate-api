@@ -1,0 +1,29 @@
+#!/bin/sh
+# Regenerates the committed API contract from the backend code, and the web client from the contract.
+
+set -eu
+
+script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repository_root=$(dirname -- "$script_directory")
+cd "$repository_root"
+
+backend=services/backend
+backend_in_image=/workspace/services/backend
+client=apps/web/src/app/core/api/generated
+
+# On the host first: Docker would create missing mount folders as root.
+mkdir -p "$backend/openapi" "$client"
+
+# Built by id, so another worktree that builds at the same time cannot swap the image.
+backend_image=$(docker build --quiet --target development -f "$backend/Dockerfile" .)
+
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$repository_root/$backend/openapi:$backend_in_image/openapi" \
+  "$backend_image" python scripts/generate_openapi.py
+
+# The web image copies the contract, so it is built after the contract is written.
+web_image=$(docker build --quiet --target development -f apps/web/Dockerfile .)
+
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$repository_root/$client:/repo/$client" \
+  "$web_image" npm run api:generate

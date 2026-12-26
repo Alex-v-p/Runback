@@ -1,0 +1,107 @@
+<article
+  class="group flex min-w-0 rounded-control"
+  [class]="layout() === 'row' ? 'items-start gap-4 border-b border-line py-3' : 'flex-col gap-2.5'"
+  [class.bg-accentsoft]="selecting() && ticked()"
+  [class.cursor-pointer]="selecting()"
+  [class.select-none]="selecting()"
+  [appMenuFor]="selecting() ? [] : menu()"
+  [menuTitle]="words().title"
+  (menuChosen)="menuChosen.emit($event)"
+  (click)="onPress($event)"
+  (contextmenu)="onContextMenu($event)"
+>
+  @if (selecting() && layout() === 'row') {
+    <!-- The title says and takes the tick; the box only shows it, and a press falls through. -->
+    <app-tick-box class="self-center" inert [checked]="ticked()" [label]="words().title" />
+  }
+
+  <!-- The title is the link a keyboard and a screen reader use. -->
+  <a
+    class="block no-underline"
+    [class]="layout() === 'row' ? 'w-28 shrink-0 desktop:w-50' : ''"
+    tabindex="-1"
+    aria-hidden="true"
+    data-roving-skip
+    [routerLink]="selecting() ? null : link().commands"
+    [queryParams]="link().queryParams"
+    [fragment]="link().fragment"
+  >
+    <app-still
+      [src]="picture().src"
+      [kind]="picture().kind"
+      [state]="state()"
+      [plate]="picture().plate ?? ''"
+      [watched]="picture().watched ?? 0"
+      [contentId]="selecting() ? null : (picture().contentId ?? null)"
+      [lengthMs]="picture().lengthMs ?? null"
+      [holdFirst]="holdFirst()"
+    >
+      @if (selecting() && layout() === 'card') {
+        <app-tick-box
+          class="absolute right-1 top-1"
+          inert
+          [onPicture]="true"
+          [checked]="ticked()"
+          [label]="words().title"
+        />
+      }
+    </app-still>
+  </a>
+
+  <div class="flex min-w-0 flex-1 items-start gap-1">
+    <div class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+      <a
+        class="block max-w-full text-body font-semibold no-underline"
+        [class]="hidden() ? 'text-muted' : 'text-text'"
+        data-roving
+        [routerLink]="selecting() ? null : link().commands"
+        [queryParams]="link().queryParams"
+        [fragment]="link().fragment"
+        [attr.role]="selecting() ? 'checkbox' : null"
+        [attr.aria-checked]="selecting() ? ticked() : null"
+        [attr.tabindex]="selecting() ? 0 : null"
+        [attr.aria-describedby]="facts() ? factsId : null"
+        (keydown)="onTitleKey($event)"
+      >
+        <app-file-name [name]="words().title" />
+      </a>
+
+      <!-- The picture that shows these is hidden from a screen reader. -->
+      @if (facts()) {
+        <span class="sr-only" [id]="factsId">{{ facts() }}</span>
+      }
+
+      @for (line of words().lines; track $index) {
+        <span class="max-w-full text-small text-muted wrap-anywhere">{{ line }}</span>
+      }
+
+      @if (folder(); as folder) {
+        <app-folder-line
+          [source]="folder.source"
+          [path]="folder.path"
+          [link]="selecting() ? null : folder.link"
+        />
+      }
+
+      <ng-content />
+    </div>
+
+    @if (menu().length > 0 && !selecting()) {
+      <button
+        #dots
+        type="button"
+        class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent text-text phone:size-11"
+        [class]="
+          layout() === 'card'
+            ? 'desktop:opacity-0 desktop:focus-visible:opacity-100 desktop:group-focus-within:opacity-100 desktop:group-hover:opacity-100'
+            : ''
+        "
+        [attr.aria-label]="'More for ' + words().title"
+        aria-haspopup="menu"
+        (click)="openMenu(dots)"
+      >
+        <app-icon name="more" />
+      </button>
+    }
+  </div>
+</article>

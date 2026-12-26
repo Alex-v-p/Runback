@@ -1,0 +1,82 @@
+<app-loading details part="Your devices" [load]="load" [count]="2">
+  <ul class="m-0 list-none p-0">
+    @for (row of shown(); track row.device.id) {
+      <li class="flex min-h-17 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-3">
+        <!-- With large text the button moves below, so that the name keeps its room. -->
+        <span class="flex min-w-0 flex-1 basis-40 items-center gap-4">
+          <app-icon class="text-muted" [name]="row.phone ? 'phone' : 'monitor'" />
+
+          <span class="min-w-0 flex-1">
+            <span class="block text-body font-semibold wrap-anywhere">{{ row.name }}</span>
+
+            <span
+              class="block text-control"
+              [class]="row.device.current ? 'text-accent' : 'text-muted'"
+            >
+              {{ row.used }}
+            </span>
+          </span>
+        </span>
+
+        <button
+          appButton
+          type="button"
+          size="small"
+          class="ml-auto"
+          data-sign-out
+          [attr.aria-label]="'Sign out ' + (row.device.current ? 'this device' : row.name)"
+          [blocked]="row.device.current ? '' : away()"
+          (click)="press(row.device)"
+        >
+          Sign out
+        </button>
+      </li>
+    }
+  </ul>
+
+  @if (hiddenTotal()) {
+    <button appButton type="button" class="mt-3" (click)="showEvery()">
+      Show all {{ hiddenTotal() }}
+    </button>
+  }
+
+  @if (windowSize.phone() && sessionWords()) {
+    <p class="m-0 mt-4 text-small text-muted">{{ sessionWords() }}</p>
+  }
+
+  @if (others().length > 0) {
+    <button
+      appButton
+      type="button"
+      class="mt-5 phone:w-full"
+      data-others
+      [blocked]="away()"
+      (click)="askAboutOthers()"
+    >
+      <app-icon name="power" [size]="18" />
+
+      Sign out other devices
+    </button>
+  }
+</app-loading>
+
+@if (dialog(); as shownDialog) {
+  <app-dialog [heading]="shownDialog.heading" (closed)="question.set(null)">
+    <p class="m-0 text-muted wrap-anywhere">{{ shownDialog.text }}</p>
+
+    <button buttons appButton type="button" size="dialog" data-safe (click)="question.set(null)">
+      Cancel
+    </button>
+
+    <button
+      buttons
+      appButton="primary"
+      type="button"
+      size="dialog"
+      [blocked]="away()"
+      (click)="confirm()"
+    >
+      {{ shownDialog.button }}
+    </button>
+  </app-dialog>
+}

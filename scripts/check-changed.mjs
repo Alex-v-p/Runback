@@ -10,11 +10,15 @@
 //                 project (runback-check-<random>), removed with `down --volumes` afterwards
 //   --verbose     show the output of passing steps too (failures always show their output)
 //
+// With RUNBACK_BUILD_LOCK=<file>, each image build waits for that lock (flock), so parallel checks
+// do not build at the same time. Do not hold the lock yourself around this script.
+//
 // Test selection rules (never the full suite of a service or of the web app):
 //   web      *.spec.ts changed, or a <stem>.spec.ts next to a changed <stem>.ts -> ng test --include;
 //            tests/*.test.mjs changed -> node --test on exactly those files.
 //   backend  changed tests/**/test_*.py, plus tests named after a changed src module or after its
-//            feature package (test_<module>*.py, test_<feature>*.py). Nothing matches -> the pytest
+//            feature package (test_<module>*.py, test_<feature>*.py). A changed models.py also
+//            selects the migration tests, which compare the models with the schema. Nothing matches -> the pytest
 //            step is skipped, said so. Files that hold PostgreSQL tests only are skipped too:
 //            --postgres runs them.
 import { spawnSync } from 'node:child_process'
@@ -26,7 +30,10 @@ const BACKEND_DIR = 'services/backend'
 const BACKEND_IMAGE = 'runback-backend-check'
 const BACKEND_DOCKERFILE = `${BACKEND_DIR}/Dockerfile`
 const OPENAPI_FILE = `${BACKEND_DIR}/openapi/runback-v1.json`
-const GENERIC_MODULES = new Set(['__init__', 'main', 'models', 'schemas', 'routes', 'service'])
+// File names that most feature packages have: only the package name says which tests belong to them.
+const GENERIC_MODULES = new Set(['__init__', 'contracts', 'jobs', 'main', 'models', 'schemas', 'routes', 'service'])
+// Shared modules that decide what the tables look like, next to every feature's models.py.
+const SCHEMA_MODULES = new Set(['src/runback/core/db.py', 'src/runback/core/enums.py'])
 const WEB_PRETTIER_PATTERN = /\.(ts|html|scss|css|json|md|mjs|js|ya?ml)$/
 const WEB_PRETTIER_SKIP = /(^|\/)package-lock\.json$/
 
@@ -119,7 +126,7 @@ function runStep(area, check, command, args, { skipReason, ...runOptions } = {})
   }
 
   const startedAt = Date.now()
-  const needsDaemon = command === 'docker' && !args.includes('config')
+  const needsDaemon = [command, ...args].includes('docker') && !args.includes('config')
 
   if (needsDaemon && !isDockerRunning()) {
     console.log('  Docker is not running.')
@@ -155,9 +162,10 @@ function buildImage(area, tag, dockerfile) {
   const idFile = join(idDirectory, 'iid')
 
   // The CI tag is still applied (handy for manual docker run), but only the id is used below.
-  const ok = runStep(area, `build ${tag}`, 'docker', [
-    'build', '--target', 'development', '--iidfile', idFile, '-t', tag, '-f', dockerfile, '.',
-  ])
+  const build = ['docker', 'build', '--target', 'development', '--iidfile', idFile, '-t', tag, '-f', dockerfile, '.']
+  const lock = process.env.RUNBACK_BUILD_LOCK
+  const [command, ...args] = lock ? ['flock', lock, ...build] : build
+  const ok = runStep(area, `build ${tag}`, command, args)
 
   if (ok && !options.dryRun) imageIds.set(tag, readFileSync(idFile, 'utf8').trim())
   if (ok && options.dryRun) imageIds.set(tag, tag)
@@ -232,6 +240,8 @@ function selectBackendTests(existingFiles) {
 
       if (!GENERIC_MODULES.has(stem)) selectNamedAfter(stem)
       if (parts.length > 3) selectNamedAfter(parts[2])
+      // Models that differ from the migrations: only the migration tests notice.
+      if (stem === 'models' || SCHEMA_MODULES.has(relative)) selectNamedAfter('migrations')
     }
   }
 
@@ -376,10 +386,13 @@ function checkCompose(changed) {
     const variants = [
       [],
       ['-f', 'compose.yaml', '-f', 'compose.dev.yaml'],
+      ['-f', 'compose.yaml', '-f', 'compose.real.yaml'],
     ]
+    // compose.real.yaml refuses to work without a folder; `config` does not look for it.
+    const env = { ...process.env, RUNBACK_SOURCES_PATH: '/synthetic/recordings' }
 
     for (const files of variants) {
-      runStep(area, `config ${files.filter((part) => part !== '-f').join(' + ') || 'default'}`, 'docker', ['compose', ...envFile, ...files, 'config', '--quiet'])
+      runStep(area, `config ${files.filter((part) => part !== '-f').join(' + ') || 'default'}`, 'docker', ['compose', ...envFile, ...files, 'config', '--quiet'], { env })
     }
   }
 }
@@ -397,6 +410,10 @@ function checkHooksAndScripts(changed, existing) {
 
   if (scripts.some((script) => script.startsWith('scripts/check-changed.'))) {
     runStep('scripts', 'node --test scripts/check-changed.test.mjs', 'node', ['--test', 'scripts/check-changed.test.mjs'])
+  }
+
+  if (existing.some((file) => /^scripts\/(up|up-dev|up\.test\.mjs|sources-setting\.sh)$/.test(file))) {
+    runStep('scripts', 'node --test scripts/up.test.mjs', 'node', ['--test', 'scripts/up.test.mjs'])
   }
 }
 

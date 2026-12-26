@@ -1,0 +1,111 @@
+@import 'tailwindcss';
+@import './styles/fonts.css';
+@import './styles/theme.css';
+
+/* ---- Base ---- */
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+
+    /* Times and sizes line up, also in a fallback font. */
+    font-variant-numeric: tabular-nums;
+  }
+
+  kbd {
+    font-family: var(--font-sans);
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+
+  :focus-visible,
+  [data-ringed] {
+    outline: 3px solid var(--ring, var(--focus));
+    outline-offset: 2px;
+  }
+
+  /* The search box has its ring around the whole box, not around the words in it. */
+  [data-search-box]:focus-visible {
+    outline: none;
+  }
+
+  [data-search-form]:has([data-search-box]:focus-visible) {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Room for the scrollbar also while a menu takes it away, so the page doesn't jump sideways. */
+  @media (width >= 768px) and (height >= 500px) {
+    html {
+      scrollbar-gutter: stable;
+    }
+
+    /* The dimming of a dialog leaves that room bright, so it is painted the same here. */
+    html:has(dialog[open]) {
+      background: color-mix(in srgb, rgb(8 9 11) 62%, var(--bg));
+    }
+
+    html:has(dialog[open]) body {
+      min-height: 100dvh;
+    }
+  }
+
+  /* The page behind a dialog or menu stays where it is. */
+  html:has(dialog[open], [role='menu']) {
+    overflow: hidden;
+  }
+
+  /* A title takes the focus when its page opens, without a ring. */
+  h1[data-page-title]:focus {
+    outline: none;
+  }
+
+  /* The bar and the tabs of the phone never lie over what has the focus. */
+  @media (width < 768px), (height < 500px) {
+    html {
+      scroll-padding-block: 4rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      scroll-behavior: auto !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* ---- Before the app has started (rule 381); `public/boot.js` says how long it has been ---- */
+
+@layer components {
+  .boot > * {
+    display: none;
+  }
+
+  .boot > h1 {
+    display: block;
+  }
+
+  [data-boot] .boot-shapes {
+    display: flex;
+  }
+
+  [data-boot='slow'] .boot-slow,
+  [data-boot='failed'] .boot-failed {
+    display: flex;
+  }
+
+  [data-boot='failed'] .boot-shapes {
+    display: none;
+  }
+}

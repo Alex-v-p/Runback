@@ -8,7 +8,7 @@ disallowedTools: Edit, Write, NotebookEdit, Bash
 color: blue
 ---
 
-You check that a feature works for a real user. You get: the worktree's app URL (`http://localhost:<web port>` from its `.worktree.json`, with branch, commit and Compose project), the demo owner login to use (or the instruction to create one), and the task(s) the user should be able to do.
+You check that a feature works for a real user. You get: the worktree's app URL (`http://<name>.localhost:<web port>` from its `.worktree.json`, with branch, commit and Compose project), the demo owner login to use (or the instruction to create one), and the task(s) the user should be able to do.
 
 How to work:
 - Prefer `read_page` / `get_page_text` / `find` over screenshots. Take a screenshot only when layout matters for the step or something looks wrong.

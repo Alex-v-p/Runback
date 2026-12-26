@@ -1,16 +1,23 @@
 #!/bin/sh
+# Builds and starts the production-like stack in the background.
 
 set -eu
 
 script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repository_root=$(dirname -- "$script_directory")
 
-# The web image has no .git, so the build id and date come in from here.
-BUILD_ID=${BUILD_ID:-$(git -C "$repository_root" rev-parse --short=7 HEAD 2>/dev/null || true)}
-BUILD_DATE=${BUILD_DATE:-$(git -C "$repository_root" show -s --format=%cs HEAD 2>/dev/null || true)}
-export BUILD_ID BUILD_DATE
+env_file="$repository_root/.env"
+
+set -- up -d --build --wait "$@"
+
+. "$script_directory/sources-setting.sh"
+
+# A folder with real recordings replaces the demo library.
+if [ -n "$sources_path" ]; then
+  set -- -f "$repository_root/compose.real.yaml" "$@"
+fi
 
 exec docker compose \
-  --env-file "$repository_root/.env" \
+  --env-file "$env_file" \
   -f "$repository_root/compose.yaml" \
-  up -d --build "$@"
+  "$@"

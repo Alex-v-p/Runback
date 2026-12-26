@@ -1,24 +1,135 @@
 name: CI
+
 on:
+  # Every base branch: milestone pull requests are stacked on other work branches.
   pull_request:
-    branches: [main, dev]
   push:
     branches: [main, dev]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   tooling-checks:
     name: Tooling checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
+
       - name: Hook and script tests
-        run: node --test .claude/hooks/guard.test.mjs scripts/check-changed.test.mjs
+        run: node --test .claude/hooks/guard.test.mjs scripts/check-changed.test.mjs scripts/up.test.mjs
+
       - name: Bundled fixtures
         run: |
           python3 docs/handover/fixtures/check_library.py
           python3 docs/handover/fixtures/mixed-smb/materialize.py --out "$RUNNER_TEMP/shares"
           python3 docs/handover/mock/server.py --check
+
+      - name: Compose files
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.example -f compose.yaml -f compose.dev.yaml config --quiet
+          RUNBACK_SOURCES_PATH=/synthetic/recordings \
+            docker compose --env-file .env.example -f compose.yaml -f compose.real.yaml config --quiet
+
+  production-stack:
+    name: Production stack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build, start and check the production images
+        run: ./scripts/test-production
+
+  web-checks:
+    name: Web checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the development image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          target: development
+          tags: runback-web-check
+          load: true
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web
+
+      - name: Prettier, API client and production build
+        run: docker run --rm runback-web-check npm run check
+
+      - name: Unit tests
+        run: docker run --rm runback-web-check npm test
+
+  backend-checks:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    env:
+      # A throwaway database for this job only.
+      POSTGRES_PASSWORD: ci-placeholder-password
+    services:
+      postgres:
+        # The same version as in compose.yaml.
+        image: postgres:17.12-trixie
+        env:
+          POSTGRES_USER: runback
+          POSTGRES_DB: runback
+          POSTGRES_PASSWORD: ci-placeholder-password
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready --host=127.0.0.1 --username=runback"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the development image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/backend/Dockerfile
+          target: development
+          tags: runback-backend-check
+          load: true
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend
+
+      - name: Ruff
+        run: docker run --rm runback-backend-check sh -c "ruff format --check . && ruff check ."
+
+      - name: mypy
+        run: docker run --rm runback-backend-check mypy src tests
+
+      - name: Exactly one Alembic head
+        run: |
+          heads=$(docker run --rm runback-backend-check alembic heads)
+          echo "$heads"
+          test "$(echo "$heads" | grep -c '(head)')" -eq 1
+
+      - name: OpenAPI file matches the code
+        run: |
+          docker run --rm runback-backend-check python scripts/generate_openapi.py - > "$RUNNER_TEMP/openapi.json"
+          diff --unified services/backend/openapi/runback-v1.json "$RUNNER_TEMP/openapi.json"
+
+      - name: All tests
+        run: >-
+          docker run --rm --network host
+          --env RUNBACK_TEST_DATABASE_URL="postgresql+psycopg://runback:$POSTGRES_PASSWORD@127.0.0.1:5432/runback"
+          runback-backend-check pytest -q

@@ -37,7 +37,7 @@ Build: <handover section or design spec>, acceptance criteria <...>.
 You may change only: <paths>
 You may read and call, but not change: <paths>
 Shared pieces: <which slice builds what; use its contract>
-App (only if needed): npm run wt:up -- <slice-name> → http://localhost:<web port> (own database).
+App (only if needed): npm run wt:up -- <slice-name> → http://<slice-name>.localhost:<web port> (own database).
 Check: npm run check:changed -- --base <base sha> only. No full matrix.
 Then commit on your branch.
 Report once, when done, in at most 10 lines: status (done / blocked / failed), branch and commit, checks and result, open points, Not verified. No progress messages, logs or file contents.

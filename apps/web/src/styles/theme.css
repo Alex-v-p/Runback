@@ -1,0 +1,343 @@
+/*
+ * Theme tokens: the one place for colour, spacing and type. Components only use the Tailwind names
+ * made from them below; Tailwind's own colours, type sizes, radii and shadows are switched off.
+ */
+
+/* ---- Colour: dark (default) ---- */
+
+:root,
+.theme-dark {
+  color-scheme: dark;
+
+  --bg: #111214;
+  --side: #16181b;
+  --surface: #1a1c20;
+  --raised: #24272c;
+
+  /* `line` only divides; `edge` borders a control. */
+  --line: #2e3238;
+  --edge: #6f7681;
+
+  --text: #f1f2f4;
+  --muted: #b0b6bf;
+  --subtle: #949ba6;
+
+  --accent: #8db6ff;
+  --accentsoft: #1c2a42;
+  --focus: #8db6ff;
+
+  --primary: #f1f2f4;
+  --onprimary: #111214;
+
+  --ok: #6fd39b;
+  --oksoft: #16301f;
+  --warn: #f0b95b;
+  --warnsoft: #33270f;
+  --danger: #ff9a93;
+  --dangersoft: #3a1a18;
+
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- Colour: light ---- */
+
+:root[data-theme='light'],
+.theme-light {
+  color-scheme: light;
+
+  --bg: #f6f7f8;
+  --side: #eceef0;
+  --surface: #ffffff;
+  --raised: #ffffff;
+
+  --line: #dadde1;
+  --edge: #7a818b;
+
+  --text: #15171a;
+  --muted: #4b525c;
+  --subtle: #5d646e;
+
+  --accent: #1f57c3;
+  --accentsoft: #e0e9fb;
+  --focus: #1f57c3;
+
+  --primary: #17191c;
+  --onprimary: #ffffff;
+
+  --ok: #17693c;
+  --oksoft: #e0f2e7;
+  --warn: #7f4c00;
+  --warnsoft: #fcefd6;
+  --danger: #b3261e;
+  --dangersoft: #fce6e4;
+
+  --shadow: 0 16px 40px rgba(20, 24, 30, 0.18);
+}
+
+/* ---- Colour: the same in both themes, because it lies on pictures, video or a dimmed page ---- */
+
+:root {
+  --plate: rgba(10, 11, 13, 0.86);
+  --plate-label: rgba(10, 11, 13, 0.88);
+  --on-picture: #f1f2f4;
+
+  --watched: #8db6ff;
+  --watched-ground: #0a0b0d;
+
+  --dim: rgba(17, 18, 20, 0.6);
+  --scrim: rgba(8, 9, 11, 0.62);
+
+  --focus-on-dark: #8db6ff;
+  --focus-outer: #0a0b0d;
+}
+
+/* ---- Motion ---- */
+
+:root {
+  --fade: 150ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fade: 0ms;
+  }
+}
+
+/* ---- Tailwind names of the values that change with the theme ---- */
+
+@theme inline {
+  --color-*: initial;
+
+  --color-transparent: transparent;
+  --color-current: currentcolor;
+
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accentsoft: var(--accentsoft);
+  --color-focus: var(--focus);
+  --color-primary: var(--primary);
+  --color-onprimary: var(--onprimary);
+  --color-ok: var(--ok);
+  --color-oksoft: var(--oksoft);
+  --color-warn: var(--warn);
+  --color-warnsoft: var(--warnsoft);
+  --color-danger: var(--danger);
+  --color-dangersoft: var(--dangersoft);
+
+  --color-plate: var(--plate);
+  --color-plate-label: var(--plate-label);
+  --color-on-picture: var(--on-picture);
+  --color-watched: var(--watched);
+  --color-watched-ground: var(--watched-ground);
+  --color-dim: var(--dim);
+  --color-scrim: var(--scrim);
+
+  /* Grey shapes while loading follow the theme. */
+  --color-shape: color-mix(in srgb, var(--text) 13%, transparent);
+
+  --shadow-*: initial;
+
+  /* Only for what lies over the page: dialogs, menus, messages, the selection bar, side forms. */
+  --shadow-overlay: var(--shadow);
+}
+
+/* ---- Type, spacing, radius ---- */
+
+@theme {
+  --font-sans: 'Hanken Grotesk', system-ui, sans-serif;
+
+  /* Between the usual steps: 550 for words of a state, 650 for headings. */
+  --font-weight-state: 550;
+  --font-weight-heading: 650;
+
+  /* Each size sets its own line height and weight: size / line at 100 percent. */
+  --text-*: initial;
+
+  /* 28/34: page title on desktop; on the phone only Games and a game. */
+  --text-title: 1.75rem;
+  --text-title--line-height: 2.125rem;
+  --text-title--font-weight: 700;
+
+  /* 36/42: name of a game on its own page, desktop. */
+  --text-title-game: 2.25rem;
+  --text-title-game--line-height: 2.625rem;
+  --text-title-game--font-weight: 700;
+
+  /* 24/32: a title with the pages above it in the same line, desktop. */
+  --text-title-path: 1.5rem;
+  --text-title-path--line-height: 2rem;
+  --text-title-path--font-weight: 700;
+
+  /* 28/36: a group of Check-up. */
+  --text-title-group: 1.75rem;
+  --text-title-group--line-height: 2.25rem;
+  --text-title-group--font-weight: 700;
+
+  /* 24/30: name of a file on its page; on the phone a playthrough and welcome titles. */
+  --text-title-file: 1.5rem;
+  --text-title-file--line-height: 1.875rem;
+  --text-title-file--font-weight: 700;
+
+  /* 24/34: Folders and Saved on the phone. */
+  --text-phone-folders: 1.5rem;
+  --text-phone-folders--line-height: 2.125rem;
+  --text-phone-folders--font-weight: 700;
+
+  /* 22/26: Home on the phone. */
+  --text-phone-home: 1.375rem;
+  --text-phone-home--line-height: 1.625rem;
+  --text-phone-home--font-weight: 650;
+
+  /* 22/28: Sign in and Password reset. */
+  --text-signin: 1.375rem;
+  --text-signin--line-height: 1.75rem;
+  --text-signin--font-weight: 650;
+
+  /* 20/26: a section, the title of a dialog; on the phone a file or saved search. */
+  --text-section: 1.25rem;
+  --text-section--line-height: 1.625rem;
+  --text-section--font-weight: 650;
+
+  /* 17/25: a folder with its path on the phone. */
+  --text-phone-path: 1.0625rem;
+  --text-phone-path--line-height: 1.5625rem;
+  --text-phone-path--font-weight: 700;
+
+  /* 18/26: title of a form that fills the phone. */
+  --text-form: 1.125rem;
+  --text-form--line-height: 1.625rem;
+  --text-form--font-weight: 650;
+
+  /* 19/26: the name of Runback in the menu. */
+  --text-brand: 1.1875rem;
+  --text-brand--line-height: 1.625rem;
+  --text-brand--font-weight: 700;
+  --text-brand--letter-spacing: -0.01em;
+
+  /* 17/24: title of a state panel. */
+  --text-panel: 1.0625rem;
+  --text-panel--line-height: 1.5rem;
+  --text-panel--font-weight: 600;
+
+  /* 16/22: top bar of the phone, title of a sheet, small heading. */
+  --text-heading: 1rem;
+  --text-heading--line-height: 1.375rem;
+  --text-heading--font-weight: 600;
+
+  /* 15/22: body, names, fields. */
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.375rem;
+  --text-body--font-weight: 400;
+
+  /* 15/20: buttons from 40 px, menu entries (500), rows to choose from, message buttons (700). */
+  --text-action: 0.9375rem;
+  --text-action--line-height: 1.25rem;
+  --text-action--font-weight: 600;
+
+  /* 14/20: chips, tabs, choices, source names, small buttons, a second line on the page. */
+  --text-control: 0.875rem;
+  --text-control--line-height: 1.25rem;
+  --text-control--font-weight: 500;
+
+  /* 13/18: second line, help and error of a field, words of a state (550). */
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.125rem;
+  --text-small--font-weight: 400;
+
+  /* 13/20: length and label on a picture. */
+  --text-badge: 0.8125rem;
+  --text-badge--line-height: 1.25rem;
+  --text-badge--font-weight: 600;
+
+  /* 13/16: actions of the selection bar on the phone. */
+  --text-selection: 0.8125rem;
+  --text-selection--line-height: 1rem;
+  --text-selection--font-weight: 500;
+
+  /* 12/16: only the phone tabs and the narrow menu. */
+  --text-tab: 0.75rem;
+  --text-tab--line-height: 1rem;
+  --text-tab--font-weight: 500;
+
+  /* Steps of 4 px; 0.5, 1.5, 2.5 and 3.5 give the 2, 6, 10 and 14 px inside small parts. */
+  --spacing: 0.25rem;
+
+  /* Widths of the frame and of layers. */
+  /* A sign on the phone, in px: it stays this size with large text (rule 175). */
+  --spacing-touch: 44px;
+
+  --spacing-menu: 14.5rem;
+  --spacing-rail: 5.5rem;
+  --spacing-search: 35rem;
+  --spacing-dialog: 35rem;
+  --spacing-keys: 55rem;
+  --spacing-details: 25rem;
+  --spacing-preview: 21rem;
+  --spacing-page: 90rem;
+  --spacing-page-wide: 120rem;
+
+  /* Chips use `rounded-full`. */
+  --radius-*: initial;
+  --radius-length: 0.3125rem;
+  --radius-tick: 0.375rem;
+  --radius-control: 0.5rem;
+  --radius-field: 0.625rem;
+  --radius-panel: 0.75rem;
+  --radius-dialog: 0.875rem;
+  --radius-sheet: 1rem;
+
+  /* The window widths of the design; there are no other breakpoints. */
+  --breakpoint-*: initial;
+
+  --default-transition-duration: var(--fade);
+}
+
+/* ---- Window widths ---- */
+
+/* The phone page, with the tabs: also in a low window. */
+@custom-variant phone {
+  @media (width < 768px), (height < 500px) {
+    @slot;
+  }
+}
+
+/* The page with a menu on the left: 88 px below 1200 px, 232 px from there. */
+@custom-variant desktop {
+  @media (width >= 768px) and (height >= 500px) {
+    @slot;
+  }
+}
+
+@custom-variant wide {
+  @media (width >= 1200px) and (height >= 500px) {
+    @slot;
+  }
+}
+
+/* ---- Focus on a dark ground, on a picture and in an inverted message ---- */
+
+/* The ring takes its colour from `--ring`, so a container can set it for all its controls. */
+@utility ring-on-dark {
+  --ring: var(--focus-on-dark);
+}
+
+@utility ring-on-message {
+  --ring: var(--bg);
+}
+
+/* On a picture a second, dark ring of 2 px lies around the first. */
+@utility ring-on-picture {
+  --ring: var(--focus-on-dark);
+
+  &:focus-visible {
+    box-shadow: 0 0 0 7px var(--focus-outer);
+  }
+}
