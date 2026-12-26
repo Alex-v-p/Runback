@@ -37,6 +37,21 @@ const folderMatcher: UrlMatcher = (segments: UrlSegment[]) => {
   return { consumed: segments, posParams: { sourceKey: segments[1] } };
 };
 
+/** `/activity` and `/activity/<entry>`: one page, so the list stays where it is under an entry. */
+const activityMatcher: UrlMatcher = (segments: UrlSegment[]) => {
+  if (segments.length > 2 || segments[0]?.path !== 'activity') {
+    return null;
+  }
+
+  const posParams: Record<string, UrlSegment> = {};
+
+  if (segments[1]) {
+    posParams['entryId'] = segments[1];
+  }
+
+  return { consumed: segments, posParams };
+};
+
 const home = () => import('./features/home/home').then((file) => file.Home);
 
 const newRecordings = () =>
@@ -69,9 +84,6 @@ const player = () => import('./features/player/player').then((file) => file.Play
 const fileView = () => import('./features/file-view/file-view').then((file) => file.FileView);
 
 const activity = () => import('./features/activity/activity').then((file) => file.Activity);
-
-const activityEntry = () =>
-  import('./features/activity/activity-entry').then((file) => file.ActivityEntry);
 
 const settings = () => import('./features/settings/settings').then((file) => file.Settings);
 
@@ -136,8 +148,11 @@ export const routes: Routes = [
   page('watch/:recordingId', player, FILE),
   page('view/:fileId', fileView, { ...FILE, width: 'full' }),
 
-  page('activity', activity),
-  page('activity/:entryId', activityEntry, { ...ORDINARY, backTo: 'Activity' }),
+  page(activityMatcher, activity, {
+    ...ORDINARY,
+    backTo: 'Activity',
+    severalAddresses: '/activity',
+  }),
 
   page('settings', settings),
   page('settings/sources', sources, { ...ORDINARY, backTo: 'Sources' }),

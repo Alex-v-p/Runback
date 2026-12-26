@@ -34,6 +34,7 @@ export function lookAtStretch<Item>(
     from: string | null,
     before: Item[],
     firstAfter: string | null,
+    firstTotal: number | null = null,
   ): Observable<StretchAnswer<Item>> {
     const expected = knownCount + 1 - before.length;
     // Past what is expected there is a lot that is new.
@@ -46,7 +47,8 @@ export function lookAtStretch<Item>(
         const found = end < 0 ? part.items : part.items.slice(0, end);
         const items = withoutRepeats([...before, ...found], idOf);
         const next = part.next_cursor ?? null;
-        const total = part.total ?? null;
+        // Only the part from the top says it.
+        const total = from === null ? (part.total ?? null) : firstTotal;
 
         if (end >= 0) {
           return of({ items, cursor, total, whole: true });
@@ -61,7 +63,7 @@ export function lookAtStretch<Item>(
 
         return items.length >= atMost
           ? of({ items, cursor: next, total, whole: false })
-          : goOn(next, items, firstAfter);
+          : goOn(next, items, firstAfter, total);
       }),
     );
   }

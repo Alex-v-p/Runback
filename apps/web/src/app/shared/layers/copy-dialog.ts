@@ -7,7 +7,7 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { ERROR_TEXT } from '../../core/format/errors';
+import { CopiedThing, ERROR_TEXT } from '../../core/format/errors';
 import { Clipboard } from '../../core/messages/clipboard';
 import { Button } from '../ui/button';
 import { Dialog } from './dialog';
@@ -18,7 +18,7 @@ import { Dialog } from './dialog';
   imports: [Button, Dialog],
   template: `
     @if (clipboard.byHand(); as copy) {
-      <app-dialog [heading]="'Copy this ' + copy.thing" (closed)="clipboard.done()">
+      <app-dialog [heading]="heading(copy.thing)" (closed)="clipboard.done()">
         <label class="flex flex-col gap-3">
           <span>{{ words(copy.thing) }}</span>
 
@@ -45,6 +45,10 @@ export class CopyDialog {
   protected readonly words = ERROR_TEXT.copyRefused;
 
   private readonly text = viewChild<ElementRef<HTMLTextAreaElement>>('text');
+
+  protected heading(thing: CopiedThing): string {
+    return thing === 'details' ? 'Copy the details' : `Copy this ${thing}`;
+  }
 
   constructor() {
     // After the dialog has taken the focus.

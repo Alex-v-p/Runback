@@ -33,6 +33,16 @@ describe('WayBack', () => {
             data: page({ follows: true, backTo: 'title' }),
           },
           { path: 'watch', component: Page, data: page({ follows: true }) },
+          {
+            path: 'activity',
+            component: Page,
+            data: page({ backTo: 'Activity', severalAddresses: '/activity' }),
+          },
+          {
+            path: 'activity/:entryId',
+            component: Page,
+            data: page({ backTo: 'Activity', severalAddresses: '/activity' }),
+          },
         ]),
       ],
     });
@@ -49,6 +59,17 @@ describe('WayBack', () => {
 
     return wayBack.line()?.text;
   }
+
+  it('opens no new page for another address of the same one, and leads back from that', async () => {
+    await go('/activity');
+    await go('/activity/7');
+
+    expect(wayBack.arrival()).toMatchObject({ newPage: false, inPlace: true, spot: null });
+    expect(await go('/watch')).toBe('Back to Activity');
+
+    await go('/activity', { mainMenu: true });
+    expect(await go('/watch')).toBeUndefined();
+  });
 
   it('keeps naming the starting page while the owner goes on', async () => {
     await go('/');

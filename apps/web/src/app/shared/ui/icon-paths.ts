@@ -29,6 +29,7 @@ export const ICON_PATHS = {
   'left-out': 'M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16zM8.5 12h7',
   link: 'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7L12 7M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7L12 17',
   list: 'M4 6h16M4 12h16M4 18h16',
+  key: 'M8 12a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM10.8 13.2 19 5M16 8l2.5 2.5M13.5 10.5l2 2',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   missing:
     'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9.5 10.5l5 5M14.5 10.5l-5 5',
@@ -39,6 +40,7 @@ export const ICON_PATHS = {
     'M3 3l18 18M8.5 15.5a5 5 0 0 1 7 0M5.5 12a9.5 9.5 0 0 1 4-2.3M13.5 9.3A9.5 9.5 0 0 1 18.5 12M12 19h.01',
   pause: 'M8 5v14M16 5v14',
   pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  person: 'M12 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM5 20a7 6 0 0 1 14 0',
   power: 'M12 4v8M7 6.5a7.5 7.5 0 1 0 10 0',
   question:
     'M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16zM9.8 9.8a2.3 2.3 0 1 1 3.4 2c-.8.5-1.2.9-1.2 1.7M12 16h.01',
@@ -57,4 +59,5 @@ export const ICON_PATHS = {
   x: 'M6 6l12 12M18 6 6 18',
 } as const;
 
-export type IconName = keyof typeof ICON_PATHS | 'play';
+/** Play and the sign of Runback are filled, so `app-icon` draws them itself. */
+export type IconName = keyof typeof ICON_PATHS | 'play' | 'runback';
