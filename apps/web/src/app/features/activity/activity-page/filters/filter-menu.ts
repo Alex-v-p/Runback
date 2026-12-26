@@ -32,7 +32,7 @@ const MENU_WIDTH_REM = 20;
         #trigger
         data-chip
         type="button"
-        class="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-full
+        class="inline-flex min-h-8.5 max-w-full cursor-pointer items-center gap-1.5 rounded-full
           border-0 bg-transparent py-1 pl-3.5 text-left text-control"
         [class]="on() ? 'pr-1' : 'pr-3.5'"
         aria-haspopup="dialog"

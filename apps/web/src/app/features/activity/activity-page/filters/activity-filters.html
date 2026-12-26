@@ -1,5 +1,6 @@
 <div class="flex flex-wrap items-center gap-2" (keydown)="moveBetweenChips($event)">
-  <div class="relative w-full desktop:w-60">
+  <!-- Below 1200 px it has a row of its own, above the chips (Y23). -->
+  <div class="relative w-full wide:w-60">
     <app-icon
       class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
       name="search"

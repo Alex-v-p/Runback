@@ -93,10 +93,10 @@ const KIND_ICONS: Readonly<Record<NonNullable<ActivityLineData['kind']>, IconNam
       }
 
       <p
-        class="flex items-center gap-1.5 text-small text-muted"
+        class="flex items-center text-small text-muted"
         [class.wide:hidden]="look() === 'activity'"
       >
-        <app-icon [name]="whoSign()" [size]="14" />
+        <app-icon class="mr-1.5" [name]="whoSign()" [size]="14" />
 
         <time [attr.datetime]="at()">{{ clock() }}</time>, {{ who() }}
       </p>

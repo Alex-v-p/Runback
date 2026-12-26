@@ -59,16 +59,24 @@ const TYPING_PAUSE_MS = 300;
   selector: 'app-anything-search',
   imports: [Button, Icon, Shapes],
   template: `
-    <input
-      #field
-      type="text"
-      class="mb-2 min-h-11 w-full min-w-60 rounded-control border border-edge bg-surface px-3
-        text-body text-text placeholder:text-subtle"
-      aria-label="Game, folder or file"
-      placeholder="Game, folder or file"
-      [value]="typedWords()"
-      (input)="type(field.value)"
-    />
+    <div class="relative mb-2">
+      <app-icon
+        class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+        name="search"
+        [size]="18"
+      />
+
+      <input
+        #field
+        type="text"
+        class="min-h-11 w-full min-w-60 rounded-control border border-edge bg-surface pl-10 pr-3
+          text-body text-text placeholder:text-subtle"
+        aria-label="Game, folder or file"
+        placeholder="Game, folder or file"
+        [value]="typedWords()"
+        (input)="type(field.value)"
+      />
+    </div>
 
     @if (chosen(); as chosen) {
       <button

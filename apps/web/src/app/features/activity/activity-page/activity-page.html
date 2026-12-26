@@ -1,7 +1,8 @@
-<header class="flex flex-col gap-1">
+<!-- On the phone the title stands in the top bar, and this takes no room. -->
+<header class="flex flex-col gap-1 phone:hidden">
   <app-page-title text="Activity" />
 
-  <p class="text-control font-normal text-muted phone:hidden">
+  <p class="text-control font-normal text-muted">
     What changed, when, and who did it. Open a line to undo it.
   </p>
 </header>

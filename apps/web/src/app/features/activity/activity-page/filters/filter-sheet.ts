@@ -18,7 +18,8 @@ import { ApiClient } from '../../../../core/api/api-client';
 import type { components } from '../../../../core/api/generated/schema';
 import { Dialog } from '../../../../shared/layers/dialog';
 import { Button } from '../../../../shared/ui/button';
-import { ChoiceRow, ChoiceRows } from '../../../../shared/ui/choice-rows';
+import { Chip } from '../../../../shared/ui/chip';
+import { Icon } from '../../../../shared/ui/icon';
 import { ACTORS, KINDS, PERIODS, RESULTS, apiQuery, filterCount, rangeOf } from '../activity-query';
 import { AnythingSearch, Thing } from './anything-search';
 import { DateRange } from './date-range';
@@ -26,56 +27,45 @@ import { rangeWords } from './date-text';
 
 const BETWEEN = 'between';
 
+type Known = readonly (readonly [string, string])[];
+
+interface Group {
+  name: string;
+  choices: { value: string; label: string; chosen: boolean }[];
+  press: (value: string) => void;
+}
+
 @Component({
   selector: 'app-filter-sheet',
-  imports: [AnythingSearch, Button, ChoiceRows, DateRange, Dialog],
+  imports: [AnythingSearch, Button, Chip, DateRange, Dialog, Icon],
   template: `
     <app-dialog heading="Filters" (closed)="closed.emit()">
-      <h3 class="text-control font-semibold">When</h3>
+      @for (group of groups(); track group.name) {
+        <h3 class="text-control font-semibold">{{ group.name }}</h3>
 
-      <app-choice-rows
-        label="When"
-        [rows]="times()"
-        [chosen]="[whenChosen()]"
-        (chosenChange)="chooseTime($event[0])"
-      />
-
-      <h3 class="text-control font-semibold">Who</h3>
-
-      <app-choice-rows
-        label="Who"
-        [rows]="actors"
-        [chosen]="[draft().who ?? '']"
-        (chosenChange)="chooseWho($event[0])"
-      />
-
-      <h3 class="text-control font-semibold">Result</h3>
-
-      <app-choice-rows
-        label="Result"
-        [several]="true"
-        [rows]="results"
-        [chosen]="draft().result ?? []"
-        (chosenChange)="choose({ result: $event })"
-      />
-
-      <h3 class="text-control font-semibold">Kind of change</h3>
-
-      <app-choice-rows
-        label="Kind of change"
-        [several]="true"
-        [rows]="kinds"
-        [chosen]="draft().kind ?? []"
-        (chosenChange)="choose({ kind: $event })"
-      />
+        <div class="flex flex-wrap gap-2" role="group" [attr.aria-label]="group.name">
+          @for (choice of group.choices; track choice.value) {
+            <button appChip [chosen]="choice.chosen" (click)="group.press(choice.value)">
+              {{ choice.label }}
+            </button>
+          }
+        </div>
+      }
 
       <button
-        appButton
         type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 border-t border-line
+          bg-transparent p-0 text-left text-control text-text"
         [attr.aria-expanded]="searching()"
         (click)="searching.set(!searching())"
       >
-        Game, folder or file: {{ draft().about ? thingName() : 'Anything' }}
+        <span class="flex-1">Game, folder or file</span>
+
+        <span class="min-w-0 text-muted wrap-anywhere">
+          {{ draft().about ? thingName() : 'Anything' }}
+        </span>
+
+        <app-icon [name]="searching() ? 'up' : 'right'" [size]="16" />
       </button>
 
       @if (searching()) {
@@ -139,15 +129,6 @@ export class FilterSheet implements OnInit {
 
   private counting: Subscription | undefined;
 
-  protected readonly actors: ChoiceRow[] = [
-    { value: '', title: 'Anyone' },
-    ...ACTORS.map(([value, title]) => ({ value, title })),
-  ];
-
-  protected readonly results: ChoiceRow[] = RESULTS.map(([value, title]) => ({ value, title }));
-
-  protected readonly kinds: ChoiceRow[] = KINDS.map(([value, title]) => ({ value, title }));
-
   protected readonly range = computed(() => rangeOf(this.draft().when));
 
   protected readonly whenChosen = computed(() => {
@@ -156,16 +137,36 @@ export class FilterSheet implements OnInit {
     return from || to ? BETWEEN : (this.draft().when ?? '');
   });
 
-  protected readonly times = computed<ChoiceRow[]>(() => {
+  /** Every group stands open: one choice for When and Who, several for the other two. */
+  protected readonly groups = computed<Group[]>(() => {
+    const { who = '', result = [], kind = [] } = this.draft();
     const { from, to } = this.range();
+    const times = [
+      ['', 'Any time'],
+      ...PERIODS,
+      [BETWEEN, from || to ? rangeWords(from, to) : 'Between two dates…'],
+    ] as const;
 
     return [
-      { value: '', title: 'Any time' },
-      ...PERIODS.map(([value, title]) => ({ value, title })),
       {
-        value: BETWEEN,
-        title: 'Between two dates…',
-        line: from || to ? rangeWords(from, to) : undefined,
+        name: 'When',
+        choices: choicesOf(times, [this.whenChosen()]),
+        press: (value) => this.chooseTime(value),
+      },
+      {
+        name: 'Who',
+        choices: choicesOf([['', 'Anyone'], ...ACTORS], [who]),
+        press: (value) => this.chooseWho(value),
+      },
+      {
+        name: 'Result',
+        choices: choicesOf(RESULTS, result),
+        press: (value) => this.choose({ result: toggled(RESULTS, result, value) }),
+      },
+      {
+        name: 'Kind of change',
+        choices: choicesOf(KINDS, kind),
+        press: (value) => this.choose({ kind: toggled(KINDS, kind, value) }),
       },
     ];
   });
@@ -246,4 +247,13 @@ export class FilterSheet implements OnInit {
         error: () => this.found.set(null),
       });
   }
+}
+
+function choicesOf(known: Known, chosen: readonly string[]): Group['choices'] {
+  return known.map(([value, label]) => ({ value, label, chosen: chosen.includes(value) }));
+}
+
+/** In the order of the menu, so that the same choices give the same address. */
+function toggled(known: Known, chosen: readonly string[], value: string): string[] {
+  return known.map(([each]) => each).filter((each) => (each === value) !== chosen.includes(each));
 }
