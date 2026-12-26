@@ -25,7 +25,7 @@ jobs:
           node-version: 24
 
       - name: Hook and script tests
-        run: node --test .claude/hooks/guard.test.mjs scripts/check-changed.test.mjs
+        run: node --test .claude/hooks/guard.test.mjs scripts/check-changed.test.mjs scripts/up.test.mjs
 
       - name: Bundled fixtures
         run: |

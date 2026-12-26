@@ -411,6 +411,10 @@ function checkHooksAndScripts(changed, existing) {
   if (scripts.some((script) => script.startsWith('scripts/check-changed.'))) {
     runStep('scripts', 'node --test scripts/check-changed.test.mjs', 'node', ['--test', 'scripts/check-changed.test.mjs'])
   }
+
+  if (existing.some((file) => /^scripts\/(up|up-dev|up\.test\.mjs|sources-setting\.sh)$/.test(file))) {
+    runStep('scripts', 'node --test scripts/up.test.mjs', 'node', ['--test', 'scripts/up.test.mjs'])
+  }
 }
 
 // ---------------------------------------------------------------- PostgreSQL (opt-in)
