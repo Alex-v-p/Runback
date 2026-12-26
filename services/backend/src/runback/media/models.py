@@ -15,10 +15,13 @@ from runback.core.ids import new_id
 
 ProbeState = Literal["pending", "ok", "partial", "failed"]
 RangeState = Literal["readable", "failed", "unverified"]
-AssetKind = Literal["thumbnail", "seek_sheet", "preview", "page_image"]
+AssetKind = Literal["thumbnail", "seek_sheet", "preview", "page_image", "sound_track", "subtitles"]
 AssetState = Literal["pending", "ready", "failed"]
 AssetStore = Literal["derived", "cache"]
 DurationSource = Literal["video_stream", "container"]
+# What the database allows. Nothing uses "measured" yet: the length was found by playing to the real end or by
+# reading everything. The slice that does adds it to `DurationSource`, which is part of the API.
+StoredDurationSource = Literal["video_stream", "container", "measured"]
 
 
 class MediaProbe(Base):
@@ -53,7 +56,7 @@ class MediaProbe(Base):
     full_check_job_id: Mapped[UUID | None]
     full_checked_at: Mapped[datetime | None]
 
-    __table_args__ = (one_of("state", ProbeState), one_of("duration_source", DurationSource))
+    __table_args__ = (one_of("state", ProbeState), one_of("duration_source", StoredDurationSource))
 
 
 class ReadableRange(Base):
@@ -98,6 +101,10 @@ class DerivedAsset(Base):
     width: Mapped[int | None]
     height: Mapped[int | None]
     detail: Mapped[Json | None]
+    # The file that was really read for it, for the note beside it: what the other columns do not tell, such
+    # as the numbers of the file and its year, and its name, size and time of change then. Never a folder or
+    # a path. NULL: not known.
+    made_from: Mapped[Json | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     # The first request. `made_at` is when the present file was ready, empty when that is not known.
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
@@ -135,6 +142,9 @@ class SavedFrame(Base):
     at_ms: Mapped[int] = mapped_column(BigInteger)
     frame_ms: Mapped[int | None] = mapped_column(BigInteger)
     kept: Mapped[bool]
+    # The one row that stands for the picture at `frame_ms`. Only set once that is known and no other row
+    # does: a press at another moment within the same picture then finds this one.
+    holds_picture: Mapped[bool] = mapped_column(default=False)
     state: Mapped[AssetState] = mapped_column(Text, default="pending")
     job_id: Mapped[UUID | None]
     relative_path: Mapped[str | None] = mapped_column(Text)
@@ -142,6 +152,8 @@ class SavedFrame(Base):
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     width: Mapped[int | None]
     height: Mapped[int | None]
+    # As in `DerivedAsset`.
+    made_from: Mapped[Json | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
     expires_at: Mapped[datetime | None]
@@ -160,6 +172,14 @@ class SavedFrame(Base):
             "kept",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_saved_frame_picture",
+            "content_id",
+            "frame_ms",
+            "kept",
+            unique=True,
+            postgresql_where=text("holds_picture AND deleted_at IS NULL"),
         ),
     )
 
@@ -182,6 +202,8 @@ class MomentPicture(Base):
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     width: Mapped[int | None]
     height: Mapped[int | None]
+    # As in `DerivedAsset`.
+    made_from: Mapped[Json | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=clock.now)
 

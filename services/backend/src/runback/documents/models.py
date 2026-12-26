@@ -39,6 +39,8 @@ class ImageInfo(Base):
     # Whether the file states where it was taken. The place itself is never stored.
     has_location: Mapped[bool | None]
     is_animated: Mapped[bool | None]
+    # Of a TIFF, which can hold several pages. NULL: not looked at.
+    page_count: Mapped[int | None]
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
 

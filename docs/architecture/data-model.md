@@ -4,13 +4,13 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 
 | Package | Tables | Holds |
 | --- | --- | --- |
-| `core` | `app_setting`, `request_result` | Settings and the `library_mode` and `demo_library` stamps; answers to requests, for when one is sent again |
+| `core` | `app_setting`, `request_result`, `installation` | Settings and the `library_mode` and `demo_library` stamps; answers to requests, for when one is sent again; the number of this installation and its last restore |
 | `auth` | `owner`, `auth_session`, `known_device`, `login_attempt` | The single account, signed-in browsers and browsers that signed in before (token hashes only), login attempts per purpose |
 | `activity` | `activity_event` | What changed, when and by whom |
 | `jobs` | `job`, `job_attempt`, `job_checkpoint`, `periodic_slot` | Background work, each try, finished parts, and the last time slot in which each periodic job was started |
 | `sources` | `source`, `dataset`, `entry`, `former_path` | Physical location: roots, year folders, files and folders, and where a folder was before |
 | `sources` | `scan_check`, `scan_check_source`, `scan_run`, `scan_folder`, `scan_error` | Checks: the whole one, each source in it, each dataset, the folders that were read, and problems |
-| `sources` | `content`, `content_match`, `entry_content` | Content identity: which bytes, possible matches that wait for a decision, and which entry held them when |
+| `sources` | `content`, `content_match`, `entry_content`, `damage_check` | Content identity: which bytes, possible matches that wait for a decision, which entry held them when and what a check last found there, and the last checks for damage of each file |
 | `sources` | `new_file`, `version_answer`, `file_off_list`, `waiting_answer` | What the owner still has to answer or has answered about files, and answers that wait for a check |
 | `media` | `media_probe`, `readable_range`, `derived_asset`, `saved_frame`, `moment_picture` | Facts about a video, the files made from it, single pictures the owner saved, and the picture of each bookmark |
 | `documents` | `image_info`, `document_info`, `document_page`, `document_page_info`, `text_recognition`, `document_reading` | Facts about images and PDFs, searchable page text, how far text recognition got per page, and reading that is busy or ended without a result |
@@ -47,6 +47,17 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - `entry.joined_into_id` marks a second record of a file or folder that turned out to be a known one. The known entry took over its path and the owner's work. The second record stays as history, is always `missing`, and no list shows it.
 - `entry.hidden_at` and `source.removed_at` are owner decisions that can be undone. They keep every owner edit and never touch a file.
 
+## What the checks found
+
+These facts decide whether a file that Runback made can be made again. The answer itself is never stored: it is worked out at each question, and unknown counts as not certain.
+
+- `entry_content.last_found` is what a check last found at the path of a file, about the bytes it held: there, gone, another file under its name, away or not allowed. "Gone" and "other_file" are proven, and change only when a check sees those bytes there again. "Away" and "not_allowed" are for a file that could not be seen while the rest of its year was read, and never replace those two. A year or source that is away as a whole is only in `health`. For bytes that a file held more than once, the latest row counts.
+- Stopping a source or leaving out a year changes none of this: `last_found`, `presence`, `access`, `health`, `damage_check` and `readable_range` stay as the checks left them.
+- `dataset.last_complete_scan_started_at` and `last_complete_scan_at` are the beginning and the end of the last complete check of a year.
+- `damage_check` has the last finished check per file, content and kind: "ends" (the start and the end) or "whole". The same bytes in another folder have rows of their own. Where the damage is stands in `readable_range`, per content.
+- `installation.restored_at` is when a backup was last put back. Only a check that began after it is certain. What the restored records know as gone or damaged stays so.
+- `installation.number` is also in a marker in each store of files. No row means no number yet. After a restore the number from the backup holds.
+
 ## Content and meaning
 
 - `content` is one row per distinct file content. Exact duplicates, proven by a `full` fingerprint, share it and keep their own entries. Files that only share a `sampled` fingerprint get a row each and a `content_match`. For a possible move, `content_match.entry_id` is the file that is gone or out of reach and `other_entry_id` the one that turned up; `evidence` keeps what accepting it changed, so that it can be undone.
@@ -66,10 +77,11 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - `playthrough.closed_reason` and `forwards_to_id` tell an old link why it went and where to go.
 - `game.removed_at` and `playthrough.removed_at` mark a game whose creation was undone and a playthrough that was taken apart. The rows stay for history and undo, and no list shows them. `playthrough.folder_entry_id` is the folder it was suggested from.
 - A pair of contents has one `copy_candidate`, whatever the relation, and one `content_match` per reason and pair of entries, in either order. A rejected pair therefore stays rejected.
-- `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original.
-- `media_probe.duration_source` says whether the length comes from the picture or the container. `chapters` are facts of the file, apart from the owner's bookmarks. `full_checked_at` is set once the whole video was read; `full_check_job_id` is the latest request for that.
+- `copy_candidate.merged` keeps what accepting the pair changed, so that separating the copy gives it back. `rendition.home_recording_id` is the recording a copy had of its own; NULL for an original. `piece_starts_at_ms` is where a short piece begins in the longer file.
+- `media_probe.duration_source` says whether the length comes from the picture or the container, or was measured by playing or reading to the end. `chapters` are facts of the file, apart from the owner's bookmarks. `full_checked_at` is set once the whole video was read; `full_check_job_id` is the latest request for that.
 - A `derived_asset` has one row per content, kind and `config_key`, except a preview: a new one that holds less than the one before stands beside it with the next `number`. `is_chosen` says which one plays, at most one per key. `detail` holds its sound track, how far it goes and what is left out. `made_at` is when the present file was ready; `created_at` is the first request.
-- A `saved_frame` with `kept` is in the saved store and stays; `deleted_at` marks one the owner removed, which can be put back. The others were only downloaded and go at `expires_at`.
+- A `saved_frame` with `kept` is in the saved store and stays; `deleted_at` marks one the owner removed, which can be put back. The others were only downloaded and go at `expires_at`. `holds_picture` marks the one row that stands for the picture at `frame_ms`; two moments can lie within the same picture.
+- `made_from` on `derived_asset`, `saved_frame` and `moment_picture` names the file that was read, as it was then. It never holds a folder or a path.
 - `dismissed_suggestion` holds the questions the owner does not want to see again, by key.
 - A page has at most one `document_page` per `text_source`: embedded text and recognised text (`ocr`) live side by side and neither replaces the other. An image is page 1.
 - `document_reading` says why nothing is known about a file yet, such as an offline source. That is never damage. The row goes away once the file is read.
@@ -95,7 +107,7 @@ One PostgreSQL schema, created by the Alembic revisions from `0001` on. Each tab
 - A periodic job is started once per target and time slot, in the transaction that updates `periodic_slot`, however many workers there are. Slots that passed while no worker ran are not made up for.
 - A failed job needs attention until the same work is queued, running or ended again. The same work is an equal `kind` and `dedupe_key`, or an equal `kind`, `exclusive_key` and `payload`.
 - A worker owns a job only while the row carries its `lease_token`. Every commit of a handler checks this, so a worker that lost its lease cannot save late results.
-- A job about a file carries `source_id` and its target, so work can be counted and retried per source. A failed scan of one source no longer counts there once a later scan of the whole library succeeded.
+- A job about a file carries `source_id` and its target, so work can be counted and retried per source. `dataset_id` names the year of that file, so that a year that hangs holds only its own work; without it the job counts for the whole source. A failed scan of one source no longer counts there once a later scan of the whole library succeeded.
 - A pause or a worker that shuts down does not use up an attempt. A worker that is killed does.
 
 ## Data from before these records
@@ -113,6 +125,14 @@ Revisions `0003_facts_to_keep`, `0004_design_records` and `0005_watching_and_pre
 - A name rule without `*` or `?` is "contains". One with them has no `match` and is compared as before.
 - Old events have no context, facts, marks or browser, and keep their outcome: an absence was "failed", a refused sign-in "rejected", and a no "succeeded".
 - Source keys were rewritten once, so links made before that no longer work.
+
+`0007_checks_and_restores` fills only what the old data proves:
+
+- The beginning of the last complete check of a year is known while the run of that check is still there.
+- `last_found` is "gone" for the bytes of a missing file and "other_file" where other bytes were read under the name later. Everything else is empty until the next check. A source that is no longer used gets no next check, but there empty means the same as "there": not now.
+- `damage_check` starts empty. `media_probe.full_checked_at` still says that a whole check once ended, but not when it began or which file it read.
+- `installation` starts empty, `made_from` too.
+- Of saved pictures of the same moment, the first one holds the picture. The others stay.
 
 ## Demo and real
 

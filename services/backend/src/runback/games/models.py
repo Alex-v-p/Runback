@@ -365,6 +365,8 @@ class CopyCandidate(Base):
     pictures_same: Mapped[int | None]
     pictures_different: Mapped[int | None]
     pictures_unclear: Mapped[int | None]
+    # Where a short piece begins in the longer file (`content_id`). NULL: not looked up, or not found.
+    piece_starts_at_ms: Mapped[int | None] = mapped_column(BigInteger)
     # What accepting it changed, to take the copy apart again: `MergeRecord` in games/pairs.py. NULL when
     # both files were one recording already. Only meaningful while the pair is accepted.
     merged: Mapped[Json | None]
