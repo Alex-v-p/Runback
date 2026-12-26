@@ -66,8 +66,26 @@ export class UnsavedChanges {
    * text on the page; a part that closes by itself gives its own source.
    */
   mayLeave(only?: UnsavedSource): Promise<boolean> {
-    const texts = this.changed(only);
+    return this.ask(this.changed(only), true);
+  }
 
+  /**
+   * Before signing out: asks about what would be lost, and discards nothing, because signing out may
+   * still not happen. Text kept on the device is left to "Sign out without saving?".
+   */
+  askToLeave(): Promise<boolean> {
+    return this.ask(
+      this.changed().filter((text) => !text.keptOnDevice),
+      false,
+    );
+  }
+
+  /** Once it is certain that the page is left for good. */
+  discardAll(): void {
+    this.changed().forEach((text) => text.discard());
+  }
+
+  private ask(texts: UnsavedText[], discards: boolean): Promise<boolean> {
     if (texts.length === 0) {
       return Promise.resolve(true);
     }
@@ -80,7 +98,7 @@ export class UnsavedChanges {
         answer: (leave) => {
           this.asked.set(null);
 
-          if (leave) {
+          if (leave && discards) {
             texts.forEach((text) => text.discard());
           }
 

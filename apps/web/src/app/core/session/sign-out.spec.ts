@@ -134,4 +134,28 @@ describe('SignOut', () => {
     await nextTask();
     server().expectOne('/api/auth/sign-out');
   });
+
+  it('loses no typed text when signing out fails, and drops it once it worked', async () => {
+    const discard = vi.fn();
+    const unsaved = TestBed.inject(UnsavedChanges);
+    let text: { line: string; discard: () => void } | null = { line: 'Not saved.', discard };
+
+    unsaved.register(() => text);
+    discard.mockImplementation(() => (text = null));
+
+    TestBed.inject(SignOut).run();
+    unsaved.question()!.answer(true);
+    await nextTask();
+    server().expectOne('/api/auth/sign-out').flush({}, { status: 500, statusText: 'x' });
+
+    expect(discard).not.toHaveBeenCalled();
+
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    TestBed.inject(SignOut).run();
+    unsaved.question()!.answer(true);
+    await nextTask();
+    server().expectOne('/api/auth/sign-out').flush(null);
+
+    expect(discard).toHaveBeenCalled();
+  });
 });

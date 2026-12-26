@@ -49,12 +49,21 @@ export function keepAskedPage(document: Document, url: string): void {
   document.defaultView?.sessionStorage.setItem(ASKED_PAGE, url);
 }
 
-/** For Sign in: the page that was asked for, else Home. Asking forgets it. */
+/** For Sign in: the page that was asked for, else Home. It stays kept until `forgetAskedPage`. */
+export function askedPage(document: Document): string {
+  return document.defaultView?.sessionStorage.getItem(ASKED_PAGE) ?? '/';
+}
+
+/** Once the page has opened, or when it is no longer wanted. */
+export function forgetAskedPage(document: Document): void {
+  document.defaultView?.sessionStorage.removeItem(ASKED_PAGE);
+}
+
+/** `askedPage`, and forgets it at once. */
 export function takeAskedPage(document: Document): string {
-  const storage = document.defaultView?.sessionStorage;
-  const asked = storage?.getItem(ASKED_PAGE);
+  const asked = askedPage(document);
 
-  storage?.removeItem(ASKED_PAGE);
+  forgetAskedPage(document);
 
-  return asked ?? '/';
+  return asked;
 }

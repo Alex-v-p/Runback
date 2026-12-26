@@ -28,6 +28,12 @@ export const REQUEST_NUMBER = new HttpContextToken<string | null>(() => null);
 /** A change that runs by itself, such as saving the place in a video, starts no new look. */
 export const QUIET_CHANGE = new HttpContextToken<boolean>(() => false);
 
+/**
+ * A save the owner didn't press, such as a note or the place in a video. Refused for lack of a
+ * session, it doesn't bring a closed "Sign in again" back.
+ */
+export const RUNS_BY_ITSELF = new HttpContextToken<boolean>(() => false);
+
 /** 128 random bits. `crypto.randomUUID` is missing on a page that is served over plain HTTP. */
 export function newRequestNumber(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));

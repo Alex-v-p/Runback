@@ -57,7 +57,7 @@ export class SignOut {
     this.busy = true;
 
     // Asked before the session ends: afterwards the owner could not stay on the page.
-    if (!(await this.unsaved.mayLeave()) || !(await this.question.ask())) {
+    if (!(await this.unsaved.askToLeave()) || !(await this.question.ask())) {
       this.busy = false;
 
       return;
@@ -86,13 +86,14 @@ export class SignOut {
 
   private done(): void {
     this.busy = false;
+
+    // Only now is typed text given up, and before the page is left, so that no page asks about it.
+    this.unsaved.discardAll();
     this.session.end();
 
     // Their buttons would send requests without a session.
     this.messages.messages().forEach((message) => this.messages.close(message.id));
 
-    // Unsaved drafts stay on the device: they go only after the owner was asked, which comes with
-    // the sign-in screens (27).
     void this.router.navigate(addresses.signIn().commands);
   }
 

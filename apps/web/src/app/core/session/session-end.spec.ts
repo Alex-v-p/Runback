@@ -1,9 +1,10 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpContext, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
 import { ApiClient } from '../api/api-client';
 import { apiInterceptors } from '../api/interceptors';
+import { RUNS_BY_ITSELF } from '../api/request-number';
 import { SessionState } from './session-state';
 
 describe('the end of a session', () => {
@@ -50,7 +51,7 @@ describe('the end of a session', () => {
     status().flush(because('not_used'));
 
     expect(heard).toEqual([true, true]);
-    expect(session.signedOutText()).toContain('You were signed out after 14 days.');
+    expect(session.sessionEnd()?.signed_out_because).toBe('not_used');
   });
 
   it('marks it also when the reason cannot be asked', () => {
@@ -59,7 +60,7 @@ describe('the end of a session', () => {
     status().error(new ProgressEvent('error'));
 
     expect(heard).toEqual([true]);
-    expect(session.signedOutText()).toContain('You were signed out.');
+    expect(session.sessionEnd()).toBeNull();
   });
 
   it('asks nothing where there was no session on this visit', () => {
@@ -87,5 +88,29 @@ describe('the end of a session', () => {
     slow.flush({}, { status: 401, statusText: 'x' });
 
     expect(heard).toEqual([false]);
+  });
+
+  it('counts a refused change, and nothing that is only read or runs by itself', () => {
+    const http = TestBed.inject(HttpClient);
+    const refuse = (url: string) =>
+      server.expectOne(url).flush({}, { status: 401, statusText: 'x' });
+    const ignore = { error: () => undefined };
+    const byItself = new HttpContext().set(RUNS_BY_ITSELF, true);
+
+    session.markSignedOut();
+
+    http.get('/api/thing').subscribe(ignore);
+    refuse('/api/thing');
+    http.put('/api/note', {}, { context: byItself }).subscribe(ignore);
+    refuse('/api/note');
+    http.post('/api/auth/sign-in', {}).subscribe(ignore);
+    refuse('/api/auth/sign-in');
+
+    expect(session.refusals()).toBe(0);
+
+    http.post('/api/thing', {}).subscribe(ignore);
+    refuse('/api/thing');
+
+    expect(session.refusals()).toBe(1);
   });
 });

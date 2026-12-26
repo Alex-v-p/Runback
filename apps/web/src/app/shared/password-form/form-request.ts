@@ -139,6 +139,9 @@ export interface FormRequest<Result> {
 
   /** After saving, for a form that stays on screen: it can be used again. */
   ready(): void;
+
+  /** When the form is closed: a form that saves nothing keeps nothing of what was typed. */
+  forget(): void;
 }
 
 /**
@@ -397,6 +400,15 @@ export function createFormRequest<Result>(
     pause,
 
     ready: () => sending.set(false),
+
+    forget() {
+      // The try without an answer holds what was sent, the password too.
+      if (options.savesNothing) {
+        startAnew();
+      }
+
+      outcome.set(null);
+    },
   };
 }
 

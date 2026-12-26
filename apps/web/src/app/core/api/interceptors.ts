@@ -8,6 +8,7 @@ import { SessionState } from '../session/session-state';
 import { API_BASE_PATH, CSRF, isApiRequest } from './api-config';
 import { ApiError, toApiError } from './api-error';
 import { changeInterceptor } from './change-interceptor';
+import { RUNS_BY_ITSELF } from './request-number';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -32,6 +33,8 @@ export const csrfInterceptor: HttpInterceptorFn = (request, next) => {
 // Answers only with a session, so an answer of it means that there is one.
 const SESSION_PROOF = `${API_BASE_PATH}/app-info`;
 
+const SIGN_IN_PATH = `${API_BASE_PATH}/auth/sign-in`;
+
 /**
  * Holds back a refusal for lack of a session until the session is marked, with its reason. It goes
  * first, so that asking doesn't count towards the time a change has for its answer.
@@ -42,7 +45,14 @@ export const sessionEndInterceptor: HttpInterceptorFn = (request, next) => {
   }
 
   const ending = inject(SessionEnding);
-  const signIns = inject(SessionState).signInCount;
+  const session = inject(SessionState);
+  const signIns = session.signInCount;
+
+  // A change the owner asked for. A wrong password at Sign in is no refusal for lack of a session.
+  const isAction =
+    !SAFE_METHODS.has(request.method) &&
+    request.url !== SIGN_IN_PATH &&
+    !request.context.get(RUNS_BY_ITSELF);
 
   return next(request).pipe(
     catchError((error: unknown) => {
@@ -50,6 +60,10 @@ export const sessionEndInterceptor: HttpInterceptorFn = (request, next) => {
 
       if (!(error instanceof ApiError) || error.status !== 401) {
         return failure;
+      }
+
+      if (isAction) {
+        session.noteRefusal();
       }
 
       return ending.ended(signIns).pipe(switchMap(() => failure));
