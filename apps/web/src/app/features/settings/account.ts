@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-import { UnbuiltPage } from '../../shared/ui/unbuilt-page';
+import { AccountPage } from './account-page/account-page';
 
 @Component({
-  selector: 'app-account-page',
-  imports: [UnbuiltPage],
-  template: '<app-unbuilt-page heading="Account" />',
+  selector: 'app-account-route',
+  imports: [AccountPage],
+  template: '<app-account-page />',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Account {}
