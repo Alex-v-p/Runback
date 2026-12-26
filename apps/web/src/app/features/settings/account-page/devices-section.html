@@ -4,21 +4,7 @@
       <li class="flex min-h-17 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-3">
         <!-- With large text the button moves below, so that the name keeps its room. -->
         <span class="flex min-w-0 flex-1 basis-40 items-center gap-4">
-          <!-- The shared set has no phone and no screen yet. -->
-          <svg
-            class="shrink-0 text-muted"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.75"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path [attr.d]="row.phone ? 'M7 3h10v18H7zM11 18h2' : 'M3 4h18v12H3zM12 16v4M8 20h8'" />
-          </svg>
+          <app-icon class="text-muted" [name]="row.phone ? 'phone' : 'monitor'" />
 
           <span class="min-w-0 flex-1">
             <span class="block text-body font-semibold wrap-anywhere">{{ row.name }}</span>

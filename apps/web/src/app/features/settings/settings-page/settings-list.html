@@ -44,21 +44,7 @@
       class="flex min-h-17 items-center gap-4 rounded-control py-3 text-text no-underline"
       [routerLink]="accountAddress.commands"
     >
-      <!-- The shared set has no key yet. -->
-      <svg
-        class="shrink-0 text-muted"
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.75"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M8 12a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 13l8.5-8.5M16 8l3 3" />
-      </svg>
+      <app-icon class="text-muted" name="key" />
 
       <span class="min-w-0 flex-1">
         <span class="block text-body font-semibold">Account</span>

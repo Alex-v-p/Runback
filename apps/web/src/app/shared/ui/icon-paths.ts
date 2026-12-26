@@ -33,6 +33,7 @@ export const ICON_PATHS = {
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   missing:
     'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9.5 10.5l5 5M14.5 10.5l-5 5',
+  monitor: 'M3 4h18v12H3zM12 16v4M8 20h8',
   more: 'M5 11.5v1M12 11.5v1M19 11.5v1',
   moved:
     'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h7M12.5 10.5 15 13l-2.5 2.5',
@@ -41,6 +42,7 @@ export const ICON_PATHS = {
   pause: 'M8 5v14M16 5v14',
   pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
   person: 'M12 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM5 20a7 6 0 0 1 14 0',
+  phone: 'M7 3h10v18H7zM11 18h2',
   power: 'M12 4v8M7 6.5a7.5 7.5 0 1 0 10 0',
   question:
     'M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16zM9.8 9.8a2.3 2.3 0 1 1 3.4 2c-.8.5-1.2.9-1.2 1.7M12 16h.01',
