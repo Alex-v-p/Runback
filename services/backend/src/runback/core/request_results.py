@@ -158,9 +158,20 @@ def _claim(number: UUID, route: str, body_hash: str) -> Claim:
         if stored is None:
             return Claim("running")
 
+        if stored.route != route:
+            return Claim("other_request")
+
+        # Never saved, and not running any more: it starts over, with other contents too. Nothing was
+        # done with the first ones, so there is nothing to tell apart (a setup or reset that broke off).
+        if stored.state == "running" and stored.finished_at is None:
+            stored.body_hash = body_hash
+            stored.created_at = now
+
+            return Claim("claimed")
+
         before_restart = stored.body_hash.partition(":")[0] != _KEY_ID
 
-        if stored.route != route or not (before_restart or hmac.compare_digest(stored.body_hash, body_hash)):
+        if not (before_restart or hmac.compare_digest(stored.body_hash, body_hash)):
             return Claim("other_request")
 
         if stored.state == "done":
@@ -168,13 +179,6 @@ def _claim(number: UUID, route: str, body_hash: str) -> Claim:
                 return Claim("unknown")
 
             return Claim("done", status_code=stored.status_code, answer=stored.answer)
-
-        if stored.finished_at is None:
-            # Never saved, and not running any more: it starts over.
-            stored.body_hash = body_hash
-            stored.created_at = now
-
-            return Claim("claimed")
 
         if before_restart or number not in _not_stored:
             return Claim("saved")

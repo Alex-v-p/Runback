@@ -73,6 +73,18 @@ def test_a_browser_learns_that_another_one_signed_it_out(owner: None, sign_in: S
     assert status(there)["signed_out_because"] == "other_device"
 
 
+def test_signing_out_the_others_later_does_not_change_why_one_ran_out(
+    owner: None, sign_in: SignIn, time: Clock
+):
+    there = sign_in()
+    time.advance(days=40)
+    here = sign_in()
+
+    assert here.post("/api/auth/sessions/sign-out-others").status_code == 200
+
+    assert status(there)["signed_out_because"] == "not_used"
+
+
 def test_a_shorter_idle_setting_holds_at_once(
     owner: None, sign_in: SignIn, time: Clock, monkeypatch: pytest.MonkeyPatch
 ):
