@@ -78,7 +78,7 @@ export class CodeField {
     const border = this.error() ? 'border-danger' : 'border-edge';
     const ground = this.waiting() ? 'bg-transparent text-text/60' : 'bg-surface text-text';
 
-    return `block min-h-11 w-full rounded-control border px-3 py-2.5 text-body font-semibold tracking-wide ${ground} ${border}`;
+    return `block min-h-12 w-full rounded-control border px-3 py-2.5 text-body font-semibold tracking-wide ${ground} ${border}`;
   });
 
   focus(): void {
