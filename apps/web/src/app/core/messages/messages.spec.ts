@@ -55,6 +55,21 @@ describe('Messages', () => {
     expect(texts()).toEqual(['plain']);
   });
 
+  it('keeps from the next message on, and lets all go when that is turned off', () => {
+    messages.worked('earlier');
+    messages.setKeepUntilClosed(true);
+    vi.advanceTimersByTime(8_000);
+    expect(texts()).toEqual([]);
+
+    messages.worked('later');
+    vi.advanceTimersByTime(60_000);
+    expect(texts()).toEqual(['later']);
+
+    messages.setKeepUntilClosed(false);
+    vi.advanceTimersByTime(8_000);
+    expect(texts()).toEqual([]);
+  });
+
   it('shows one that worked and two that failed, the newest first', () => {
     messages.failed('first failure');
     messages.worked('first');

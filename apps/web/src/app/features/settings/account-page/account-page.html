@@ -1,0 +1,48 @@
+<app-settings-side class="grow basis-50" current="account" />
+
+<div class="min-w-[min(24rem,100%)] grow-999 basis-0">
+  <app-page-title text="Account" />
+
+  <p class="m-0 mb-6 mt-1 text-body text-muted phone:hidden">This Runback has one owner: you.</p>
+
+  <app-account-section
+    heading="Password"
+    about="Changing it signs out every device, this one too. You then sign in with the new password."
+  >
+    <app-password-section />
+  </app-account-section>
+
+  <app-account-section
+    heading="Signed-in devices"
+    [about]="windowSize.phone() ? '' : devices.sessionWords()"
+  >
+    <app-devices-section #devices />
+  </app-account-section>
+
+  <app-account-section heading="Colours" about="Used on all your devices.">
+    <app-colours-section />
+  </app-account-section>
+
+  <app-account-section heading="Keyboard and messages" about="Used on all your devices.">
+    <app-keyboard-section />
+  </app-account-section>
+
+  <app-account-section
+    heading="Date and time"
+    [about]="windowSize.phone() ? '' : 'For days, years and history. Set when installing Runback.'"
+  >
+    @if (info.phase() === 'failed') {
+      <app-part-failed-line
+        text="Date and time couldn’t be loaded."
+        [problem]="infoProblem()"
+        (tryAgain)="info.reload()"
+      />
+    } @else {
+      <div class="flex min-h-9 items-center gap-3 text-body">
+        <app-icon class="text-muted" name="clock" [size]="18" />
+
+        <span>{{ timeZone() }}</span>
+      </div>
+    }
+  </app-account-section>
+</div>

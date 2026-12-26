@@ -1,7 +1,13 @@
 /** How a line of history reads: its day, who did it, its label and the words that were searched. */
 
 import type { components } from '../../core/api/generated/schema';
-import { formatClock, formatDate, formatDay } from '../../core/format/dates';
+import {
+  calendarDay,
+  formatClock,
+  formatDate,
+  formatDay,
+  weekdayName,
+} from '../../core/format/dates';
 import type { StateTone } from '../../core/availability/states';
 import type { IconName } from '../ui/icon-paths';
 
@@ -31,18 +37,9 @@ const SHORT_WORD = 2;
 
 const DAY_IN_MS = 86_400_000;
 
-const brusselsDay = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Europe/Brussels',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', weekday: 'long' });
-
-/** `2026-12-23`, the day in Brussels. */
+/** `2026-12-23`, the day in the time zone of the server. */
 export function dayKey(instant: string | Date): string {
-  return brusselsDay.format(new Date(instant));
+  return calendarDay(instant);
 }
 
 /** The day `days` before this one, both as `2026-12-23`. */
@@ -54,7 +51,7 @@ export function daysBefore(day: string, days: number): string {
 export function dayHeading(instant: string, now: Date): string {
   const day = dayKey(instant);
   const today = dayKey(now);
-  const written = `${weekday.format(new Date(instant))} ${formatDay(instant, now)}`;
+  const written = `${weekdayName(instant)} ${formatDay(instant, now)}`;
 
   if (day === today) {
     return `Today, ${written}`;

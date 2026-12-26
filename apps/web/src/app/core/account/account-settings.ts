@@ -238,6 +238,7 @@ export class AccountSettings {
 
     const id = this.messages.saveFailed(error, {
       what: 'Your choice',
+      failed: names.join() === 'theme' ? 'Your colours weren’t saved.' : undefined,
       detail: 'Runback couldn’t save this setting.',
       retry: () => this.retry(batch),
       subject: `setting ${names.join(' ')}`,

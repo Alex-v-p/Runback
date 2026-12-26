@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  booleanAttribute,
   ElementRef,
   computed,
   effect,
@@ -15,7 +16,7 @@ import { ERROR_TEXT } from '../../core/format/errors';
 import { keepFocusIn } from '../../core/keyboard/focus';
 import { Button } from './button';
 import { Icon } from './icon';
-import { PartFailedLine } from './part-failed-line';
+import { PartFailedLine, problemOf } from './part-failed-line';
 import { ShapeKind, Shapes } from './shapes';
 import { StatePanel } from './state-panel';
 
@@ -44,7 +45,11 @@ const PAGE_FAILED = 'This page couldn’t be loaded';
 
       @case ('failed') {
         @if (part()) {
-          <app-part-failed-line [text]="partText()" (tryAgain)="load().reload()" />
+          <app-part-failed-line
+            [text]="partText()"
+            [problem]="problem()"
+            (tryAgain)="load().reload()"
+          />
         } @else {
           <app-state-panel icon="alert" [heading]="failedHeading()" [text]="failedText()">
             <button appButton type="button" (click)="load().reload()">
@@ -81,7 +86,12 @@ const PAGE_FAILED = 'This page couldn’t be loaded';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Loading {
-  readonly load = input.required<Pick<Load<unknown>, 'phase' | 'reload'>>();
+  readonly load = input.required<
+    Pick<Load<unknown>, 'phase' | 'reload'> & Partial<Pick<Load<unknown>, 'error'>>
+  >();
+
+  /** A part that offers "See details" beside Try again. */
+  readonly details = input(false, { transform: booleanAttribute });
 
   readonly shapes = input<ShapeKind>('rows');
 
@@ -101,6 +111,10 @@ export class Loading {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly partText = computed(() => ERROR_TEXT.partFailed(this.part()));
+
+  protected readonly problem = computed(() =>
+    this.details() ? problemOf(this.partText(), this.load().error?.() ?? null) : null,
+  );
 
   protected readonly readOut = signal('');
 

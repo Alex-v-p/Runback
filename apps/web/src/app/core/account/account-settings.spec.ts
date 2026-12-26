@@ -107,6 +107,14 @@ describe('AccountSettings', () => {
     server.expectNone('/api/preferences');
   });
 
+  it('names the colours when they weren’t saved', () => {
+    void settings.change({ theme: 'light' });
+    saves().flush({ code: 'internal_error' }, { status: 500, statusText: 'x' });
+    loads().flush(STORED);
+
+    expect(messages()[0].text).toBe('Your colours weren’t saved.');
+  });
+
   it('ignores an answer to a look that was sent before the save', () => {
     TestBed.inject(SharedLook).lookNow();
 

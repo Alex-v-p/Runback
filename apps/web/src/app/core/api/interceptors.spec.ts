@@ -3,6 +3,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 
+import { formatClock, setTimeZone } from '../format/dates';
+import { dayKey } from '../../shared/activity-line/activity-words';
 import { SessionState } from '../session/session-state';
 import { ApiClient } from './api-client';
 import { ApiError } from './api-error';
@@ -23,6 +25,8 @@ describe('API interceptors', () => {
   });
 
   afterEach(() => {
+    // The zone outlives a test, and other files count on the one before any answer.
+    setTimeZone('Europe/Brussels');
     server.verify();
     document.cookie = 'runback_csrf=; max-age=0';
   });
@@ -35,6 +39,16 @@ describe('API interceptors', () => {
 
     return (await result) as ApiError;
   }
+
+  it('writes times in the zone the server names', async () => {
+    const info = firstValueFrom(api.get('/app-info'));
+
+    server.expectOne('/api/app-info').flush({ time_zone: 'Europe/London' });
+    await info;
+
+    expect(formatClock('2026-12-09T10:00:00Z')).toBe('10:00');
+    expect(dayKey('2026-12-09T23:30:00Z')).toBe('2026-12-09');
+  });
 
   it('maps a problem+json body to an ApiError', async () => {
     const error = await failWith(409, {
