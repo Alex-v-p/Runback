@@ -80,4 +80,26 @@ describe('SignIn', () => {
 
     expect(navigate).toHaveBeenCalledWith(['/', 'setup'], { replaceUrl: true });
   });
+
+  it('asks once when a tab comes back, and keeps the asked page until it has opened', async () => {
+    keepAskedPage(document, '/watch/7?at=95');
+
+    const navigateByUrl = vi
+      .spyOn(TestBed.inject(Router), 'navigateByUrl')
+      .mockResolvedValue(false);
+    const fixture = TestBed.createComponent(SignIn);
+
+    server.expectOne('/api/auth/status').flush(status);
+    server.expectOne('/api/app-info').flush({}, { status: 401, statusText: 'x' });
+    await fixture.whenStable();
+
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    server.expectOne('/api/app-info').flush({ mode: 'real' });
+    server.expectOne('/api/auth/status').flush(status);
+    await fixture.whenStable();
+
+    expect(navigateByUrl).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('runback.askedPage')).toBe('/watch/7?at=95');
+  });
 });

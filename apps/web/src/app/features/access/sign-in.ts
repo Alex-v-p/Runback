@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { switchMap } from 'rxjs';
+import { Subscription, switchMap } from 'rxjs';
 
 import { addresses } from '../../core/addresses/addresses';
 import { ApiClient } from '../../core/api/api-client';
@@ -19,7 +19,7 @@ import { CSRF } from '../../core/api/api-config';
 import type { components } from '../../core/api/generated/schema';
 import { createLoad } from '../../core/api/load';
 import { Drafts } from '../../core/drafts/drafts';
-import { takeAskedPage } from '../../core/session/require-session';
+import { askedPage, forgetAskedPage } from '../../core/session/require-session';
 import { SessionState } from '../../core/session/session-state';
 import { NoticeBox } from '../../shared/sign-in-again/notice-box';
 import { SignInFields } from '../../shared/sign-in-again/sign-in-fields';
@@ -84,6 +84,12 @@ export class SignIn {
 
   private pauseTaken = false;
 
+  /** The check under way. Coming back to a tab gives two events, which are one check. */
+  private check: Subscription | null = null;
+
+  /** The page is being left, so nothing sends the owner elsewhere once more. */
+  private leaving = false;
+
   constructor() {
     const view = this.document.defaultView;
 
@@ -137,20 +143,29 @@ export class SignIn {
 
   /** The page that was asked for, or the step of setup that is still to do. */
   private goOnIfSignedIn(): void {
-    this.api
+    if (this.leaving || this.check) {
+      return;
+    }
+
+    this.check = this.api
       .get('/app-info')
       .pipe(
         switchMap(() => this.api.get<AuthStatus>('/auth/status')),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
-        next: (status) => this.goOn(status),
+        next: (status) => {
+          this.check = null;
+          this.goOn(status);
+        },
         // Not signed in, or Runback is away: the form stays.
-        error: () => undefined,
+        error: () => (this.check = null),
       });
   }
 
   private goOn(status: AuthStatus): void {
+    this.leaving = true;
+
     if (!status.setup_finished) {
       const step = status.demo ? 'demo' : 'folders';
 
@@ -159,6 +174,21 @@ export class SignIn {
       return;
     }
 
-    void this.router.navigateByUrl(takeAskedPage(this.document), { replaceUrl: true });
+    this.openAskedPage();
+  }
+
+  /** Kept until it has opened, so that a page that doesn't open can be asked for again. */
+  private openAskedPage(): void {
+    void this.router
+      .navigateByUrl(askedPage(this.document), { replaceUrl: true })
+      .then((opened) => {
+        // A page that finds no session leads back here, and is still wanted.
+        if (opened && !this.router.url.startsWith('/sign-in')) {
+          forgetAskedPage(this.document);
+        } else {
+          this.leaving = false;
+        }
+      })
+      .catch(() => (this.leaving = false));
   }
 }
