@@ -12,7 +12,7 @@ const SIGN_OUT_SENTENCES: Record<SignOutCause, (days?: number) => string> = {
   unknown: () => 'You were signed out.',
 };
 
-export type CopiedThing = 'link' | 'path' | 'command';
+export type CopiedThing = 'link' | 'path' | 'command' | 'details';
 
 export const ERROR_TEXT = {
   /** S-1; `loadedAt` is a clock time such as `15:42`. */
@@ -53,7 +53,9 @@ export const ERROR_TEXT = {
   downloadAway: (name: string, place: string) =>
     `${name} can’t be downloaded, because ${place} can’t be reached.`,
   /** S-12 */
-  copyRefused: (thing: CopiedThing) => `Couldn’t copy. Here is the ${thing}:`,
+  // ASSUMPTION(copy-details): no board has words for "details", which is a plural.
+  copyRefused: (thing: CopiedThing) =>
+    thing === 'details' ? 'Couldn’t copy the details.' : `Couldn’t copy. Here is the ${thing}:`,
   /** S-13, the two cases. */
   nameTooLong: (length: string) => `Names can have 200 characters. This has ${length}.`,
   noteTooLong: (length: string) =>

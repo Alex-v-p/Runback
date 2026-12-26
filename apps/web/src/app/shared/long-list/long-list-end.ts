@@ -25,7 +25,7 @@ import type { LongList } from './long-list';
   imports: [Button, Icon, PartFailedLine, Shapes],
   template: `
     @if (list().moreFailed()) {
-      <app-part-failed-line [text]="failedText()" (tryAgain)="list().tryAgain()" />
+      <app-part-failed-line [text]="failedWords()" (tryAgain)="list().tryAgain()" />
     } @else if (list().loadingMore()) {
       @if (list().morePhase() === 'slow') {
         <div class="my-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted">
@@ -39,7 +39,18 @@ import type { LongList } from './long-list';
       }
 
       @if (list().morePhase() !== 'waiting') {
+        @if (loadingText()) {
+          <p class="flex items-center gap-2 py-4 text-control text-muted phone:justify-center">
+            <app-icon name="clock" [size]="16" />
+            {{ loadingText() }}
+          </p>
+        }
+
         <app-shapes [kind]="shapes()" />
+      }
+    } @else if (endText()) {
+      @if (!list().hasMore() && list().items().length > 0) {
+        <p class="py-4 text-center text-muted">{{ endText() }}</p>
       }
     } @else if (list().allCount(); as count) {
       <p class="py-4 text-center text-muted">That’s all {{ formatCount(count) }}.</p>
@@ -56,13 +67,26 @@ export class LongListEnd {
   /** What is listed, in the plural, for "The next files couldn’t be loaded." */
   readonly many = input('files');
 
+  /** The words of a failed part, of loading and of the end, where a list has its own. */
+  readonly failedText = input('');
+
+  readonly loadingText = input('');
+
+  /** Stands at every end of the list, however short. */
+  readonly endText = input('');
+
+  /** How far before the end the next part is asked for. */
+  readonly aheadPx = input(400);
+
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   private readonly near = signal(false);
 
   protected readonly formatCount = formatCount;
 
-  protected readonly failedText = computed(() => `The next ${this.many()} couldn’t be loaded.`);
+  protected readonly failedWords = computed(
+    () => this.failedText() || `The next ${this.many()} couldn’t be loaded.`,
+  );
 
   constructor() {
     const view = inject(DOCUMENT).defaultView;
@@ -76,7 +100,7 @@ export class LongListEnd {
       const observer = new view.IntersectionObserver(
         ([entry]) => this.near.set(entry.isIntersecting),
         // Ahead of the end, so scrolling rarely has to wait.
-        { rootMargin: '400px' },
+        { rootMargin: `${this.aheadPx()}px` },
       );
 
       observer.observe(this.host);

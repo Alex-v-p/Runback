@@ -14,6 +14,11 @@ export interface PageData {
   backTo?: 'title' | (string & {});
   folder?: boolean;
   search?: boolean;
+  /**
+   * Names a page that has several addresses, by the path they all start with, such as Activity and
+   * one of its entries.
+   */
+  severalAddresses?: string;
 }
 
 export const BARE_PAGE: PageData = {
@@ -21,6 +26,22 @@ export const BARE_PAGE: PageData = {
   width: 'page',
   top: 'brand',
 };
+
+/**
+ * Whether both paths show the page of `data`, so that going from one to the other opens no new page.
+ * On the phone each of several addresses is a page of its own.
+ */
+export function isSamePage(data: PageData, from: string, to: string, isPhone: boolean): boolean {
+  if (from === to) {
+    return true;
+  }
+
+  const root = data.severalAddresses;
+
+  return (
+    !isPhone && !!root && [from, to].every((path) => path === root || path.startsWith(`${root}/`))
+  );
+}
 
 /** The data of the page that a route leads to. */
 export function pageData(root: ActivatedRouteSnapshot): PageData {

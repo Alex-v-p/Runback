@@ -1,0 +1,132 @@
+<!-- On the phone the title stands in the top bar, and this takes no room. -->
+<header class="flex flex-col gap-1 phone:hidden">
+  <app-page-title text="Activity" />
+
+  <p class="text-control font-normal text-muted">
+    What changed, when, and who did it.
+
+    @if (entryIsBuilt) {
+      Open a line to undo it.
+    }
+  </p>
+</header>
+
+@if (store.unknownLink()) {
+  <app-page-line
+    tone="warn"
+    heading="This link leads to something Runback doesn’t know. Showing all entries."
+    [closable]="true"
+    (closed)="store.unknownLink.set(false)"
+  />
+}
+
+@if (!nothingYet()) {
+  <app-activity-filters
+    [query]="store.query()"
+    [aboutName]="aboutName()"
+    [total]="store.total()"
+    [narrowed]="store.narrowed()"
+    (changed)="store.change($event.patch, { replace: $event.replace })"
+    (cleared)="store.clearFilters()"
+    (picked)="picked.set($event)"
+  />
+}
+
+@if (list.newCount() > 0) {
+  <app-new-items-line
+    [count]="list.newCount()"
+    one="entry"
+    many="entries"
+    overNinetyNine="Many new entries."
+    (shown)="showNew()"
+  />
+}
+
+<app-loading
+  [load]="list.first"
+  shapes="rows"
+  [count]="6"
+  failedHeading="Activity couldn’t be loaded"
+  failedText="Nothing is lost, and the rest of Runback still works."
+  (detailsAsked)="showDetails()"
+>
+  @if (nothingYet()) {
+    <app-state-panel
+      icon="history"
+      heading="Nothing has happened yet"
+      text="New files, your corrections and your bookmarks will appear here."
+    >
+      <a appButton [routerLink]="folders.commands">
+        <app-icon name="folder" [size]="18" />
+        Open folders
+      </a>
+    </app-state-panel>
+  } @else if (isEmpty()) {
+    <app-state-panel icon="search" heading="No entry fits" [text]="noFit()">
+      @if (store.words().length > 0) {
+        <button appButton type="button" (click)="store.change({ q: undefined })">
+          Clear the words
+        </button>
+      }
+
+      @if (store.filters() > 0) {
+        <button appButton type="button" (click)="store.clearFilters()">Clear all filters</button>
+      }
+    </app-state-panel>
+  } @else {
+    @if (store.newerFailed()) {
+      <app-part-failed-line
+        class="mb-3"
+        text="Newer entries couldn’t be loaded."
+        (tryAgain)="showNewer()"
+      />
+    } @else if (store.hasNewer()) {
+      <div class="mb-3 flex justify-center">
+        <button
+          appButton
+          type="button"
+          size="small"
+          [busy]="store.loadingNewer() ? 'Loading' : ''"
+          (click)="showNewer()"
+        >
+          <app-icon name="up" [size]="16" />
+          Newer entries
+        </button>
+      </div>
+    }
+
+    <div class="flex flex-col gap-6" appRovingList>
+      @for (day of store.days(); track day.key) {
+        <section [attr.aria-labelledby]="'day-' + day.key">
+          <h2 class="pb-2 text-heading" [id]="'day-' + day.key">{{ day.heading }}</h2>
+
+          <ul>
+            @for (line of day.lines; track line.id) {
+              <li [attr.data-roving-item]="line.id">
+                <app-activity-row
+                  [line]="line"
+                  [query]="store.query()"
+                  [words]="store.words()"
+                  [now]="store.now()"
+                />
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+
+    <app-long-list-end
+      [list]="list"
+      shapes="rows"
+      failedText="Earlier days couldn’t be loaded."
+      loadingText="Loading earlier days"
+      [endText]="endWords()"
+      [aheadPx]="800"
+    />
+  }
+</app-loading>
+
+@if (store.entryId(); as entryId) {
+  <app-activity-entry-panel [entryId]="entryId" (closed)="store.change({})" />
+}

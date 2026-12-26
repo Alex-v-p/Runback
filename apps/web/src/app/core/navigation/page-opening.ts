@@ -25,7 +25,8 @@ import {
 
 import { UnsavedChanges } from '../../shared/layers/unsaved';
 import { GIVE_UP_AFTER_MS, LoadPhase, SHAPES_AFTER_MS, SLOW_AFTER_MS } from '../api/load';
-import { PageData, pageData } from './page-data';
+import { PageData, isSamePage, pageData } from './page-data';
+import { WindowSize } from './window-size';
 
 /** A page that was asked for and isn't there: still on its way, or failed. */
 interface Opening {
@@ -55,10 +56,17 @@ export class PageOpening {
 
   private readonly injector = inject(Injector);
 
+  private readonly windowSize = inject(WindowSize);
+
   private readonly opening = signal<Opening | null>(null);
 
   /** The path of the page on screen or underneath. */
   private readonly shownPath = signal(this.router.navigated ? pathOf(this.router.url) : null);
+
+  /** Of the page on screen, for its other addresses. */
+  private shownData = this.router.navigated
+    ? pageData(this.router.routerState.snapshot.root)
+    : null;
 
   /** As for a load (rule 381); `ready` while no page is asked for. */
   readonly phase = computed<LoadPhase>(() => this.opening()?.phase ?? 'ready');
@@ -201,13 +209,23 @@ export class PageOpening {
 
     this.waitingSince = null;
 
-    // Other filters or tabs of the page on screen leave it where it is.
-    if (!before && pathOf(url) === this.shownPath()) {
+    // Other filters, tabs or addresses of the page on screen leave it where it is.
+    if (!before && this.isOnScreen(pathOf(url))) {
       return;
     }
 
     // What stands over the page stays: the page itself in between would look like an answer.
     this.wait({ id, address: url, since, phase: isCover(before) ? 'shapes' : 'waiting' });
+  }
+
+  private isOnScreen(path: string): boolean {
+    const shown = this.shownPath();
+
+    if (shown === null || !this.shownData) {
+      return path === shown;
+    }
+
+    return isSamePage(this.shownData, shown, path, untracked(this.windowSize.phone));
   }
 
   private cancel({ id, code }: NavigationCancel): void {
@@ -249,6 +267,7 @@ export class PageOpening {
     }
 
     this.shownPath.set(path);
+    this.shownData = pageData(this.router.routerState.snapshot.root);
     this.end();
   }
 

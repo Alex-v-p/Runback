@@ -46,7 +46,7 @@ const PAGE_FAILED = 'This page couldn’t be loaded';
         @if (part()) {
           <app-part-failed-line [text]="partText()" (tryAgain)="load().reload()" />
         } @else {
-          <app-state-panel icon="alert" [heading]="pageFailed" [text]="pageText">
+          <app-state-panel icon="alert" [heading]="failedHeading()" [text]="failedText()">
             <button appButton type="button" (click)="load().reload()">
               <app-icon name="refresh" [size]="18" />
               Try again
@@ -90,21 +90,22 @@ export class Loading {
   /** The name of the part, which starts S-8: "<Part> couldn’t be loaded." */
   readonly part = input('');
 
+  /** The words of a page that failed, where a page has its own. */
+  readonly failedHeading = input(PAGE_FAILED);
+
+  readonly failedText = input<string>(ERROR_TEXT.pageFailedRest);
+
   /** See details on a page that failed. */
   readonly detailsAsked = output<void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-
-  protected readonly pageFailed = PAGE_FAILED;
-
-  protected readonly pageText = ERROR_TEXT.pageFailedRest;
 
   protected readonly partText = computed(() => ERROR_TEXT.partFailed(this.part()));
 
   protected readonly readOut = signal('');
 
   protected readonly failure = computed(() =>
-    !this.part() && this.load().phase() === 'failed' ? PAGE_FAILED : '',
+    !this.part() && this.load().phase() === 'failed' ? this.failedHeading() : '',
   );
 
   constructor() {

@@ -1,11 +1,12 @@
 import { DOCUMENT, Location } from '@angular/common';
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, NavigationStart, Router } from '@angular/router';
 
-import { BARE_PAGE, PageData, pageData } from './page-data';
+import { BARE_PAGE, PageData, isSamePage, pageData } from './page-data';
 import { PageHead } from './page-head';
 import { PageOpening } from './page-opening';
+import { WindowSize } from './window-size';
 
 /** Where the owner was on a page: the link that was used and how far it had scrolled. */
 export interface Spot {
@@ -38,6 +39,8 @@ export interface Arrival {
   number: number;
   /** Whether another page is on screen, not only other filters. */
   newPage: boolean;
+  /** Another address of the page on screen: nothing scrolls and the focus stays. */
+  inPlace?: boolean;
   /** The item the owner comes back to. */
   spot: Spot | null;
   /** False when this entry was last on screen before a reload, or before Runback was left. */
@@ -68,6 +71,8 @@ export class WayBack {
   private readonly opening = inject(PageOpening);
 
   private readonly document = inject(DOCUMENT);
+
+  private readonly windowSize = inject(WindowSize);
 
   private readonly shown = signal<WayBackLine | null>(null);
 
@@ -189,7 +194,12 @@ export class WayBack {
 
     // After a reload the entry still knows its line.
     const isKnown = this.popped || left === null;
-    const line = isKnown ? (stored.wayBack ?? null) : lineFor(data, url, mark, left);
+    const isSame =
+      left !== null &&
+      !mark.mainMenu &&
+      isSamePage(left.data, pathOf(left.url), pathOf(url), untracked(this.windowSize.phone));
+    const inPlace = isSame && pathOf(left.url) !== pathOf(url);
+    const line = isKnown ? (stored.wayBack ?? null) : lineFor(data, mark, left, isSame);
 
     const step = extras?.replaceUrl ? 0 : 1;
     const depth = isKnown ? (stored.depth ?? 0) : this.depth() + step;
@@ -201,8 +211,9 @@ export class WayBack {
     this.arrived.set({
       data,
       number: this.arrived().number + 1,
-      newPage: left !== null && pathOf(left.url) !== pathOf(url),
-      spot: this.popped ? (stored.spot ?? null) : (mark.returning ?? null),
+      newPage: left !== null && !inPlace && pathOf(left.url) !== pathOf(url),
+      inPlace,
+      spot: inPlace ? null : this.popped ? (stored.spot ?? null) : (mark.returning ?? null),
       sameLoad: !this.popped || stored.load === this.load,
     });
   }
@@ -224,16 +235,16 @@ export class WayBack {
 
 function lineFor(
   data: PageData,
-  url: string,
   mark: NavigationMark,
   left: Left,
+  isSame: boolean,
 ): WayBackLine | null {
   if (mark.mainMenu || mark.returning) {
     return null;
   }
 
-  // Filters and tabs of the same page.
-  if (pathOf(left.url) === pathOf(url)) {
+  // Filters, tabs and the other addresses of the same page.
+  if (isSame) {
     return left.line;
   }
 
@@ -251,8 +262,11 @@ function lineFor(
     return left.line;
   }
 
+  // Of a page with several addresses only those below the first lead back: an entry, not its list.
+  const isFirstAddress = pathOf(left.url) === left.data.severalAddresses;
+
   // Going through folders is what the path above the title is for.
-  if (!left.data.backTo || (left.data.folder && data.folder)) {
+  if (!left.data.backTo || isFirstAddress || (left.data.folder && data.folder)) {
     return null;
   }
 
