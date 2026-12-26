@@ -11,11 +11,11 @@ const CHOICES: Choice[] = [
   { value: 'system', label: 'Follow this device' },
 ];
 
-/** The halves that each small picture shows. */
+/** The halves that each small picture shows, whatever is chosen. */
 const PICTURES: Readonly<Record<string, string[]>> = {
-  dark: ['preview-dark'],
-  light: ['preview-light'],
-  system: ['preview-dark', 'preview-light'],
+  dark: ['theme-dark'],
+  light: ['theme-light'],
+  system: ['theme-dark', 'theme-light'],
 };
 
 /**
@@ -75,27 +75,6 @@ const PICTURES: Readonly<Record<string, string[]>> = {
           </label>
         }
       </fieldset>
-    }
-  `,
-  // The pictures show both looks whatever is chosen, so each sets the few tokens it needs itself.
-  // They repeat the values of `styles/theme.css`.
-  styles: `
-    .preview-dark {
-      --bg: #111214;
-      --side: #16181b;
-      --raised: #24272c;
-      --line: #2e3238;
-      --text: #f1f2f4;
-      --muted: #b0b6bf;
-    }
-
-    .preview-light {
-      --bg: #f6f7f8;
-      --side: #eceef0;
-      --raised: #ffffff;
-      --line: #dadde1;
-      --text: #15171a;
-      --muted: #4b525c;
     }
   `,
   host: { class: 'block' },
